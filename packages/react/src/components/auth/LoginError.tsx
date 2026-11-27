@@ -1,5 +1,5 @@
 import {ClientError} from '@sanity/client'
-import {AuthStateType, PreferenceError} from '@sanity/sdk'
+import {AuthError, AuthStateType, PreferenceError} from '@sanity/sdk'
 import {
   getClientErrorApiBody,
   getProjectAccessErrorDetails,
@@ -12,7 +12,6 @@ import {useAuthState} from '../../hooks/auth/useAuthState'
 import {useLogOut} from '../../hooks/auth/useLogOut'
 import {useSanityInstance} from '../../hooks/context/useSanityInstance'
 import {Error} from '../errors/Error'
-import {AuthError} from './AuthError'
 import {ConfigurationError} from './ConfigurationError'
 import {ProjectAccessError} from './ProjectAccessError'
 /**
@@ -22,7 +21,7 @@ export type LoginErrorProps = FallbackProps
 
 /**
  * Displays authentication error details and provides retry functionality.
- * Only handles {@link AuthError} instances - rethrows other error types.
+ * Only handles `AuthError` instances - rethrows other error types.
  *
  * @alpha
  */

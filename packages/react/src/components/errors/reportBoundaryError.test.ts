@@ -1,8 +1,8 @@
 import {CorsOriginError} from '@sanity/client'
+import {AuthError} from '@sanity/sdk'
 import {reportError} from '@sanity/sdk/_internal'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {AuthError} from '../auth/AuthError'
 import {ConfigurationError} from '../auth/ConfigurationError'
 import {reportBoundaryError} from './reportBoundaryError'
 
@@ -20,7 +20,7 @@ describe('reportBoundaryError', () => {
   })
 
   it.each([
-    ['AuthError', new AuthError(new Error('login failed'))],
+    ['AuthError', new AuthError('login failed')],
     ['ConfigurationError', new ConfigurationError({message: 'bad config'})],
     ['CorsOriginError', new CorsOriginError({projectId: 'abc'})],
     [

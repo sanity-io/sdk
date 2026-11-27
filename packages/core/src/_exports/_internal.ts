@@ -1,4 +1,5 @@
 export {getApplicationOrigin} from '../applications/applicationOrigin'
+export {toAuthError} from '../auth/authError'
 export {isStudioConfig} from '../auth/authMode'
 export {
   getProjectAccessErrorDetails,
