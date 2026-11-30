@@ -5,6 +5,7 @@ import {jsonMatch} from '@sanity/json-match'
 import {type ExprNode} from 'groq-js'
 import {
   catchError,
+  combineLatest,
   concatMap,
   defer,
   distinctUntilChanged,
@@ -58,6 +59,7 @@ import {
   engineForHandle,
   engineLocalDocument,
   type EngineTransaction,
+  isEngineHandle,
   subscribeToSubscriptionsAndRunEngines,
 } from './engineDocuments'
 import {
@@ -323,12 +325,20 @@ export function resolveDocument(
 }
 const _resolveDocument = bindActionByResource(
   documentStore,
-  ({instance}, docHandle: DocumentHandle<string, string, string>) => {
+  ({instance, state}, docHandle: DocumentHandle<string, string, string>) => {
+    const document$ = getDocumentState(instance, {...docHandle, path: undefined}).observable
+    // With `experimental_documentSync`, it also waits for the document's engine, so a write made
+    // once it resolves goes through the engine and not the transaction queue.
+    const waitForEngine = !!instance.config.experimental_documentSync && isEngineHandle(docHandle)
+    const engineReady$ = state.observable.pipe(
+      map((s) => !waitForEngine || engineForHandle(s, docHandle) !== undefined),
+      distinctUntilChanged(),
+    )
     return firstValueFrom(
-      getDocumentState(instance, {
-        ...docHandle,
-        path: undefined,
-      }).observable.pipe(filter((i) => i !== undefined)),
+      combineLatest([document$, engineReady$]).pipe(
+        filter(([document, ready]) => document !== undefined && ready),
+        map(([document]) => document),
+      ),
     ) as Promise<ResolveDocument | null>
   },
 )

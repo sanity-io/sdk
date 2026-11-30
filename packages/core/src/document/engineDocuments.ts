@@ -579,14 +579,19 @@ export function discardOtherUsersEdits(
   for (const engine of Object.values(engines)) engine?.retryNow()
 }
 
+/**
+ * Whether the engine handles the document: a published document and its draft. liveEdit and
+ * release versions stay on the transaction queue.
+ */
+export const isEngineHandle = (handle: Pick<DocumentHandle, 'liveEdit' | 'perspective'>): boolean =>
+  !handle.liveEdit && !isReleasePerspective(handle.perspective)
+
 /** The ready engine for a handle's document, or `undefined` when the engine does not handle it. */
 export function engineForHandle(
   state: DocumentStoreState,
   handle: Pick<DocumentHandle, 'documentId' | 'liveEdit' | 'perspective'>,
 ): DocumentSync | undefined {
-  // The engine handles a published document and its draft; liveEdit and release versions stay
-  // on the transaction queue.
-  if (handle.liveEdit || isReleasePerspective(handle.perspective)) return undefined
+  if (!isEngineHandle(handle)) return undefined
   if (!queueHasLoaded(state, handle.documentId) || queueOwnsDocument(state, handle.documentId))
     return undefined
   const engine = state.engines[getPublishedId(DocumentId(handle.documentId))]
