@@ -78,7 +78,7 @@ Vulnerability alerts bypass the delay (`vulnerabilityAlerts.minimumReleaseAge: n
 
 ### Why 0 days for trusted upstream packages
 
-The Sanity preset exempts packages we trust from the minimum-age delay: our own (`@sanity/*`, `@sanity-labs/*`, `sanity`, `groq`, `groq-js`, `mendoza`) and framework deps we use heavily (`react*`, `next*`, `@types/*`, `pnpm`, `@portabletext/*`, etc.). The full list is in [`min-age-exceptions.json`](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json).
+The Sanity preset exempts packages we trust from the minimum-age delay: our own (`@sanity/*`, `@sanity-labs/*`, `sanity`, `groq`, `groq-js`, `mendoza`) and framework deps we use heavily (`react*`, `next*`, `@types/*`, `pnpm`, `@portabletext/*`, etc.). The full list is in [`min-age-exceptions.json`](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json). `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` must list the same packages, or Renovate opens PRs that pnpm then refuses to install. `@sanity/pkg-utils` is the exception: it pins fresh third-party build deps, so it keeps the 3-day wait.
 
 ### Updates without branch release timestamps
 

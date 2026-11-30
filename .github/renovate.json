@@ -50,6 +50,11 @@
       "minimumReleaseAge": "0 days"
     },
     {
+      "description": "Keep @sanity/pkg-utils on the 3-day wait: it pins fresh third-party build deps that pnpm's release-age check rejects, which fails lockfile generation",
+      "matchPackageNames": ["@sanity/pkg-utils"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
       "description": "Update the development Node pin and its pnpm lockfile together",
       "matchManagers": ["custom.regex"],
       "matchDepTypes": ["devEngines.runtime"],
