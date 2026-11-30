@@ -1,10 +1,12 @@
 import {type ClientConfig, ClientError, type SanityClient} from '@sanity/client'
+import {type CurrentUser} from '@sanity/types'
 import {NEVER} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {createSanityInstance, type SanityInstance} from '../../store/createSanityInstance'
+import {AuthError} from '../authError'
 import {AuthStateType} from '../authStateType'
-import {getAuthState, getClientAuthState} from '../authStore'
+import {getAuthState, getClientAuthState, getCurrentUserState} from '../authStore'
 import {subscribeToStateAndFetchCurrentUser} from '../subscribeToStateAndFetchCurrentUser'
 import {
   getOAuthTokensState,
@@ -18,9 +20,14 @@ import {
 } from './oauthActions'
 import {OAUTH_TOKENS_KEY} from './oauthAuth'
 import {deserializeTokens, serializeTokens} from './oauthClient'
+import {OAuthError} from './oauthError'
 import {type OAuthTokens} from './types'
 
 const readStored = (storage: Storage) => deserializeTokens(storage.getItem(OAUTH_TOKENS_KEY))
+const authErrorOf = (instance: SanityInstance) => {
+  const authState = getAuthState(instance).getCurrent()
+  return authState.type === AuthStateType.ERROR ? authState.error : undefined
+}
 
 vi.mock('../subscribeToStateAndFetchCurrentUser')
 vi.mock('../../utils/logger', async (importOriginal) => {
@@ -101,6 +108,7 @@ interface SetupOptions {
   withOAuthConfig?: boolean
   oauthConfig?: {clientId: string; redirectUri: string; organizationId?: string}
   apiHost?: string
+  requestTagPrefix?: string
 }
 
 function setup(options: SetupOptions = {}) {
@@ -113,6 +121,7 @@ function setup(options: SetupOptions = {}) {
   instance = createSanityInstance({
     projectId: 'p',
     dataset: 'd',
+    ...(options.requestTagPrefix && {requestTagPrefix: options.requestTagPrefix}),
     auth: {
       clientFactory,
       storageArea,
@@ -127,6 +136,32 @@ function setup(options: SetupOptions = {}) {
 
 function parseBody(body: unknown): URLSearchParams {
   return new URLSearchParams(body as string)
+}
+
+const signedInUser = {id: 'user-1'} as CurrentUser
+
+// Stands in for the `/users/me` fetch: a signed-in state without a user gets one, a moment later
+function fakeCurrentUserFetch() {
+  vi.mocked(subscribeToStateAndFetchCurrentUser).mockImplementation(({state}) =>
+    state.observable.subscribe(({authState}) => {
+      if (authState.type !== AuthStateType.LOGGED_IN || authState.currentUser) return
+      void Promise.resolve().then(() =>
+        state.set('fetchedCurrentUser', {authState: {...authState, currentUser: signedInUser}}),
+      )
+    }),
+  )
+}
+
+// The current user each time it changes, once the first user is known
+async function recordCurrentUsers(): Promise<unknown[]> {
+  const users: unknown[] = []
+  const subscription = getCurrentUserState(instance!).observable.subscribe((current) =>
+    users.push(current),
+  )
+  onTestFinished(() => subscription.unsubscribe())
+  await vi.waitFor(() => expect(users.at(-1)).toBe(signedInUser))
+  users.length = 0
+  return users
 }
 
 beforeEach(() => {
@@ -368,6 +403,23 @@ describe('handleOAuthCallback', () => {
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.ERROR})
   })
 
+  it("keeps the authorization server's error code and description on the error", async () => {
+    setup()
+
+    await handleOAuthCallback(
+      instance!,
+      'https://app.example.com/callback?error=invalid_target&error_description=The+requested+sanity+resource+is+invalid',
+    )
+
+    const error = authErrorOf(instance!)
+    expect(error).toBeInstanceOf(OAuthError)
+    expect(error).toMatchObject({
+      code: 'invalid_target',
+      description: 'The requested sanity resource is invalid',
+      message: 'invalid_target: The requested sanity resource is invalid',
+    })
+  })
+
   it('ignores an ?error= callback when a session is already established', async () => {
     setup({
       storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
@@ -387,10 +439,24 @@ describe('handleOAuthCallback', () => {
     expect(sessionStorage.getItem(OAUTH_STATE_KEY)).toBe('state-next')
   })
 
-  it('surfaces an ?error= callback without a description', async () => {
+  it.each([
+    ['without a description', 'https://app.example.com/callback?error=access_denied'],
+    [
+      'with an empty description',
+      'https://app.example.com/callback?error=access_denied&error_description=',
+    ],
+  ])('surfaces an ?error= callback %s as just its code', async (_, href) => {
     setup()
-    await handleOAuthCallback(instance!, 'https://app.example.com/callback?error=access_denied')
-    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.ERROR})
+
+    await handleOAuthCallback(instance!, href)
+
+    const error = authErrorOf(instance!)
+    expect(error).toBeInstanceOf(OAuthError)
+    expect(error).toMatchObject({
+      code: 'access_denied',
+      description: undefined,
+      message: 'access_denied',
+    })
   })
 
   it('rejects a state mismatch as ERROR without exchanging', async () => {
@@ -403,6 +469,9 @@ describe('handleOAuthCallback', () => {
     expect(result).toBe('https://app.example.com/callback')
     expect(request).not.toHaveBeenCalled()
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.ERROR})
+    // A failure in this tab, not a refusal from the server
+    expect(authErrorOf(instance!)).toBeInstanceOf(AuthError)
+    expect(authErrorOf(instance!)).not.toBeInstanceOf(OAuthError)
   })
 
   it('errors when the code verifier is missing', async () => {
@@ -434,8 +503,9 @@ describe('handleOAuthCallback', () => {
     expect(body.has('resource')).toBe(false)
   })
 
-  it('sets ERROR when the token exchange fails', async () => {
-    const request = vi.fn().mockRejectedValue(new Error('boom'))
+  it('sets ERROR with an AuthError when the token exchange fails', async () => {
+    const exchangeError = new Error('boom')
+    const request = vi.fn().mockRejectedValue(exchangeError)
     const {session} = setup({
       request,
       sessionSeed: {[OAUTH_STATE_KEY]: 'state-xyz', [OAUTH_VERIFIER_KEY]: 'verifier-1'},
@@ -446,6 +516,8 @@ describe('handleOAuthCallback', () => {
     expect(result).toBe('https://app.example.com/callback')
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.ERROR})
     expect(session.getItem(OAUTH_VERIFIER_KEY)).toBeNull()
+    expect(authErrorOf(instance!)).toBeInstanceOf(AuthError)
+    expect(authErrorOf(instance!)).toMatchObject({message: 'boom', cause: exchangeError})
   })
 })
 
@@ -493,6 +565,21 @@ describe('refreshOAuthTokens', () => {
 
     const body = parseBody(request.mock.calls[0][0].body)
     expect(body.has('resource')).toBe(false)
+  })
+
+  it('appends configured requestTagPrefix before auth on OAuth requests', async () => {
+    const {clientFactory} = setup({
+      requestTagPrefix: 'workbench',
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+
+    await refreshOAuthTokens(instance!)
+
+    expect(clientFactory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestTagPrefix: 'sanity.sdk.workbench.auth',
+      }),
+    )
   })
 
   it('shares a single in-flight request across concurrent callers', async () => {
@@ -559,6 +646,17 @@ describe('refreshOAuthTokens', () => {
     await expect(refreshOAuthTokens(instance!)).rejects.toBe(invalidGrant)
     expect(readStored(storageArea)).toBeNull()
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+  })
+
+  it('keeps the signed-in user through a refresh, so nothing waits for /users/me again', async () => {
+    fakeCurrentUserFetch()
+    setup({storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)}})
+    const users = await recordCurrentUsers()
+
+    await refreshOAuthTokens(instance!)
+
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'new-access'})
+    expect(users).not.toContain(null)
   })
 
   it('keeps the session on a transient refresh failure', async () => {
@@ -648,6 +746,32 @@ describe('refreshOAuthTokens', () => {
       expect(getOAuthTokensState(instance!).getCurrent()).toMatchObject({
         accessToken: 'other-tab-access',
       })
+    })
+
+    it('drops the signed-in user when it adopts tokens another tab stored, which may be another account', async () => {
+      fakeCurrentUserFetch()
+      const {storageArea} = setup({
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
+      const users = await recordCurrentUsers()
+      const otherTabDone = deferred<void>()
+      await new Promise<void>((granted) => {
+        void navigator.locks.request('sanity-oauth-refresh:client-abc', () => {
+          granted()
+          return otherTabDone.promise
+        })
+      })
+
+      const refresh = refreshOAuthTokens(instance!)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      storageArea.setItem(
+        OAUTH_TOKENS_KEY,
+        serializeTokens(otherTabTokens(new Date(Date.now() + 3600_000))),
+      )
+      otherTabDone.resolve()
+      await refresh
+
+      expect(users).toContain(null)
     })
 
     it('adopts the tokens another tab stored when its storage event arrives while waiting', async () => {

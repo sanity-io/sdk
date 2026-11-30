@@ -12,7 +12,7 @@ import {createStateSourceHook} from '../helpers/createStateSourceHook'
 /**
  * The current OAuth token state, plus actions to refresh and revoke it.
  *
- * @public
+ * @beta
  * @category Types
  * @category Authentication
  */
@@ -94,7 +94,7 @@ const useIsOAuthTokenExpired = createCallbackHook((instance: SanityInstance): bo
  * }
  * ```
  *
- * @public
+ * @beta
  * @category Authentication
  */
 export function useOAuthTokens(): UseOAuthTokensResult {

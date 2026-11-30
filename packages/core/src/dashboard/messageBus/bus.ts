@@ -15,6 +15,14 @@ import {
 } from 'rxjs'
 
 import {type Application} from '../../applications/applications'
+import {randomId} from '../../utils/ids'
+import {type WebWorker} from '../views'
+import {
+  getInstalledMessageBus,
+  MESSAGE_BUS_KEY,
+  MESSAGE_BUS_REGISTRY_KEY,
+  resolveAppId,
+} from './environment'
 import {
   DASHBOARD_TOPIC_MANIFEST,
   type EventTopic,
@@ -32,7 +40,7 @@ import {
 
 /**
  * A message bus protocol error code.
- * @public
+ * @beta
  * @category Message Bus
  */
 export type MessageBusErrorCode =
@@ -48,7 +56,7 @@ export type MessageBusErrorCode =
 /**
  * How to resolve a refusal, when the host knows: the Dashboard sends these with its coded
  * errors.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusErrorDetails {
@@ -60,7 +68,7 @@ export interface MessageBusErrorDetails {
 
 /**
  * An error raised by the message bus protocol.
- * @public
+ * @beta
  * @category Message Bus
  */
 export class MessageBusError extends Error {
@@ -87,7 +95,7 @@ export class MessageBusError extends Error {
 
 /**
  * Metadata that travels with each message bus event.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusMeta {
@@ -99,13 +107,18 @@ export interface MessageBusMeta {
    * supplied none, so readers normalise with `message.meta.moduleId ?? message.meta.appId`.
    */
   moduleId?: string
+  /**
+   * The {@link MessageBusConnection.key} of the connection that sent the message, so the host
+   * can look up who rendered it. Absent from older copies.
+   */
+  key?: string
   /** The Unix timestamp in milliseconds when the message was produced. */
   timestamp: number
 }
 
 /**
  * A message delivered to an event topic responder.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusMessage<T, R = never, K extends PropertyKey = TopicName> {
@@ -137,7 +150,7 @@ export interface MessageBusMessage<T, R = never, K extends PropertyKey = TopicNa
 
 /**
  * An observable state topic with access to its current and first values.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusStateSource<T> extends Observable<T> {
@@ -149,7 +162,7 @@ export interface MessageBusStateSource<T> extends Observable<T> {
 
 /**
  * Options for aborting a message bus operation.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusAbortOptions {
@@ -159,7 +172,7 @@ export interface MessageBusAbortOptions {
 
 /**
  * Options for reading a state topic.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusQueryOptions extends MessageBusAbortOptions {
@@ -169,7 +182,7 @@ export interface MessageBusQueryOptions extends MessageBusAbortOptions {
 
 /**
  * Options for emitting an event topic.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusEmitOptions extends MessageBusAbortOptions {
@@ -179,7 +192,7 @@ export interface MessageBusEmitOptions extends MessageBusAbortOptions {
 
 /**
  * A lazily awaited event reply.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusEmitResult<R> extends PromiseLike<R> {
@@ -195,7 +208,7 @@ export interface MessageBusEmitResult<R> extends PromiseLike<R> {
  * @remarks
  * State topics are written by the host to each connection separately through
  * {@link MessageBusClient.emit}; a connection only ever reads its own values.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBus<TTopics = MessageBusTopics> {
@@ -234,13 +247,56 @@ export interface MessageBus<TTopics = MessageBusTopics> {
 }
 
 /**
+ * Props the default export of a web worker's `src` file receives when the worker starts. It can
+ * return a disposer, which runs when Dashboard stops the worker.
+ *
+ * @example
+ * ```ts
+ * import {type WebWorkerProps} from '@sanity/sdk-react/dashboard'
+ *
+ * export default ({bus}: WebWorkerProps) => {
+ *   const controller = new AbortController()
+ *   bus.subscribe('workers.post', (message) => message.reply(snapshot), {
+ *     signal: controller.signal,
+ *   })
+ *   return () => controller.abort()
+ * }
+ * ```
+ * @beta
+ * @category Message Bus
+ */
+export interface WebWorkerProps {
+  /** The message bus, with a `subscribe` that takes a handler so the worker doesn't need rxjs. */
+  readonly bus: Omit<MessageBus, 'subscribe'> & {
+    /** Runs a responder for each event until its signal aborts. */
+    subscribe<K extends EventTopic>(
+      type: K,
+      handler: (message: MessageBusMessage<PayloadOf<K>, ReplyOf<K>, K>) => void,
+      options?: MessageBusAbortOptions,
+    ): void
+    /** Runs a handler for each state value until its signal aborts. */
+    subscribe<K extends StateTopic>(
+      type: K,
+      handler: (value: ValueOf<K>) => void,
+      options?: MessageBusAbortOptions,
+    ): void
+  }
+  readonly worker: WebWorker
+}
+
+/**
  * A message bus connection that can be torn down independently of its siblings.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusConnection<TTopics = MessageBusTopics> extends MessageBus<TTopics> {
   /** The application this connection belongs to. */
   readonly appId: Application['id']
+  /**
+   * Identifies this connection on the bus, unlike `moduleId`, which two mounts of one module
+   * share. A host passes it as the `parentKey` of the modules it renders.
+   */
+  readonly key: string
   /**
    * Tears down this connection: pending requests reject `ABORTED`, subscriptions
    * complete, and later `emit`, `query`, and `subscribe` calls fail with `ABORTED`.
@@ -251,7 +307,7 @@ export interface MessageBusConnection<TTopics = MessageBusTopics> extends Messag
 
 /**
  * The host's handle to one connection: who it is, when it closes, and where to write its state.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusClient {
@@ -259,6 +315,10 @@ export interface MessageBusClient {
   readonly appId: Application['id']
   /** The federation module id of the connection. Equals `appId` when the host supplied none. */
   readonly moduleId: string
+  /** The connection's {@link MessageBusConnection.key}. Absent when its copy predates keys. */
+  readonly key?: string
+  /** The key of the connection whose module rendered this one, when the host named it. */
+  readonly parentKey?: string
   /** Aborts when the connection disconnects. Drop per-client state here. */
   readonly closed: AbortSignal
   /** Writes a state value to this connection only. Ignored once the connection has closed. */
@@ -288,7 +348,7 @@ export interface MessageBusClient {
  * broadcast: sending the same value to everyone is a loop over `connections`, and giving a
  * new connection the current values is done when it appears there, as an SSE server writes
  * a snapshot to each new client.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface MessageBusHost<TTopics = MessageBusTopics> extends MessageBusConnection<TTopics> {
@@ -301,9 +361,7 @@ export interface MessageBusHost<TTopics = MessageBusTopics> extends MessageBusCo
   readonly connections: Observable<MessageBusClient>
 }
 
-const MESSAGE_BUS_KEY = Symbol.for('sanity.os.bus')
 const MESSAGE_BUS_PROTOCOL_KEY = Symbol.for('sanity.os.protocol')
-const MESSAGE_BUS_REGISTRY_KEY = Symbol.for('sanity.os.registry')
 const MESSAGE_BUS_PENDING_REPLY_KEY = Symbol.for('sanity.os.request')
 const MESSAGE_BUS_EVENT_MESSAGES_KEY = Symbol.for('sanity.os.event-messages')
 
@@ -332,6 +390,9 @@ interface PendingReply {
 interface ConnectionRecord {
   readonly appId: string
   readonly moduleId: string
+  // Absent on records from copies that predate keys.
+  readonly key?: string
+  readonly parentKey?: string
   readonly stateSubjects: Map<string, BehaviorSubject<unknown>>
   // Topics the host has rejected for this connection, with the reason, until the next write.
   readonly rejections: Map<string, string | undefined>
@@ -448,8 +509,7 @@ function settleReply(reply: PendingReply, outcome: ReplyOutcome): void {
 }
 
 function createEventMessage(
-  appId: string,
-  moduleId: string,
+  {appId, moduleId, key}: ConnectionRecord,
   type: string,
   payload: unknown,
   pendingReply: PendingReply,
@@ -459,7 +519,7 @@ function createEventMessage(
   } = {
     type: type as TopicName,
     payload,
-    meta: {appId, moduleId, timestamp: Date.now()},
+    meta: {appId, moduleId, key, timestamp: Date.now()},
     reply: (value) => {
       if (pendingReply.settled) {
         console.warn(
@@ -544,8 +604,7 @@ function emitEvent(
   type: string,
   payload: unknown,
   options: MessageBusEmitOptions | undefined,
-  appId: string,
-  moduleId: string,
+  sender: ConnectionRecord,
 ): MessageBusEmitResult<unknown> {
   const hadResponderAtEmission = (registry.responderCounts.get(type) ?? 0) > 0
   const responderAbort = new AbortController()
@@ -555,9 +614,7 @@ function emitEvent(
     settled: false,
   }
 
-  resolveEventSubject(registry, type).next(
-    createEventMessage(appId, moduleId, type, payload, pendingReply),
-  )
+  resolveEventSubject(registry, type).next(createEventMessage(sender, type, payload, pendingReply))
 
   const awaitReply = () =>
     (pendingReply.replyPromise ??= createReplyPromise(pendingReply, {
@@ -581,14 +638,13 @@ function emit(
   type: string,
   payload: unknown,
   options: MessageBusEmitOptions | undefined,
-  appId: string,
-  moduleId: string,
+  sender: ConnectionRecord,
   connectionSignal: AbortSignal,
 ): MessageBusEmitResult<unknown> {
   if (isStateTopic(registry, type)) {
     throw new MessageBusError(
       'OWNERSHIP_MISMATCH',
-      `Cannot emit state topic "${type}" from app "${appId}". The host writes state to each connection through its client handle. Read it with query() or subscribe().`,
+      `Cannot emit state topic "${type}" from app "${sender.appId}". The host writes state to each connection through its client handle. Read it with query() or subscribe().`,
     )
   }
   return emitEvent(
@@ -599,8 +655,7 @@ function emit(
       ...options,
       signal: scopeSignal(options?.signal, registry.resetAbort.signal, connectionSignal),
     },
-    appId,
-    moduleId,
+    sender,
   )
 }
 
@@ -980,6 +1035,8 @@ export interface ConnectApplicationToMessageBusOptions {
   appId: string
   /** The federation module id stamped on emitted messages. Defaults to `appId`. */
   moduleId?: string
+  /** The key of the connection whose module rendered this one. */
+  parentKey?: string
   /** The topic migrations supported by the application. */
   migrations?: ReadonlyMap<string, readonly TopicMigration[]>
 }
@@ -1044,6 +1101,8 @@ function createClient(
   return {
     appId: record.appId,
     moduleId: record.moduleId,
+    key: record.key,
+    parentKey: record.parentKey,
     closed: record.abort.signal,
     emit: (type: string, value: unknown) => {
       if (record.abort.signal.aborted) {
@@ -1103,9 +1162,12 @@ function createConnection(
   const connectionAborted$ = new ReplaySubject<void>(1)
   connectionSignal.addEventListener('abort', () => connectionAborted$.next(), {once: true})
 
+  const key = randomId()
   const record: ConnectionRecord = {
     appId,
     moduleId,
+    key,
+    parentKey: config.parentKey,
     stateSubjects: new Map(),
     rejections: new Map(),
     rejected$: new Subject<string>(),
@@ -1170,6 +1232,7 @@ function createConnection(
 
   const connection = {
     appId,
+    key,
     emit: (type: string, payload: unknown, options?: MessageBusEmitOptions) => {
       throwIfDisconnected()
       return migrateEventReply(
@@ -1178,8 +1241,7 @@ function createConnection(
           type,
           compatibility.toInstalledEmission(type, payload),
           options,
-          appId,
-          moduleId,
+          record,
           connectionSignal,
         ),
         (value) => compatibility.toApplicationEventReply(type, value),
@@ -1296,8 +1358,6 @@ function reset(registry: MessageBusRegistry): void {
   mergeTopicManifest(registry, DASHBOARD_TOPIC_MANIFEST)
 }
 
-declare const __SANITY_APP_ID__: string | undefined
-
 function throwMissingAppId(): never {
   throw new MessageBusError(
     'MISSING_APP_ID',
@@ -1305,47 +1365,9 @@ function throwMissingAppId(): never {
   )
 }
 
-const resolveAppId = (appId?: string): string | undefined =>
-  appId ?? (typeof __SANITY_APP_ID__ === 'string' ? __SANITY_APP_ID__ : undefined)
-
-function getInstalledMessageBus(): MessageBus | undefined {
-  const bus = (globalThis as {[MESSAGE_BUS_KEY]?: unknown})[MESSAGE_BUS_KEY]
-  return typeof bus === 'object' && bus !== null && MESSAGE_BUS_REGISTRY_KEY in bus
-    ? (bus as unknown as MessageBus)
-    : undefined
-}
-
-/**
- * Returns whether a message bus registry is installed.
- * @internal
- */
-export function isMessageBusInstalled(): boolean {
-  return getInstalledMessageBus() !== undefined
-}
-
-/**
- * Returns whether this application installed the message bus and hosts the others on it.
- * @internal
- */
-export function isMessageBusHost(): boolean {
-  const installedMessageBus = getInstalledMessageBus()
-  return (
-    !!installedMessageBus &&
-    (installedMessageBus as InternalMessageBus)[MESSAGE_BUS_REGISTRY_KEY].appId === resolveAppId()
-  )
-}
-
-/**
- * Returns whether this application runs on an installed message bus.
- * @internal
- */
-export function isMessageBusEnvironment(): boolean {
-  return isMessageBusInstalled()
-}
-
 /**
  * Options for connecting to an installed message bus.
- * @public
+ * @beta
  * @category Message Bus
  */
 export interface ConnectMessageBusOptions {
@@ -1353,17 +1375,22 @@ export interface ConnectMessageBusOptions {
   appId?: string
   /** The federation module id stamped on emitted messages. Defaults to `appId`. */
   moduleId?: string
+  /**
+   * The {@link MessageBusConnection.key} of the connection whose module rendered this one.
+   * The Dashboard hears a connection that names a parent only while it hears the parent.
+   */
+  parentKey?: string
 }
 
 /**
  * Connects to the installed message bus, or returns `undefined` when no compatible connection exists.
- * @public
+ * @beta
  * @category Message Bus
  */
 export function connectMessageBus(
   options: ConnectMessageBusOptions = {},
 ): MessageBusConnection | undefined {
-  const installedMessageBus = getInstalledMessageBus()
+  const installedMessageBus = getInstalledMessageBus() as MessageBus | undefined
   if (!installedMessageBus) return undefined
 
   const appId = resolveAppId(options.appId)
@@ -1377,6 +1404,7 @@ export function connectMessageBus(
   const connection = connectApplicationToMessageBus(installedMessageBus, {
     appId,
     moduleId: options.moduleId,
+    parentKey: options.parentKey,
   })
   return MESSAGE_BUS_REGISTRY_KEY in connection ? connection : undefined
 }
@@ -1409,7 +1437,7 @@ export interface InstallMessageBusOptions {
  */
 export function installMessageBus(options: InstallMessageBusOptions = {}): MessageBusHost<Topics> {
   const appId = resolveAppId(options.appId) ?? throwMissingAppId()
-  const installedMessageBus = getInstalledMessageBus()
+  const installedMessageBus = getInstalledMessageBus() as MessageBus | undefined
   if (installedMessageBus) {
     const installedAppId = (installedMessageBus as InternalMessageBus)[MESSAGE_BUS_REGISTRY_KEY]
       .appId

@@ -30,6 +30,7 @@ export {
   type DeletedResult,
   type UpdateApplicationInput,
 } from '../applications/applications'
+export {AuthError} from '../auth/authError'
 export {AuthStateType} from '../auth/authStateType'
 export {
   type AuthState,
@@ -55,6 +56,7 @@ export {
   revokeOAuthTokens,
   startOAuthAuthorization,
 } from '../auth/oauth/oauthActions'
+export {OAuthError} from '../auth/oauth/oauthError'
 export {type OAuthTokens} from '../auth/oauth/types'
 export {getProjectAccessErrorProjectId} from '../auth/projectAccessError'
 export type {ClientStoreState as ClientState} from '../client/clientStore'
@@ -222,6 +224,37 @@ export {
 } from '../organization/organization'
 export {organizations} from '../organizations/organizations'
 export {type Organizations, type OrganizationsOptions} from '../organizations/organizations'
+export {PreferenceError, type PreferenceErrorCode} from '../preferences/preferenceError'
+export {
+  updateUserPreferenceListItem,
+  type UpdateUserPreferenceListItemInput,
+  userPreferenceList,
+  type UserPreferenceListItem,
+  type UserPreferenceListPage,
+} from '../preferences/preferenceItems'
+export {
+  updateUserPreference,
+  type UpdateUserPreferenceInput,
+  type UserPreference,
+  userPreference,
+  type UserPreferenceOptions,
+  type UserPreferenceOrganizationOptions,
+  type UserPreferenceProjectOptions,
+  type UserPreferenceReadOptions,
+  type UserPreferenceUserOptions,
+  whenOrganizationKnown,
+} from '../preferences/preferences'
+export type {
+  PreferenceEdit,
+  PreferenceKey,
+  PreferenceLevelsOf,
+  PreferenceListItem,
+  PreferenceListItemValue,
+  PreferenceListKey,
+  PreferenceResourceType,
+  PreferenceValue,
+  StoredLevel,
+} from '../preferences/registry'
 export {getDocumentPresence, getPresence, reportPresence} from '../presence/presenceStore'
 export type {
   DisconnectEvent,
@@ -273,6 +306,7 @@ export {
   type UsersGroupState,
   type UsersStoreState,
 } from '../users/types'
+export {users} from '../users/users'
 export {
   getUsersState,
   getUserState,

@@ -27,7 +27,7 @@ jobs:
         run: |
           echo "::error::Release candidates must be cut from a branch, not main. Dispatch this workflow from your feature branch."
           exit 1
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         id: generate-token
         with:
           client-id: ${{ secrets.ECOSPARK_APP_ID }}
@@ -37,11 +37,11 @@ jobs:
           # Run against the branch the workflow was dispatched from, and push
           # the version-bump commit back to it, rather than a hardcoded branch.
           ref: ${{ github.ref_name }}
-          # fetch-depth: 0 so @changesets/changelog-github can look up the commit
+          # fetch-depth: 0 so .changeset/changelog.mjs can look up the commit
           # that added each changeset file.
           fetch-depth: 0
           token: ${{ steps.generate-token.outputs.token }}
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           cache: pnpm
@@ -70,7 +70,7 @@ jobs:
       - name: Version rc
         run: pnpm changeset version
         env:
-          # changelog-github reads GITHUB_TOKEN when it runs changeset version.
+          # .changeset/changelog.mjs reads GITHUB_TOKEN when it runs changeset version.
           GITHUB_TOKEN: ${{ steps.generate-token.outputs.token }}
       - name: Build packages
         run: pnpm build:packages

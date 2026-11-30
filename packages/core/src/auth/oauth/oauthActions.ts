@@ -2,7 +2,9 @@ import {createSelector} from 'reselect'
 
 import {bindActionGlobally} from '../../store/createActionBinder'
 import {createStateSourceAction} from '../../store/createStateSourceAction'
+import {resolveRequestTagPrefix} from '../../utils/requestTagPrefix'
 import {DEFAULT_BASE} from '../authConstants'
+import {AuthError, toAuthError} from '../authError'
 import {getAuthLogger} from '../authLogger'
 import {AuthStateType} from '../authStateType'
 import {authStore, type AuthStoreState} from '../authStore'
@@ -15,6 +17,7 @@ import {
   serializeTokens,
   toOAuthTokens,
 } from './oauthClient'
+import {OAuthError} from './oauthError'
 import {runOAuthTokenRefresh} from './oauthRefresh'
 import {generateCodeChallenge, generateCodeVerifier, generateState} from './pkce'
 import {type OAuthTokens} from './types'
@@ -49,7 +52,7 @@ function isCallbackRoute(href: string, redirectUri: string): boolean {
  * `code_challenge` and `state`, persists the verifier and state to
  * `sessionStorage`, then navigates the browser to the authorize endpoint.
  *
- * @public
+ * @beta
  */
 export const startOAuthAuthorization = bindActionGlobally(authStore, async ({state, instance}) => {
   const logger = getAuthLogger(instance)
@@ -94,8 +97,8 @@ export const startOAuthAuthorization = bindActionGlobally(authStore, async ({sta
 
 /**
  * Handles the OAuth redirect callback: validates `state`, surfaces `error`
- * responses, exchanges the authorization `code` for tokens, persists them, and
- * transitions to `LOGGED_IN`.
+ * responses as an {@link OAuthError} in the `ERROR` auth state, exchanges the
+ * authorization `code` for tokens, persists them, and transitions to `LOGGED_IN`.
  *
  * Returns the URL for the caller to `history.replaceState` to when a callback
  * was processed: on success, the same-origin location the user was on when
@@ -106,7 +109,7 @@ export const startOAuthAuthorization = bindActionGlobally(authStore, async ({sta
  * stripped) is ignored with a warning and still returns the cleaned URL, so a
  * string result does not imply an exchange ran.
  *
- * @public
+ * @beta
  */
 export const handleOAuthCallback = bindActionGlobally(
   authStore,
@@ -137,22 +140,22 @@ export const handleOAuthCallback = bindActionGlobally(
     // established: a stale callback URL (e.g. remount before the params were
     // stripped, after the artifacts were cleared) or a denied re-authorization
     // must not clobber LOGGED_IN.
-    const rejectCallback = (name: string, message: string): string => {
+    const rejectCallback = (name: string, callbackError: AuthError): string => {
       if (authState.type === AuthStateType.LOGGED_IN) {
         // Leave PKCE artifacts alone: a re-authorization may be in flight.
-        logger.warn(`${message} — ignoring callback, session already established`)
+        logger.warn(`${callbackError.message} — ignoring callback, session already established`)
         return cleanedUrl
       }
-      logger.error(`${message} — rejecting callback`)
+      logger.error(`${callbackError.message} — rejecting callback`)
       clearOAuthArtifacts(session)
-      state.set(name, {authState: {type: AuthStateType.ERROR, error: new Error(message)}})
+      state.set(name, {authState: {type: AuthStateType.ERROR, error: callbackError}})
       return cleanedUrl
     }
 
     if (error) {
       return rejectCallback(
         'oauthCallbackError',
-        errorDescription ? `${error}: ${errorDescription}` : error,
+        new OAuthError(error, errorDescription || undefined),
       )
     }
 
@@ -163,12 +166,12 @@ export const handleOAuthCallback = bindActionGlobally(
 
     const storedState = session?.getItem(OAUTH_STATE_KEY) ?? null
     if (!returnedState || !storedState || returnedState !== storedState) {
-      return rejectCallback('oauthStateMismatch', 'OAuth state mismatch')
+      return rejectCallback('oauthStateMismatch', new AuthError('OAuth state mismatch'))
     }
 
     const codeVerifier = session?.getItem(OAUTH_VERIFIER_KEY) ?? null
     if (!codeVerifier) {
-      return rejectCallback('oauthVerifierMissing', 'OAuth code verifier missing')
+      return rejectCallback('oauthVerifierMissing', new AuthError('OAuth code verifier missing'))
     }
 
     logger.info('Exchanging OAuth code for tokens')
@@ -177,7 +180,10 @@ export const handleOAuthCallback = bindActionGlobally(
     })
 
     try {
-      const client = createOAuthClient(options)
+      const client = createOAuthClient(
+        options,
+        resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
+      )
       const params = new URLSearchParams({
         grant_type: 'authorization_code',
         code,
@@ -203,7 +209,7 @@ export const handleOAuthCallback = bindActionGlobally(
       logger.error('Failed to exchange OAuth code for tokens', {error: exchangeError})
       clearOAuthArtifacts(session)
       state.set('oauthExchangeError', {
-        authState: {type: AuthStateType.ERROR, error: exchangeError},
+        authState: {type: AuthStateType.ERROR, error: toAuthError(exchangeError)},
       })
       return cleanedUrl
     }
@@ -221,7 +227,7 @@ export const handleOAuthCallback = bindActionGlobally(
  * resolved tokens omit the refresh token, which core retains internally for
  * subsequent refreshes.
  *
- * @public
+ * @beta
  */
 export const refreshOAuthTokens = bindActionGlobally(authStore, runOAuthTokenRefresh)
 
@@ -229,7 +235,7 @@ export const refreshOAuthTokens = bindActionGlobally(authStore, runOAuthTokenRef
  * Revokes the OAuth tokens then clears local storage and transitions to `LOGGED_OUT`.
  * Local state is cleared even if the revoke request fails.
  *
- * @public
+ * @beta
  */
 export const revokeOAuthTokens = bindActionGlobally(authStore, async ({state, instance}) => {
   const logger = getAuthLogger(instance)
@@ -240,7 +246,10 @@ export const revokeOAuthTokens = bindActionGlobally(authStore, async ({state, in
 
   try {
     if (token) {
-      const client = createOAuthClient(options)
+      const client = createOAuthClient(
+        options,
+        resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
+      )
       const params = new URLSearchParams({token, client_id: options.oauth.clientId})
       await client.request<void>({
         method: 'POST',
@@ -281,7 +290,7 @@ const selectPublicOAuthTokens = createSelector(
  * long-lived credential held internally by core for `refreshOAuthTokens`, not
  * part of the app-facing token view.
  *
- * @public
+ * @beta
  */
 export const getOAuthTokensState = bindActionGlobally(
   authStore,

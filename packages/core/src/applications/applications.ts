@@ -1,7 +1,7 @@
 import {switchMap} from 'rxjs'
 
 import {getClientState} from '../client/clientStore'
-import {defineFetcher, defineMutation} from '../store/fetcherStore'
+import {defineFetcher, defineMutation, definePagedFetcher} from '../store/fetcherStore'
 import {buildQuery} from '../utils/buildQuery'
 import {type Included, type IncludesAny} from '../utils/includeShape'
 
@@ -37,11 +37,23 @@ type ApplicationInterfaceBase = {
 /**
  * Placement metadata for application and panel interfaces.
  *
+ * @deprecated Read `metadata` from the `app` or `panel` member of {@link ApplicationInterface}.
  * @see https://www.sanity.io/docs/http-reference/applications-api
  * @public
  */
 export type ApplicationInterfacePlacementMetadata = {
   dock?: {group?: string; order?: number}
+}
+
+/**
+ * Where an `app` interface appears in the dock.
+ *
+ * @see https://www.sanity.io/docs/http-reference/applications-api
+ * @beta
+ */
+export type Dock = {
+  group?: 'system' | 'applications'
+  order?: number
 }
 
 /**
@@ -52,8 +64,16 @@ export type ApplicationInterfacePlacementMetadata = {
  */
 export type ApplicationInterface = ApplicationInterfaceBase &
   (
-    | {type: 'app'; metadata: ApplicationInterfacePlacementMetadata | null}
-    | {type: 'panel'; metadata: ApplicationInterfacePlacementMetadata | null}
+    | {
+        type: 'app'
+        /** `icon` is a `cdn.sanity.io` URL that overrides the application icon in the dock. */
+        metadata: {dock?: Dock; icon?: string} | null
+      }
+    | {
+        type: 'panel'
+        /** `icon` is a `cdn.sanity.io` URL that overrides the application icon in the dock. */
+        metadata: {dock?: Pick<Dock, 'order'>; icon?: string} | null
+      }
     | {type: 'asset_source'; metadata: null}
     | {type: 'worker'; metadata: null}
     | {type: 'tile'; metadata: {order?: number; size: 'small' | 'large' | 'banner'}}
@@ -87,7 +107,7 @@ export interface ApplicationWorkspace {
  */
 export interface ApplicationAccess {
   id: string
-  resourceType: 'datasets' | 'canvases' | 'dashboards' | 'media-libraries'
+  resourceType: 'dataset' | 'canvas' | 'dashboard' | 'media-library'
   resourceId: string
 }
 
@@ -141,8 +161,11 @@ export interface ApplicationBase {
   name: string
   /** Qualified, globally-unique handle: `sanity/<name>` for singletons, `<organizationId>/<name>` otherwise. */
   reference: string
+  /** URL of the icon image on `cdn.sanity.io`, or `null` when the application has no icon. */
   icon: string | null
   isSingleton: boolean
+  /** `true` for a legacy application, `false` for a registry application; absent from older responses. */
+  isLegacy?: boolean
   visibility: 'default' | 'unlisted' | 'disabled'
   slug: string | null
   externalUrl: string | null
@@ -208,7 +231,10 @@ export interface ApplicationsOptions<Include extends ApplicationInclude = Applic
   include?: Include[]
   /** Page size (1-100, default 50), or `'none'` to disable pagination */
   limit?: number | 'none'
-  /** Cursor from a previous response's `nextCursor` */
+  /**
+   * Cursor from a previous response's `nextCursor`
+   * @deprecated Load the next page with `loadMore` instead. Removed in the next major.
+   */
   cursor?: string
 }
 
@@ -230,12 +256,12 @@ function serializeInclude(include: ApplicationInclude[] | undefined): string | u
 
 /**
  * Fetcher for an organization's applications (`GET /applications`), on the
- * shared fetcher cache.
+ * shared fetcher cache, a page at a time.
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
  * @internal
  */
-export const applications = defineFetcher<
+export const applications = definePagedFetcher<
   [options: ApplicationsOptions],
   ApplicationsResponse<ApplicationInclude>
 >({
@@ -248,7 +274,7 @@ export const applications = defineFetcher<
       options.limit ?? '',
       options.cursor ?? '',
     ].join(':'),
-  fetch: (instance) => (options) =>
+  fetch: (instance) => (cursor, options) =>
     getClientState(instance, {apiVersion: API_VERSION, scope: 'global'}).observable.pipe(
       switchMap((client) =>
         client.observable.request<ApplicationsResponse<ApplicationInclude>>({
@@ -258,15 +284,15 @@ export const applications = defineFetcher<
             type: options.type,
             include: serializeInclude(options.include),
             limit: options.limit,
-            cursor: options.cursor,
+            cursor: cursor ?? options.cursor,
           }),
           tag: 'applications.list',
         }),
       ),
     ),
-  tags: (data) => [
+  tags: (pages) => [
     {type: 'application', id: 'LIST'},
-    ...data.data.map((app) => ({type: 'application', id: app.id})),
+    ...pages.flatMap((page) => page.data.map((app) => ({type: 'application', id: app.id}))),
   ],
 })
 
@@ -306,6 +332,11 @@ export const application = defineFetcher<
   tags: (data) => [{type: 'application', id: data.id}],
 })
 
+// An application's updates and deletes are sent one at a time, so the server keeps the last one made
+function applicationScope({applicationId}: {applicationId: string}) {
+  return `application:${applicationId}`
+}
+
 /**
  * Confirmation returned by the API's soft-delete endpoints.
  *
@@ -332,7 +363,7 @@ export type ApplicationVisibility = ApplicationBase['visibility']
  * @internal
  */
 export type UpdateApplicationInput = {applicationId: string} & Partial<
-  Pick<ApplicationBase, 'title' | 'icon' | 'visibility'>
+  Pick<ApplicationBase, 'title' | 'visibility'>
 >
 
 /**
@@ -344,6 +375,7 @@ export type UpdateApplicationInput = {applicationId: string} & Partial<
  */
 export const updateApplication = defineMutation<UpdateApplicationInput, Application>({
   name: 'updateApplication',
+  scope: applicationScope,
   mutationFn:
     (instance) =>
     ({applicationId, ...body}) =>
@@ -381,6 +413,7 @@ export interface DeleteApplicationInput {
  */
 export const deleteApplication = defineMutation<DeleteApplicationInput, DeletedResult>({
   name: 'deleteApplication',
+  scope: applicationScope,
   mutationFn:
     (instance) =>
     ({applicationId}) =>

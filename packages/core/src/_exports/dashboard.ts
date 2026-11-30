@@ -1,3 +1,4 @@
+export type {DashboardApplication, DashboardInstallation} from '../dashboard/applications'
 export type {
   ConnectMessageBusOptions,
   MessageBus,
@@ -13,6 +14,7 @@ export type {
   MessageBusMeta,
   MessageBusQueryOptions,
   MessageBusStateSource,
+  WebWorkerProps,
 } from '../dashboard/messageBus/bus'
 export {connectMessageBus} from '../dashboard/messageBus/bus'
 export {MessageBusError} from '../dashboard/messageBus/bus'
@@ -43,3 +45,11 @@ export type {
 } from '../dashboard/messageBus/topics'
 export {capabilities} from '../dashboard/messageBus/topics'
 export {type TopicData, TopicError} from '../dashboard/messageBus/topicStore'
+export type {
+  AssetSourceView,
+  PanelView,
+  TileView,
+  View,
+  WebWorker,
+  WindowView,
+} from '../dashboard/views'

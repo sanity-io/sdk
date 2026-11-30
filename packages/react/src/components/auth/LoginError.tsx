@@ -1,5 +1,5 @@
 import {ClientError} from '@sanity/client'
-import {AuthStateType} from '@sanity/sdk'
+import {AuthError, AuthStateType, PreferenceError} from '@sanity/sdk'
 import {
   getClientErrorApiBody,
   getProjectAccessErrorDetails,
@@ -12,7 +12,6 @@ import {useAuthState} from '../../hooks/auth/useAuthState'
 import {useLogOut} from '../../hooks/auth/useLogOut'
 import {useSanityInstance} from '../../hooks/context/useSanityInstance'
 import {Error} from '../errors/Error'
-import {AuthError} from './AuthError'
 import {ConfigurationError} from './ConfigurationError'
 import {ProjectAccessError} from './ProjectAccessError'
 /**
@@ -22,11 +21,18 @@ export type LoginErrorProps = FallbackProps
 
 /**
  * Displays authentication error details and provides retry functionality.
- * Only handles {@link AuthError} instances - rethrows other error types.
+ * Only handles `AuthError` instances - rethrows other error types.
  *
  * @alpha
  */
-export function LoginError({error, resetErrorBoundary}: LoginErrorProps): React.ReactNode {
+export function LoginError({error: thrown, resetErrorBoundary}: LoginErrorProps): React.ReactNode {
+  // A preference read that fails on a 401 is a sign-in problem like any other request's
+  const error =
+    thrown instanceof PreferenceError &&
+    thrown.statusCode === 401 &&
+    thrown.cause instanceof ClientError
+      ? thrown.cause
+      : thrown
   if (
     !(
       error instanceof AuthError ||

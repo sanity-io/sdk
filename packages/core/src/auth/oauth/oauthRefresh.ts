@@ -1,6 +1,7 @@
 import {ClientError} from '@sanity/client'
 
 import {type StoreContext} from '../../store/defineStore'
+import {resolveRequestTagPrefix} from '../../utils/requestTagPrefix'
 import {getAuthLogger} from '../authLogger'
 import {AuthStateType} from '../authStateType'
 import {type AuthStoreState} from '../authStore'
@@ -150,7 +151,10 @@ async function doRefreshOAuthTokens(
   }
 
   try {
-    const client = createOAuthClient(options)
+    const client = createOAuthClient(
+      options,
+      resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
+    )
     const params = new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: current.refreshToken,
@@ -164,10 +168,14 @@ async function doRefreshOAuthTokens(
 
     options.storageArea?.setItem(options.storageKey, serializeTokens(tokens))
     logger.info('OAuth tokens refreshed')
-    state.set('oauthRefreshed', {
-      authState: createLoggedInAuthState(tokens.accessToken, null),
+    // A refresh is the same session, so the user stays and nothing waits for `/users/me` again
+    state.set('oauthRefreshed', ({authState}) => ({
+      authState: createLoggedInAuthState(
+        tokens.accessToken,
+        authState.type === AuthStateType.LOGGED_IN ? authState.currentUser : null,
+      ),
       oauthTokens: tokens,
-    })
+    }))
     const {refreshToken: _refreshToken, ...publicTokens} = tokens
     return publicTokens
   } catch (error) {

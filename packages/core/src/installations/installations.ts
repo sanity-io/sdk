@@ -2,7 +2,8 @@ import {switchMap} from 'rxjs'
 
 import {type Application, type ApplicationInterface} from '../applications/applications'
 import {getClientState} from '../client/clientStore'
-import {defineFetcher} from '../store/fetcherStore'
+import {type OrganizationBase} from '../organization/organization'
+import {defineFetcher, definePagedFetcher} from '../store/fetcherStore'
 import {buildQuery} from '../utils/buildQuery'
 import {type Included} from '../utils/includeShape'
 
@@ -16,7 +17,12 @@ const API_VERSION = 'vX'
  * @see https://www.sanity.io/docs/http-reference/applications-api
  * @public
  */
-export type InstallationInclude = 'activeConfig' | 'access' | 'interfaces' | 'config.mfManifest'
+export type InstallationInclude =
+  | 'activeConfig'
+  | 'access'
+  | 'interfaces'
+  | 'config.mfManifest'
+  | 'organization'
 
 /**
  * A resource an installation accesses, embedded when `access` is included.
@@ -26,7 +32,7 @@ export type InstallationInclude = 'activeConfig' | 'access' | 'interfaces' | 'co
  */
 export interface InstallationAccess {
   id: string
-  resourceType: 'datasets' | 'canvases' | 'dashboards' | 'media-libraries'
+  resourceType: 'dataset' | 'canvas' | 'dashboard' | 'media-library'
   resourceId: string
 }
 
@@ -67,18 +73,20 @@ export interface InstallationBase {
     /** Qualified, globally-unique handle of the installed singleton (e.g. `sanity/<name>`). */
     reference: string
     slug: string | null
-    /** Sanitized SVG icon markup, or `null` when the singleton has no icon. */
+    /** URL of the icon image on `cdn.sanity.io`, or `null` when the singleton has no icon. */
     icon: string | null
     /** The singleton's publishing organization; the top-level `organizationId` is the installing one. */
     organizationId: string
+    /** When the singleton's application record last changed, including deploys. */
+    updatedAt: string
   }
 }
 
 /**
  * An active singleton installation as returned by the Installations API
  * (`/installations`). `activeConfig`, `access` and `interfaces` are top-level
- * fields, each present only when the matching {@link InstallationInclude} token
- * was requested.
+ * fields, and `organization` a field of `application`, each present only when
+ * the matching {@link InstallationInclude} token was requested.
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
  * @public
@@ -93,6 +101,18 @@ export type Installation<Include extends InstallationInclude = never> = Installa
         ([InstallationInclude] extends [Include]
           ? Partial<Pick<Application<'config.mfManifest'>, 'config'>>
           : Pick<Application<'config.mfManifest'>, 'config'>)
+    }
+  > &
+  Included<
+    InstallationInclude,
+    'organization',
+    Include,
+    {
+      // Embedded because a caller outside the publishing organization can't read it.
+      application: InstallationBase['application'] &
+        ([InstallationInclude] extends [Include]
+          ? {organization?: Pick<OrganizationBase, 'logoUrl'>}
+          : {organization: Pick<OrganizationBase, 'logoUrl'>})
     }
   > &
   Included<
@@ -115,7 +135,10 @@ export interface InstallationsOptions<Include extends InstallationInclude = Inst
   include?: Include[]
   /** Page size (1-100, default 50), or `'none'` to disable pagination */
   limit?: number | 'none'
-  /** Cursor from a previous response's `nextCursor` */
+  /**
+   * Cursor from a previous response's `nextCursor`
+   * @deprecated Load the next page with `loadMore` instead. Removed in the next major.
+   */
   cursor?: string
 }
 
@@ -137,12 +160,12 @@ function serializeInclude(include: InstallationInclude[] | undefined): string | 
 
 /**
  * Fetcher for an organization's installations (`GET /installations`), on the
- * shared fetcher cache.
+ * shared fetcher cache, a page at a time.
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
  * @internal
  */
-export const installations = defineFetcher<
+export const installations = definePagedFetcher<
   [options: InstallationsOptions],
   InstallationsResponse<InstallationInclude>
 >({
@@ -154,7 +177,7 @@ export const installations = defineFetcher<
       options.limit ?? '',
       options.cursor ?? '',
     ].join(':'),
-  fetch: (instance) => (options) =>
+  fetch: (instance) => (cursor, options) =>
     getClientState(instance, {apiVersion: API_VERSION, scope: 'global'}).observable.pipe(
       switchMap((client) =>
         client.observable.request<InstallationsResponse<InstallationInclude>>({
@@ -163,15 +186,17 @@ export const installations = defineFetcher<
             organizationId: options.organizationId,
             include: serializeInclude(options.include),
             limit: options.limit,
-            cursor: options.cursor,
+            cursor: cursor ?? options.cursor,
           }),
           tag: 'installations.list',
         }),
       ),
     ),
-  tags: (data) => [
+  tags: (pages) => [
     {type: 'installation', id: 'LIST'},
-    ...data.data.map((installation) => ({type: 'installation', id: installation.id})),
+    ...pages.flatMap((page) =>
+      page.data.map((installation) => ({type: 'installation', id: installation.id})),
+    ),
   ],
 })
 

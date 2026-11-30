@@ -1,4 +1,5 @@
 export {getApplicationOrigin} from '../applications/applicationOrigin'
+export {toAuthError} from '../auth/authError'
 export {isStudioConfig} from '../auth/authMode'
 export {
   getProjectAccessErrorDetails,
@@ -15,13 +16,14 @@ export {
 } from '../comments/commentsOptions'
 // only used for memoizing in React, not needed for actual functionality
 export {getCommentsOptionsKey, parseCommentsOptionsKey} from '../comments/legacy/commentsOptions'
+export {toDashboardApplications, toDashboardViews} from '../dashboard/applications'
 export {
   installMessageBus,
   type InstallMessageBusOptions,
-  isMessageBusEnvironment,
   resetMessageBus,
   workerMessages,
 } from '../dashboard/messageBus/bus'
+export {isMessageBusEnvironment} from '../dashboard/messageBus/environment'
 export {
   getDashboardMessageBus,
   isDashboardEnvironment,
@@ -30,6 +32,8 @@ export {
 export type {ApplicationStatus, ApplicationStatusUpdate} from '../dashboard/messageBus/topics'
 export {getTopicState, resolveTopic} from '../dashboard/messageBus/topicStore'
 export {getWorkerClient, type WorkerConnection} from '../dashboard/messageBus/workerStore'
+export {reportError} from '../errorReporting/errorReporter'
+export {markSdkError} from '../errorReporting/sdkErrorOrigin'
 export {getBusFavoriteState, resolveBusFavorite, setBusFavorite} from '../favorites/busFavorites'
 export {PREVIEW_PROJECTION} from '../preview/previewConstants'
 export {transformProjectionToPreview} from '../preview/previewProjectionUtils'
@@ -37,13 +41,17 @@ export {getQueryKey, parseQueryKey} from '../query/queryStore' // only used for 
 export {
   type CacheTag,
   type CacheWriter,
+  type CursorPage,
   defineFetcher,
   defineMutation,
+  definePagedFetcher,
   type Fetcher,
   type FetcherDefinition,
   type FetcherSnapshot,
   type MutationDefinition,
   type MutationResult,
+  type PagedFetcher,
+  type PagedFetcherDefinition,
 } from '../store/fetcherStore'
 export {getTelemetryManager, initTelemetry, trackHookMounted} from '../telemetry/initTelemetry'
 export {getUsersKey, parseUsersKey} from '../users/reducers' // only used for memoizing in React, not needed for actual functionality

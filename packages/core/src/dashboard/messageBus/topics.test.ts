@@ -100,7 +100,8 @@ describe('dashboard topic types', () => {
       size: 'small' | 'large' | 'banner'
     }>()
     expectTypeOf<Extract<ListedInterface, {type: 'panel'}>['metadata']>().toEqualTypeOf<{
-      dock?: {group?: string; order?: number}
+      dock?: {order?: number}
+      icon?: string
     } | null>()
     expectTypeOf<ValueOf<'applications.foreground'>>().toEqualTypeOf<Application['id'] | null>()
   })
@@ -120,6 +121,13 @@ describe('dashboard topic types', () => {
     expectTypeOf<
       PayloadOf<'applications.context.update'>
     >().toEqualTypeOf<ApplicationContext | null>()
+  })
+
+  it('requires the open document to carry its type', () => {
+    expectTypeOf<ApplicationContext['document']>().toEqualTypeOf<{
+      readonly id: string
+      readonly type: string
+    } | null>()
   })
 
   it('types the access request topic', () => {

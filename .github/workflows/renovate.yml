@@ -27,7 +27,7 @@ jobs:
       (github.event_name == 'issues' && github.event.sender.type != 'Bot' && github.event.issue.number == 1166)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         id: app-token
         with:
           client-id: ${{ secrets.ECOSPARK_APP_ID }}
@@ -58,7 +58,7 @@ jobs:
           cat "$CONFIG_FILE"
 
       - name: Self-hosted Renovate
-        uses: renovatebot/github-action@2804199d260ad00c1fae0e9e842888369391c776 # v46.3.10
+        uses: renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38 # v48.0.0
         with:
           token: ${{ steps.app-token.outputs.token }}
           configurationFile: .renovate-runner-config.json5

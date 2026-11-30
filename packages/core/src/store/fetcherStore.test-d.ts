@@ -48,6 +48,10 @@ test('unannotated getKey params are inferred (not any) from the fetcher', () => 
       expectTypeOf(id).toEqualTypeOf<string>()
       return id
     },
+    refetchInterval: (_i, id) => {
+      expectTypeOf(id).toEqualTypeOf<string>()
+      return id === 'static' ? false : 60_000
+    },
     fetch: () => (id: string) => of<Widget>({id, label: ''}),
   })
 })
@@ -79,18 +83,6 @@ test('the params tuple is enforced per fetcher', () => {
   void widget.getState(instance, 123)
   // @ts-expect-error — list fetcher takes no params
   void widgets.getState(instance, 'nope')
-})
-
-test('setData updater is typed to TData', () => {
-  widget.setData(instance, ['w1'], {id: 'w1', label: 'x'})
-  widget.setData(instance, ['w1'], (current) => {
-    expectTypeOf(current).toEqualTypeOf<Widget | undefined>()
-    return {id: 'w1', label: 'y'}
-  })
-  // @ts-expect-error — value must be a full Widget
-  widget.setData(instance, ['w1'], {id: 'w1'})
-  // @ts-expect-error — updater function must return TData
-  widget.setData(instance, ['w1'], () => 42)
 })
 
 test('defineMutation resolves to a MutationResult of TResult with a typed input', () => {

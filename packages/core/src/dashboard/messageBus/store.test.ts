@@ -9,8 +9,8 @@ const bus = vi.hoisted(() => ({
   installed: vi.fn(),
 }))
 
-vi.mock('./bus', () => ({
-  connectMessageBus: bus.connect,
+vi.mock('./bus', () => ({connectMessageBus: bus.connect}))
+vi.mock('./environment', () => ({
   isMessageBusInstalled: bus.installed,
   isMessageBusEnvironment: bus.installed,
   isMessageBusHost: () => false,
@@ -84,6 +84,16 @@ describe('dashboard message bus store', () => {
     // The fallback itself lives in connectApplicationToMessageBus (covered in bus.test.ts);
     // the store's job is only to pass the option through unchanged.
     expect(bus.connect).toHaveBeenCalledWith({moduleId: undefined})
+
+    instance.dispose()
+  })
+
+  it('connects with the parent key the host rendered the instance under', () => {
+    const instance = createSanityInstance(config)
+
+    getDashboardMessageBus(instance, 'app/views/tile', 'parent-key')
+
+    expect(bus.connect).toHaveBeenCalledWith({moduleId: 'app/views/tile', parentKey: 'parent-key'})
 
     instance.dispose()
   })

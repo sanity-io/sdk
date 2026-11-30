@@ -1,6 +1,6 @@
 {
   "name": "@sanity/sdk",
-  "version": "3.11.0",
+  "version": "3.17.0",
   "private": false,
   "description": "Sanity SDK",
   "keywords": [
@@ -78,6 +78,7 @@
     "dev": "pkg watch",
     "docs": "typedoc --json docs/typedoc.json --tsconfig ./tsconfig.dist.json",
     "format": "oxfmt",
+    "generate:preferences": "node scripts/generate-preferences.ts && oxfmt src/preferences/definitions.json src/preferences/registry.generated.ts",
     "lint": "oxlint",
     "prepublishOnly": "pnpm run build",
     "test": "vitest run",
@@ -92,18 +93,19 @@
     "@sanity/diff-match-patch": "^3.2.1",
     "@sanity/diff-patch": "^7.0.0",
     "@sanity/id-utils": "^1.1.0",
-    "@sanity/image-url": "^2.1.1",
+    "@sanity/image-url": "^2.2.0",
     "@sanity/json-match": "^1.0.5",
     "@sanity/message-protocol": "catalog:",
-    "@sanity/mutate": "^0.18.2",
+    "@sanity/mutate": "^0.18.4",
     "@sanity/telemetry": "^1.1.0",
     "@sanity/types": "catalog:",
+    "@sentry/browser": "^11.20.0",
     "groq": "catalog:",
     "groq-js": "catalog:",
     "reselect": "^5.3.0",
     "rxjs": "catalog:",
     "rxjs-exhaustmap-with-trailing": "^2.1.1",
-    "zustand": "^5.0.16"
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@repo/config-oxlint": "workspace:*",
@@ -115,6 +117,7 @@
     "@sanity/pkg-utils": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
+    "json-schema-to-typescript": "^16.0.0",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "rolldown": "catalog:",
@@ -123,5 +126,5 @@
     "vitest": "catalog:"
   },
   "browserslist": "extends @sanity/browserslist-config",
-  "packageManager": "pnpm@12.14.0"
+  "packageManager": "pnpm@12.23.0"
 }

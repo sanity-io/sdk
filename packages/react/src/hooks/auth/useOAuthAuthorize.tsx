@@ -23,7 +23,7 @@ import {createCallbackHook} from '../helpers/createCallbackHook'
  * ```
  *
  * @returns A function that starts the OAuth flow by navigating to the authorization URL
- * @public
+ * @beta
  * @category Authentication
  */
 export const useOAuthAuthorize = createCallbackHook(startOAuthAuthorization)

@@ -1,3 +1,4 @@
+import {type View} from '@sanity/sdk/dashboard'
 import {
   render,
   renderHook,
@@ -16,6 +17,23 @@ export const resources = {
   'canvas': {canvasId: 'canvas-id'},
   'dataset': {projectId: 'resource-project-id', dataset: 'resource-dataset'},
 } as const
+
+export const viewApplication = {
+  id: 'application-1',
+  type: 'coreApp',
+  name: 'notes',
+  title: 'Notes',
+  reference: 'organization-1/notes',
+  icon: null,
+  slug: 'notes',
+  organizationId: 'organization-1',
+  isSingleton: false,
+  visibility: 'default',
+  externalUrl: null,
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  isLocal: false,
+} satisfies View['application']
 
 type WrapperComponent = React.ComponentType<{children: React.ReactNode}>
 

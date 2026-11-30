@@ -33,14 +33,9 @@ export {
 export {useApplicationConfigs} from '../hooks/dashboard/useApplicationConfigs'
 export {useApplicationContext} from '../hooks/dashboard/useApplicationContext'
 export {useApplicationForegroundId} from '../hooks/dashboard/useApplicationForegroundId'
-export {
-  type DashboardApplication,
-  type DashboardApplicationBase,
-  type DashboardInstallation,
-  type DashboardView,
-  type DashboardWebWorker,
-  useApplications,
-} from '../hooks/dashboard/useApplications'
+export {useApplicationId} from '../hooks/dashboard/useApplicationId'
+export {useApplications} from '../hooks/dashboard/useApplications'
+export {useAssetSource} from '../hooks/dashboard/useAssetSource'
 export {useAuthToken} from '../hooks/dashboard/useAuthToken'
 export {useCapabilities} from '../hooks/dashboard/useCapabilities'
 export {useCurrentUser} from '../hooks/dashboard/useCurrentUser'
@@ -55,17 +50,23 @@ export {
   useNavigateToStudioDocument,
 } from '../hooks/dashboard/useNavigateToStudioDocument'
 export {useOrganizationId} from '../hooks/dashboard/useOrganizationId'
+export {usePanel} from '../hooks/dashboard/usePanel'
 export {useRemoteClient} from '../hooks/dashboard/useRemoteClient'
+export {useTile} from '../hooks/dashboard/useTile'
 export {useTopic} from '../hooks/dashboard/useTopic'
+export {useView} from '../hooks/dashboard/useView'
 export {useWindowTitle} from '../hooks/dashboard/useWindowTitle'
 export {useWorker, type WorkerClient, type WorkerTypes} from '../hooks/dashboard/useWorker'
 export type {
   ApplicationConfig,
   ApplicationConfigAppType,
   ApplicationContext,
+  AssetSourceView,
   Capability,
   CapabilityRecord,
   ConnectMessageBusOptions,
+  DashboardApplication,
+  DashboardInstallation,
   DashboardTopics,
   EventTopic,
   EventTopicDef,
@@ -84,15 +85,21 @@ export type {
   MessageBusStateSource,
   NavigationLocation,
   NavigationTarget,
+  PanelView,
   PayloadOf,
   RemoteModuleRef,
   ReplyOf,
   StateTopic,
   StateTopicDef,
+  TileView,
   TopicData,
   TopicName,
   TopicResult,
   Topics,
   ValueOf,
+  View,
+  WebWorker,
+  WebWorkerProps,
+  WindowView,
 } from '@sanity/sdk/dashboard'
 export {capabilities, connectMessageBus, MessageBusError, TopicError} from '@sanity/sdk/dashboard'

@@ -1,9 +1,10 @@
 import {ClientError, ConnectionFailedError, CorsOriginError, ServerError} from '@sanity/client'
-import {BehaviorSubject, concat, defer, Observable, of, throwError} from 'rxjs'
+import {BehaviorSubject, concat, defer, NEVER, Observable, of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {OUT_OF_SYNC_RETRY_COUNT, OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
 import {DocumentInaccessibleError} from '../document/documentInaccessibleError'
+import {PreferenceError} from '../preferences/preferenceError'
 import {retryOnCredentialChange, retryRead} from './retry'
 
 const clientError = (statusCode: number, body: object = {}) =>
@@ -38,11 +39,22 @@ describe('retryRead', () => {
   afterEach(() => vi.useRealTimers())
 
   it.each([
-    ['a network error', new Error('Request error while attempting to reach')],
+    ['a network error', new TypeError('Failed to fetch')],
+    [
+      'a network error in Node',
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('other side closed'), {code: 'UND_ERR_SOCKET'}),
+      }),
+    ],
+    ['a timeout', Object.assign(new Error('Request timed out'), {name: 'TimeoutError'})],
     ['a 5xx', new ServerError({statusCode: 503, headers: {}, body: {}})],
     ['a 408', clientError(408)],
     ['a 429', clientError(429)],
     ['a dropped listener', new ConnectionFailedError('closed')],
+    [
+      'a wrapped network error',
+      new PreferenceError('networkError', 'offline', {cause: new TypeError('Failed to fetch')}),
+    ],
   ])('retries %s after a backoff without reporting it', async (_, error) => {
     const read = startRead([error])
     expect(read.values).toEqual([])
@@ -58,6 +70,7 @@ describe('retryRead', () => {
     ['an expired session', clientError(401, {errorCode: 'SIO-401-AEX'})],
     ['a rejected listener', new ConnectionFailedError('rejected', {status: 401})],
     ['an unreadable document', new DocumentInaccessibleError('doc')],
+    ['a wrapped 401', new PreferenceError('requestFailed', '401', {cause: clientError(401)})],
   ])('reports %s and retries it only once the credential changes', async (_, error) => {
     const read = startRead([error])
     expect(read.setError).toHaveBeenCalledWith(error)
@@ -71,10 +84,33 @@ describe('retryRead', () => {
     expect(read.setError).toHaveBeenLastCalledWith(undefined)
   })
 
+  it('clears a session error once the credential changes, before the retry responds', () => {
+    const error = clientError(401)
+    const read = startRead([error, NEVER])
+
+    read.renewCredential()
+
+    expect(read.attempts()).toBe(2)
+    expect(read.setError.mock.calls).toEqual([[error], [undefined]])
+  })
+
+  it('reports a session error again when the new credential is rejected too', () => {
+    const error = clientError(401)
+    const read = startRead([error, error])
+
+    read.renewCredential()
+
+    expect(read.setError.mock.calls).toEqual([[error], [undefined], [error]])
+  })
+
   it.each([
     ['a 400', clientError(400)],
     ['a 403', clientError(403)],
     ['a CORS error', new CorsOriginError({projectId: 'p'})],
+    ['a wrapped 403', new PreferenceError('accessDenied', '403', {cause: clientError(403)})],
+    ['a preference error the SDK raised', new PreferenceError('keyNotDeclared', 'unknown key')],
+    ['an answer the read rejected', new Error('The response is not a canvas')],
+    ['a bug in the read', new TypeError("Cannot read properties of undefined (reading 'data')")],
   ])('reports %s and never retries it', async (_, error) => {
     const read = startRead([error])
     expect(read.setError).toHaveBeenCalledWith(error)
@@ -98,6 +134,15 @@ describe('retryRead', () => {
 
     expect(read.setError.mock.calls).toEqual([[error], [undefined]])
     expect(read.values).toEqual(['ok'])
+  })
+
+  it.each(missingAccess)('clears %s once the credential changes during its backoff', (_, error) => {
+    const read = startRead([error, NEVER])
+
+    read.renewCredential()
+
+    expect(read.attempts()).toBe(2)
+    expect(read.setError.mock.calls).toEqual([[error], [undefined]])
   })
 
   it.each(missingAccess)(

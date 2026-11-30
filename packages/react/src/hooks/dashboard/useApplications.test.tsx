@@ -6,6 +6,7 @@ import {
 } from '@sanity/sdk'
 import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
 import {
+  type DashboardApplication,
   type LocalApplication,
   type MessageBusHost,
   TopicError,
@@ -16,7 +17,7 @@ import {ErrorBoundary} from 'react-error-boundary'
 import {afterEach, beforeEach, describe, expect, expectTypeOf, it, vi} from 'vitest'
 
 import {act, render, renderHook, screen} from '../../../test/test-utils'
-import {type DashboardApplication, useApplications} from './useApplications'
+import {useApplications} from './useApplications'
 
 const MESSAGE_BUS_KEY = Symbol.for('sanity.os.bus')
 
@@ -55,7 +56,7 @@ const application = {
         title: 'Inbox',
         version: '1',
         moduleId: 'App',
-        metadata: null,
+        metadata: {dock: {group: 'applications', order: 1}},
       },
       {
         id: 'panel-1',
@@ -64,7 +65,7 @@ const application = {
         title: 'Notifications',
         version: '1',
         moduleId: 'views/notifications',
-        metadata: {dock: {group: 'dock.applications', order: 1}},
+        metadata: {dock: {order: 1}},
       },
       {
         id: 'tile-1',
@@ -153,6 +154,7 @@ const installation = {
     icon: null,
     // Distinct from the installing org: the bundle is hosted under the publisher's org.
     organizationId: 'organization-publisher',
+    updatedAt: '2026-01-02T00:00:00.000Z',
   },
   interfaces: [
     {
@@ -213,23 +215,19 @@ describe('useApplications', () => {
       activeDeployment: {id: 'deployment-1'},
       config: {mfManifest: {}},
     })
-    expect(federated?.views[0]?.application).not.toHaveProperty('activeDeployment')
-    expect(federated?.views[0]?.application).not.toHaveProperty('config')
-    expect(federated?.webWorkers[0]?.application).not.toHaveProperty('activeDeployment')
-    expect(federated?.webWorkers[0]?.application).not.toHaveProperty('config')
     expect(federated?.views).toEqual([
-      expect.objectContaining({
-        application: expect.objectContaining({id: 'application-1'}),
-        module: {
-          entry: 'https://inbox-apps-organization-1.sanity.run',
-          moduleId: 'application-1/App',
-          version: '1',
-        },
-        name: 'inbox',
+      {
+        id: 'view-1',
         surface: 'window',
-      }),
+        name: 'inbox',
+        title: 'Inbox',
+        version: '1',
+        moduleId: 'App',
+        metadata: {dock: {group: 'applications', order: 1}},
+        entry: 'https://inbox--apps--organization-1.sanity.run',
+      },
       expect.objectContaining({
-        module: expect.objectContaining({moduleId: 'application-1/views/notifications'}),
+        moduleId: 'views/notifications',
         name: 'notifications',
         surface: 'panel',
       }),
@@ -237,15 +235,24 @@ describe('useApplications', () => {
       expect.objectContaining({name: 'library', surface: 'asset_source'}),
     ])
     expect(federated?.webWorkers).toEqual([
-      expect.objectContaining({
-        module: expect.objectContaining({moduleId: 'application-1/services/sync'}),
-        name: 'sync',
+      {
+        id: 'worker-1',
         type: 'worker',
-      }),
+        name: 'sync',
+        title: 'Sync',
+        version: '1',
+        moduleId: 'services/sync',
+        metadata: null,
+        entry: 'https://inbox--apps--organization-1.sanity.run',
+      },
     ])
     expect(nonFederated).toMatchObject({views: [], webWorkers: []})
-    expect(nonSingleton?.views[0]?.module.entry).toBe('https://canvas.sanity.studio')
-    expect(result.current.map(({isLocal}) => isLocal)).toEqual([false, false, false])
+    expect(nonSingleton?.views[0]?.entry).toBe('https://canvas.sanity.studio')
+    expect(result.current.map((entry) => 'isLocal' in entry && entry.isLocal)).toEqual([
+      false,
+      false,
+      false,
+    ])
   })
 
   it('marks dev-server applications local and loads their modules from the dev server', () => {
@@ -253,15 +260,16 @@ describe('useApplications', () => {
 
     const {result} = renderHook(() => useApplications())
 
-    expect(result.current.map(({id, isLocal}) => [id, isLocal])).toEqual([
+    expect(result.current.map((entry) => [entry.id, 'isLocal' in entry && entry.isLocal])).toEqual([
       ['application-1', false],
       ['application-5', true],
       ['installation-1', false],
     ])
+    // Installations are never served by a dev server.
+    expect(result.current[2]).not.toHaveProperty('isLocal')
     const local = result.current[1]
     expect(local).toMatchObject({type: 'coreApp', local: {host: 'localhost', port: 3333}})
-    expect(local?.views[0]?.module.entry).toBe('http://localhost:3333')
-    expect(local?.views[0]?.application).toMatchObject({id: 'application-5', isLocal: true})
+    expect(local?.views[0]?.entry).toBe('http://localhost:3333')
   })
 
   it('shapes installations alongside applications in one consistent shape', () => {
@@ -286,24 +294,21 @@ describe('useApplications', () => {
       updatedAt: '2026-01-02T00:00:00.000Z',
       installation,
     })
-    // Raw record fields must not leak onto the shaped entry, nor the raw record onto its views.
+    // Raw record fields must not leak onto the shaped entry.
     expect(shaped).not.toHaveProperty('applicationId')
     expect(shaped).not.toHaveProperty('installedBy')
-    expect(shaped?.views[0]?.application).not.toHaveProperty('installation')
     expect(shaped?.views).toEqual([
       expect.objectContaining({
         name: 'remote',
         surface: 'window',
-        module: {
-          entry: 'https://remote-apps-organization-publisher.sanity.run',
-          moduleId: 'installation-1/App',
-          version: '1',
-        },
+        entry: 'https://remote--apps--organization-publisher.sanity.run',
+        moduleId: 'App',
+        version: '1',
       }),
       expect.objectContaining({
         name: 'remote-panel',
         surface: 'panel',
-        module: expect.objectContaining({moduleId: 'installation-1/views/panel'}),
+        moduleId: 'views/panel',
       }),
     ])
     expect(shaped?.webWorkers).toEqual([])
@@ -357,7 +362,7 @@ describe('useApplications', () => {
 
     const {result} = renderHook(() => useApplications())
 
-    expect(result.current[0]?.views[0]?.module.entry).toBe('https://apps.example.com')
+    expect(result.current[0]?.views[0]?.entry).toBe('https://apps.example.com')
   })
 
   it('exposes no views or web workers for an application without a resolvable origin', () => {
@@ -374,14 +379,24 @@ describe('useApplications', () => {
     ])
   })
 
+  it('loads a custom app from its organization address', () => {
+    emitApplications([{...nonSingletonApplication, slug: 'marketing', isLegacy: false}])
+
+    const {result} = renderHook(() => useApplications())
+
+    expect(result.current[0]?.views[0]?.entry).toBe(
+      'https://marketing--apps--organization-1.sanity.run',
+    )
+  })
+
   it('uses the staging application origin', () => {
     vi.stubGlobal('__SANITY_STAGING__', true)
     emitApplications([application, nonSingletonApplication])
 
     const {result} = renderHook(() => useApplications())
 
-    expect(result.current.map(({views}) => views[0]?.module.entry)).toEqual([
-      'https://inbox-apps-organization-1.run.sanity.work',
+    expect(result.current.map(({views}) => views[0]?.entry)).toEqual([
+      'https://inbox--apps--organization-1.run.sanity.work',
       'https://canvas.studio.sanity.work',
     ])
   })

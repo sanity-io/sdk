@@ -2,6 +2,7 @@
  * @module exports
  */
 export {AuthBoundary, type AuthBoundaryProps} from '../components/auth/AuthBoundary'
+export {LoginError, type LoginErrorProps} from '../components/auth/LoginError'
 export {SanityApp, type SanityAppProps} from '../components/SanityApp'
 export {SDKProvider, type SDKProviderProps} from '../components/SDKProvider'
 export {type DocumentHandle, type DocumentTypeHandle, type ResourceHandle} from '../config/handles'
@@ -75,6 +76,7 @@ export {
 } from '../hooks/documents/useDocuments'
 export {type FetcherHookResult} from '../hooks/helpers/createFetcherHook'
 export {type MutationHookResult} from '../hooks/helpers/createMutationHook'
+export {type PagedFetcherHookResult} from '../hooks/helpers/createPagedFetcherHook'
 export {useInstallation} from '../hooks/installations/useInstallation'
 export {useInstallations} from '../hooks/installations/useInstallations'
 export {useOrganization} from '../hooks/organizations/useOrganization'
@@ -84,6 +86,13 @@ export {
   type PaginatedDocumentsResponse,
   usePaginatedDocuments,
 } from '../hooks/paginatedDocuments/usePaginatedDocuments'
+export {useUpdateUserPreference} from '../hooks/preferences/useUpdateUserPreference'
+export {useUpdateUserPreferenceList} from '../hooks/preferences/useUpdateUserPreferenceList'
+export {useUserPreference} from '../hooks/preferences/useUserPreference'
+export {
+  type UserPreferenceListResult,
+  useUserPreferenceList,
+} from '../hooks/preferences/useUserPreferenceList'
 export {usePresence} from '../hooks/presence/usePresence'
 export {
   usePresenceForDocument,

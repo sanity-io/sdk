@@ -1,13 +1,17 @@
 import {ClientError} from '@sanity/client'
-import {type CurrentUser, getProjectAccessErrorProjectId} from '@sanity/sdk'
-import {installMessageBus, isDashboardEnvironment, resetMessageBus} from '@sanity/sdk/_internal'
+import {type CurrentUser, getProjectAccessErrorProjectId, PreferenceError} from '@sanity/sdk'
+import {
+  installMessageBus,
+  isDashboardEnvironment,
+  resetMessageBus,
+  toAuthError,
+} from '@sanity/sdk/_internal'
 import {type MessageBusHost, type PayloadOf} from '@sanity/sdk/dashboard'
 import {fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {ErrorBoundary, type FallbackProps} from 'react-error-boundary'
-import {afterEach, beforeEach, describe, expect, it, type Mock, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, type Mock, onTestFinished, vi} from 'vitest'
 
 import {ResourceProvider} from '../../context/ResourceProvider'
-import {AuthError} from './AuthError'
 import {LoginError} from './LoginError'
 
 vi.mock('@sanity/sdk/_internal', async () => {
@@ -54,7 +58,7 @@ describe('LoginError', () => {
 
   it('shows authentication error and retry button', async () => {
     const mockReset = vi.fn()
-    const error = new AuthError(new Error('Test error'))
+    const error = toAuthError(new Error('Test error'))
 
     render(
       <ResourceProvider fallback={null}>
@@ -220,7 +224,7 @@ describe('LoginError', () => {
         description: 'User is not a member of this project.',
       },
     })
-    const error = new AuthError(clientError)
+    const error = toAuthError(clientError)
     const mockReset = vi.fn()
 
     render(
@@ -263,7 +267,7 @@ describe('LoginError', () => {
     const clientError = makeClientError(401, {
       error: {type: 'someOther401Type', description: 'Token is invalid'},
     })
-    const error = new AuthError(clientError)
+    const error = toAuthError(clientError)
 
     render(
       <ResourceProvider fallback={null}>
@@ -281,6 +285,64 @@ describe('LoginError', () => {
     })
   })
 
+  it('auto-logs-out on a 401 from a preference read outside the dashboard', async () => {
+    const clientError = makeClientError(401, {
+      error: {type: 'someOther401Type', description: 'Token is invalid'},
+    })
+    const error = new PreferenceError('unauthorized', 'Token is invalid', {
+      statusCode: 401,
+      cause: clientError,
+    })
+
+    render(
+      <ResourceProvider fallback={null}>
+        <LoginError error={error} resetErrorBoundary={vi.fn()} />
+      </ResourceProvider>,
+    )
+
+    expect(await screen.findByText('Signing you out and returning to login...')).toBeInTheDocument()
+    await waitFor(() => expect(mockLogout).toHaveBeenCalled())
+  })
+
+  it("shows the project access screen on a preference read's projectUserNotFound 401", () => {
+    const clientError = makeClientError(401, {
+      error: {
+        type: 'projectUserNotFoundError',
+        description: 'User is not a member of this project.',
+      },
+    })
+    const error = new PreferenceError('unauthorized', 'User is not a member of this project.', {
+      statusCode: 401,
+      cause: clientError,
+    })
+
+    render(
+      <ResourceProvider fallback={null}>
+        <LoginError error={error} resetErrorBoundary={vi.fn()} />
+      </ResourceProvider>,
+    )
+
+    expect(screen.getByText("You don't have access to this project")).toBeInTheDocument()
+  })
+
+  it("rethrows a preference error that isn't a 401, for the app's own error boundary", () => {
+    const clientError = makeClientError(400, {code: 'levelNotAllowed', message: 'Not allowed'})
+    const error = new PreferenceError('levelNotAllowed', 'Not allowed', {
+      statusCode: 400,
+      cause: clientError,
+    })
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleErrorSpy.mockRestore())
+
+    expect(() =>
+      render(
+        <ResourceProvider fallback={null}>
+          <LoginError error={error} resetErrorBoundary={vi.fn()} />
+        </ResourceProvider>,
+      ),
+    ).toThrow(error)
+  })
+
   // In the dashboard we must not auto-log-out on a generic 401.
   // ComlinkTokenRefreshProvider is responsible for asking the parent window
   // for a fresh token; the Retry button stays as a manual fallback.
@@ -291,7 +353,7 @@ describe('LoginError', () => {
     const clientError = makeClientError(401, {
       error: {type: 'someOther401Type', description: 'Token is invalid'},
     })
-    const error = new AuthError(clientError)
+    const error = toAuthError(clientError)
 
     render(
       <ResourceProvider projectId="abc123" dataset="production" fallback={null}>
@@ -311,9 +373,7 @@ describe('LoginError', () => {
   })
 
   it('explains an expired session ID on a 404', () => {
-    const error = new AuthError(
-      makeClientError(404, {message: 'Session with sid abc123 not found'}),
-    )
+    const error = toAuthError(makeClientError(404, {message: 'Session with sid abc123 not found'}))
 
     render(
       <ResourceProvider fallback={null}>
@@ -326,7 +386,7 @@ describe('LoginError', () => {
   })
 
   it('explains an invalid login link on any other 404', () => {
-    const error = new AuthError(makeClientError(404, {message: 'Not found'}))
+    const error = toAuthError(makeClientError(404, {message: 'Not found'}))
 
     render(
       <ResourceProvider fallback={null}>
@@ -341,7 +401,7 @@ describe('LoginError', () => {
 
   describe('project access screen', () => {
     const projectUserNotFound = (headers: Record<string, string> = {}) =>
-      new AuthError(
+      toAuthError(
         new ClientError({
           statusCode: 401,
           headers,
@@ -554,7 +614,7 @@ describe('LoginError', () => {
         requests.push(message.payload)
         message.reply({ok: true})
       })
-      const error = new AuthError(
+      const error = toAuthError(
         makeClientError(401, {
           error: {
             type: 'projectUserNotFoundError',
@@ -582,7 +642,7 @@ describe('LoginError', () => {
         requests.push(message.payload)
         message.reply({ok: true})
       })
-      const error = new AuthError(
+      const error = toAuthError(
         makeClientError(401, {
           error: {
             type: 'projectUserNotFoundError',
@@ -604,7 +664,7 @@ describe('LoginError', () => {
     })
 
     const projectUserNotFound = () =>
-      new AuthError(
+      toAuthError(
         makeClientError(401, {
           error: {
             type: 'projectUserNotFoundError',
@@ -653,7 +713,7 @@ describe('LoginError', () => {
     it('falls back to comlink when a bus is installed but cannot connect', async () => {
       vi.stubGlobal('__SANITY_APP_ID__', undefined)
       vi.spyOn(console, 'warn').mockImplementation(() => {})
-      const error = new AuthError(
+      const error = toAuthError(
         makeClientError(401, {
           error: {
             type: 'projectUserNotFoundError',
@@ -677,7 +737,7 @@ describe('LoginError', () => {
 
     it('does not auto-log-out on a non-projectUserNotFound 401 when a bus is installed', async () => {
       const mockReset = vi.fn()
-      const error = new AuthError(
+      const error = toAuthError(
         makeClientError(401, {error: {type: 'someOther401Type', description: 'Token is invalid'}}),
       )
 

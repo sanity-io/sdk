@@ -1,7 +1,9 @@
 import {expectTypeOf, test} from 'vitest'
 
 import {
+  type ApplicationConfig,
   type CapabilityRecord,
+  type DashboardApplication,
   type DashboardTopics,
   type EventTopic,
   type EventTopicDef,
@@ -17,12 +19,21 @@ import {
   type MessageBusMeta,
   type MessageBusQueryOptions,
   type PayloadOf,
+  type RemoteModuleRef,
   type ReplyOf,
   type StateTopicDef,
+  type TileView,
   type TopicName,
   type Topics,
   useApplicationBasePath,
+  type useAssetSource,
   useCapabilities,
+  type usePanel,
+  type useTile,
+  type useView,
+  type View,
+  type WebWorker,
+  type WebWorkerProps,
 } from './dashboard'
 import {
   type ApplicationStatus,
@@ -69,6 +80,64 @@ test('dashboard entrypoint exposes the message bus public types', () => {
   expectTypeOf<ReturnType<typeof useApplicationBasePath>>().toEqualTypeOf<string>()
   expectTypeOf<ReturnType<typeof useCapabilities>>().toEqualTypeOf<CapabilityRecord>()
   expectTypeOf<MessageBusHost['connections']['subscribe']>().toBeFunction()
+})
+
+test('view hooks return views with their application, useApplications lists them without', () => {
+  expectTypeOf<ReturnType<typeof useView>>().toEqualTypeOf<View>()
+  // Each hook returns the whole `View` member for its surface, not a narrower shape.
+  expectTypeOf<ReturnType<typeof usePanel>['view']>().toEqualTypeOf<
+    Extract<View, {surface: 'panel'}>
+  >()
+  expectTypeOf<ReturnType<typeof useTile>['view']>().toEqualTypeOf<
+    Extract<View, {surface: 'tile'}>
+  >()
+  expectTypeOf<ReturnType<typeof useAssetSource>['view']>().toEqualTypeOf<
+    Extract<View, {surface: 'asset_source'}>
+  >()
+  expectTypeOf<ReturnType<typeof useView>>().not.toHaveProperty('type')
+
+  // Every interface type except `worker` is a view, with `app` as `window`.
+  expectTypeOf<View['surface']>().toEqualTypeOf<'window' | 'panel' | 'tile' | 'asset_source'>()
+
+  type ListedView = DashboardApplication['views'][number]
+  expectTypeOf<ListedView>().not.toHaveProperty('application')
+  expectTypeOf<DashboardApplication['webWorkers'][number]>().not.toHaveProperty('application')
+  // `surface` still narrows `metadata` on a listed view.
+  expectTypeOf<Extract<ListedView, {surface: 'tile'}>['metadata']>().toEqualTypeOf<
+    TileView['metadata']
+  >()
+
+  expectTypeOf<WebWorker['application']>().toEqualTypeOf<View['application']>()
+  expectTypeOf<View['application']>().not.toHaveProperty('views')
+  expectTypeOf<View['application']>().not.toHaveProperty('webWorkers')
+  // Each kind keeps its own fields, so `type` still narrows.
+  expectTypeOf<Extract<View['application'], {type: 'installation'}>>().toHaveProperty(
+    'installation',
+  )
+  // Views, web workers and application configs share the same flat module fields.
+  expectTypeOf<View>().toExtend<RemoteModuleRef>()
+  expectTypeOf<WebWorker>().toExtend<RemoteModuleRef>()
+  expectTypeOf<ApplicationConfig>().toExtend<RemoteModuleRef>()
+})
+
+test('WebWorkerProps describes the worker with its application', () => {
+  expectTypeOf<WebWorkerProps['worker']>().toEqualTypeOf<WebWorker>()
+})
+
+test('WebWorkerProps bus.subscribe takes a handler and has no observable form', () => {
+  const worker = ({bus}: WebWorkerProps) => {
+    bus.subscribe('workers.post', (message) => {
+      expectTypeOf(message.type).toEqualTypeOf<'workers.post'>()
+    })
+    bus.subscribe('auth.token', (value) => {
+      expectTypeOf(value).toEqualTypeOf<string | null>()
+    })
+    // @ts-expect-error an event topic cannot be subscribed to without a handler
+    bus.subscribe('workers.post')
+    // @ts-expect-error a state topic cannot be subscribed to without a handler
+    bus.subscribe('auth.token')
+  }
+  expectTypeOf(worker).toBeFunction()
 })
 
 test('internal entrypoint exposes dashboard internals', () => {

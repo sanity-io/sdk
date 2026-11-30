@@ -3,6 +3,7 @@ import {type MutationResult} from '@sanity/sdk/_internal'
 import {useCallback, useRef, useState} from 'react'
 
 import {useSanityInstance} from '../context/useSanityInstance'
+import {withSdkOrigin} from './withSdkOrigin'
 
 /**
  * The value returned by a mutation-backed hook. The write-side counterpart to
@@ -38,7 +39,8 @@ type MutationState<TResult> =
   | {status: 'error'; data: TResult | undefined; error: unknown}
 
 /**
- * Builds a hook over a core mutation action (the result of `defineMutation`).
+ * Builds a hook over a core mutation action (the result of `defineMutation`, or any action that
+ * resolves with `{data}`).
  * The write-side counterpart to {@link createFetcherHook}: it binds the action
  * to the current {@link SanityInstance} and tracks `{isPending, error, data}`
  * locally. `mutate` resolves with the server response only — the mutation's
@@ -48,11 +50,14 @@ type MutationState<TResult> =
  * @internal
  */
 export function createMutationHook<TInput, TResult>(
-  mutation: (instance: SanityInstance, input: TInput) => Promise<MutationResult<TResult>>,
+  mutation: (
+    instance: SanityInstance,
+    input: TInput,
+  ) => Promise<Pick<MutationResult<TResult>, 'data'>>,
 ): () => MutationHookResult<TInput, TResult> {
   const idle: MutationState<TResult> = {status: 'idle', data: undefined, error: undefined}
 
-  return function useMutationHook(): MutationHookResult<TInput, TResult> {
+  return withSdkOrigin(function useMutationHook(): MutationHookResult<TInput, TResult> {
     const instance = useSanityInstance()
     const [state, setState] = useState<MutationState<TResult>>(idle)
     // Increments per call; only the latest call is allowed to write state, so an
@@ -91,5 +96,5 @@ export function createMutationHook<TInput, TResult>(
       data: state.data,
       reset,
     }
-  }
+  })
 }

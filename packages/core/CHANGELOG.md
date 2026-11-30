@@ -1,5 +1,162 @@
 # Changelog
 
+## 3.17.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.16.0...sdk-v3.17.0)
+
+_2026-11-26_
+
+### Features
+
+- **core:** Add `requestTagPrefix` to `SanityConfig` so apps can append a segment under `sanity.sdk` for all outgoing API requests, including auth and presence. For example, setting `requestTagPrefix: 'workbench'` sends tags like `sanity.sdk.workbench.<tag>` and `sanity.sdk.workbench.auth.<tag>`. ([#1609](https://github.com/sanity-io/sdk/pull/1609)) ([d31fb8d](https://github.com/sanity-io/sdk/commit/d31fb8d25bec3d543538d7e68e0a95d48f727b87)) by [@binoy14](https://github.com/binoy14)
+- **core:** Load a custom SDK app's views and workers from its organization address (`<slug>--apps--<organizationId>.sanity.run`) when Dashboard marks it as a non-legacy app. Studios and legacy apps still load from `<slug>.sanity.studio`. ([#1642](https://github.com/sanity-io/sdk/pull/1642)) ([4a460e3](https://github.com/sanity-io/sdk/commit/4a460e376b1b82c36e35b831b39b35048ca95003)) by [@joshuaellis](https://github.com/joshuaellis)
+
+## 3.16.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.15.0...sdk-v3.16.0)
+
+_2026-11-25_
+
+### Features
+
+- When someone comes back to an app's tab, the projects, applications, preferences and other cached API data it shows are fetched again if they're more than 30 seconds old. Set `refetchOnWindowFocus: false` in the app's config to turn this off. ([#1575](https://github.com/sanity-io/sdk/pull/1575)) ([f90b767](https://github.com/sanity-io/sdk/commit/f90b76709c477bef9693117a730b87fab996be12)) by [@joshuaellis](https://github.com/joshuaellis)
+- An installation's `application` now has `updatedAt`, when the installed app last changed. Pass `organization` in `include` to also get `application.organization.logoUrl`, the logo of the organization that publishes the app. ([#1608](https://github.com/sanity-io/sdk/pull/1608)) ([9d63774](https://github.com/sanity-io/sdk/commit/9d63774fc19038e4568512aee608cf6a4d8f7112)) by [@joshuaellis](https://github.com/joshuaellis)
+- **auth:** `auth.includeUserAttributes` adds the signed-in user's attributes to the current user. ([#1634](https://github.com/sanity-io/sdk/pull/1634)) ([8548949](https://github.com/sanity-io/sdk/commit/854894908e6ef79e846818fc283708d16836e537)) by [@gu-stav](https://github.com/gu-stav)
+- **core:** Projects returned by the project and projects APIs include `logoUrl`, the bare CDN URL of the project's logo, or `null` when it has none. ([#1618](https://github.com/sanity-io/sdk/pull/1618)) ([8011cb5](https://github.com/sanity-io/sdk/commit/8011cb512aaec2bef4d25507bff88452d0e4e2d9)) by [@joshuaellis](https://github.com/joshuaellis)
+- **preferences:** `useUserPreference` and `useUserPreferenceList` (and the underlying `userPreference` and `userPreferenceList` fetchers) now accept a `refetchInterval` option to adjust the polling interval in milliseconds or pass `false` to disable polling. Polling continues to default to 60 seconds. ([#1628](https://github.com/sanity-io/sdk/pull/1628)) ([7f79ae4](https://github.com/sanity-io/sdk/commit/7f79ae459a7a823ef1e25768ea8aa908a1018c96)) by [@binoy14](https://github.com/binoy14)
+- **dashboard:** Dashboard views and web workers share one `View` and `WebWorker` type from `@sanity/sdk/dashboard`, replacing `DashboardView` and `DashboardWebWorker`. View hooks return `surface` and `application` instead of `type`. ([#1627](https://github.com/sanity-io/sdk/pull/1627)) ([9e33f8e](https://github.com/sanity-io/sdk/commit/9e33f8e148cc42b7a04e4f283043e0519a906803)) by [@gu-stav](https://github.com/gu-stav)
+
+### Bug Fixes
+
+- **dashboard:** Mark the `@sanity/sdk/dashboard` and `@sanity/sdk-react/dashboard` exports as beta. ([#1635](https://github.com/sanity-io/sdk/pull/1635)) ([4188783](https://github.com/sanity-io/sdk/commit/41887833ad3dc1c5076e2458fae2b6a92e1e4ec3)) by [@gu-stav](https://github.com/gu-stav)
+- **document:** Submit the first ready document transaction without a one-second batching delay. Continue batching repeated edits, and flush pending edits before publish and other non-batchable transactions while preserving submission order. ([#1298](https://github.com/sanity-io/sdk/pull/1298)) ([98bf7ce](https://github.com/sanity-io/sdk/commit/98bf7ceddc300fe2dfc57e6de3f09bee600a0319)) by [@ryanbonial](https://github.com/ryanbonial)
+- **deps:** Update dependencies: `groq@6.25.0`, `sanity@6.25.0` ([#1632](https://github.com/sanity-io/sdk/pull/1632)) ([1afa4a4](https://github.com/sanity-io/sdk/commit/1afa4a4f42f0fea6390715255ed41048425fbef8)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sanity/mutate@0.18.4`, `@sanity/types@6.25.0` ([#1613](https://github.com/sanity-io/sdk/pull/1613)) ([165da89](https://github.com/sanity-io/sdk/commit/165da896cd1800df82e627205b4f5545b2a5ae41)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- Hundreds of components suspending on the same cached data, like a row each in a long table, no longer report "Maximum call stack size exceeded" errors when the data arrives, and the data is cleaned up once they unmount. ([#1619](https://github.com/sanity-io/sdk/pull/1619)) ([3c39c45](https://github.com/sanity-io/sdk/commit/3c39c45730b0158902e14d9622b73dcccccd193e)) by [@joshuaellis](https://github.com/joshuaellis)
+
+## 3.15.0
+
+### Minor Changes
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - `useUserPreference` shows the key's default while the preferences API can't be reached, instead of suspending through its retries and then throwing. The failure shows on `error` once the retries run out, and the next answer replaces the default. A change made with a function, or to a list, waits for the stored value instead of starting from the default.
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Organisations returned by the organisation and organisations APIs include `logoUrl`, the bare CDN URL of the organisation's logo, or `null` when it has none.
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - An application's `icon`, and an installation's `application.icon`, is the URL of an image on `cdn.sanity.io`. The API no longer returns SVG markup, so render it as an `<img>`. Studio workspace `icon` is still SVG markup. `updateApplication` no longer takes `icon`, since the API sets it on deploy. The applications API is experimental, so this change ships in a minor.
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Dashboard panels can tell what kind of document an app has open: `document.type` is now required on the application context. Pass the document's `_type` alongside its `id` to `useApplicationContext`. `useAgentResourceContext` takes a new `documentType` option, and in a federated app it sends no document without one.
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Export `WebWorkerProps` from the `dashboard` entries.
+
+### Patch Changes
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Clear a failed read's error as soon as the token changes, so an error boundary that resets on the new token renders the retried read.
+
+- [#1601](https://github.com/sanity-io/sdk/pull/1601) [`78ffd13`](https://github.com/sanity-io/sdk/commit/78ffd137086de1cdb3029c71747facd4ffdd8cb7) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Update dependencies: `groq-js@2.0.3`
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Update dependencies: `groq@6.24.0`, `sanity@6.24.0`
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Update dependencies: `@sanity/types@6.24.0`
+
+- [#1606](https://github.com/sanity-io/sdk/pull/1606) [`f5812db`](https://github.com/sanity-io/sdk/commit/f5812db48623b6a808a137fa7054dba3d30553c9) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Report the new user when `setAuthToken` sets a token for another user.
+
+## 3.14.0
+
+### Minor Changes
+
+- [#1585](https://github.com/sanity-io/sdk/pull/1585) [`ca0be05`](https://github.com/sanity-io/sdk/commit/ca0be058155c7e4fc0ac3f6513b49fe526afabf2) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Dashboard apps hosted on sanity.run load from their new address, `<slug>--apps--<organization-id>.sanity.run`.
+
+### Patch Changes
+
+- [#1582](https://github.com/sanity-io/sdk/pull/1582) [`8a66d6a`](https://github.com/sanity-io/sdk/commit/8a66d6a3eeeee35dded6e14d3b2a31abc193ffc9) Thanks [@RostiMelk](https://github.com/RostiMelk)! - `updateUserPreferenceListItem` resolves with `invalidated`, like the SDK's other mutations, which settles once the cached lists show the change. A caller that needs the list to include its change can wait for it instead of reading the list again.
+
+- [#1586](https://github.com/sanity-io/sdk/pull/1586) [`b47dfbb`](https://github.com/sanity-io/sdk/commit/b47dfbb20d434019d0fd3f0870c9a7628c5ce066) Thanks [@ryanbonial](https://github.com/ryanbonial)! - After a login that returns the session ID in the URL hash (`#sid=…`), the `sid` is now removed from the URL along with the other login params. Before, it stayed in the address bar, and reloading the page tried to exchange it again and failed with "The session ID is invalid or expired".
+
+## 3.13.0
+
+### Minor Changes
+
+- [#1477](https://github.com/sanity-io/sdk/pull/1477) [`bb54558`](https://github.com/sanity-io/sdk/commit/bb54558fe20794a9f465f212c9f623d24a30e910) Thanks [@stipsan](https://github.com/stipsan)! - Your `.groq` files now type your queries. `useQuery`, `getQueryState` and `resolveQuery` read the result and params types straight off a query imported through [`@sanity-labs/groq-content-mapper`](https://github.com/sanity-labs/groq-content-mapper): no generic to keep in sync, no registry entry, and params are checked too. This is experimental, and builds on `@sanity/client@8.11.0`.
+  
+  Before, you either wrote the type yourself or registered the query:
+  
+  ```tsx
+  const {data} = useQuery<Movie | null>({query: '*[_type == "movie" && _id == $id][0]', params: {id}})
+  ```
+  
+  After:
+  
+  ```tsx
+  import movieById from './movieById.groq' with {type: 'text'}
+  
+  const {data} = useQuery({query: movieById, params: {id}})
+  //     ^? Movie | null, and params that don't match the query are a type error
+  ```
+  
+  Plain strings, `defineQuery`, explicit generics, Typegen registrations and a query typed `any` resolve exactly as before. The brand carries no project or dataset and overrides the handle, like an explicit generic, so keep each dataset's `.groq` files in that dataset's `schemas` folder.
+
+- [#1509](https://github.com/sanity-io/sdk/pull/1509) [`e513a93`](https://github.com/sanity-io/sdk/commit/e513a93ccad172cbb3aec7c6df48696f788e6228) Thanks [@ryanbonial](https://github.com/ryanbonial)! - Apps built with the SDK now send unexpected SDK errors to Sanity's error tracking, through the `api.sanity.io` intake tunnel. This applies whether the app bundles the SDK or loads it with auto-updates. `@sanity/sdk` adds `@sentry/browser` as a dependency, loaded lazily the first time an SDK error boundary catches an unexpected error.
+  
+  Only errors thrown by SDK code that reach the `SDKProvider` or `AuthBoundary` error boundaries are reported. Errors from your own components are not, unless they wrap an SDK error as their `cause`. In that case the event includes your error's message and stack along with the SDK error. Expected SDK errors (document actions, message bus, Sanity API 4xx and 5xx responses, network failures, aborted requests), authentication and configuration errors, and CORS errors are not reported.
+  
+  Each event carries the error message and stack trace as they are, which includes the URLs of your app's script files. It also carries the SDK version, the name of the boundary that caught the error, and whether the app loads the SDK with auto-updates. The SDK adds no cookies, headers, request bodies, user details, or IP address. A page sends at most 10 events.
+  
+  Nothing is sent from local or development hosts (`localhost`, loopback and private network addresses, `*.localhost` and `*.local` names, and `file://` pages), from tests that render in jsdom or happy-dom, or from browsers driven by test automation such as Playwright or Cypress. To turn reporting on in those places while debugging, set `localStorage.SANITY_DEBUG_ERROR_REPORTING`.
+
+- [#1527](https://github.com/sanity-io/sdk/pull/1527) [`4a32181`](https://github.com/sanity-io/sdk/commit/4a3218152c9f5d4234256dff58b4da17e57b0888) Thanks [@joshuaellis](https://github.com/joshuaellis)! - `useUserPreference` reads a signed-in user's preference, like a list's layout, and `useUpdateUserPreference` changes it: pass a value, a function of the value on screen, or `undefined` to go back to the default. A change shows at once, sticks across reloads and browsers, and goes back if the API refuses it.
+
+- [#1528](https://github.com/sanity-io/sdk/pull/1528) [`481f36d`](https://github.com/sanity-io/sdk/commit/481f36d4e4708428583dfd87614cbe78c64c198a) Thanks [@joshuaellis](https://github.com/joshuaellis)! - `useUpdateUserPreference` changes a list preference, like starring and unstarring a project, by sending only the items added and removed, so a change made in another tab or browser is kept. A change shows at once, and goes back if the API refuses it, like when the list already holds 100 items.
+
+- [#1530](https://github.com/sanity-io/sdk/pull/1530) [`875db09`](https://github.com/sanity-io/sdk/commit/875db0990710f4b6dad8c78d7f563a0a2e83002b) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Preference hooks take `shared: true` to read and change the value everyone in a project or organization shares, for keys that have one, and `resourceType` to pick a project or an organization for a key stored in both. A preference says whether its value is the default (`isDefault`), shared (`shared`) or stored in a `resourceType`, and `canEdit` says whether the signed-in user can change it.
+
+- [#1532](https://github.com/sanity-io/sdk/pull/1532) [`125f0b0`](https://github.com/sanity-io/sdk/commit/125f0b0139cfb902f3b4069f074ea4c2322d4761) Thanks [@joshuaellis](https://github.com/joshuaellis)! - `useUserPreferenceList` reads a long personal preference list, like Vision's saved queries, a page at a time with `loadMore`, and `useUpdateUserPreferenceList` saves or removes one item at a time. Outside React, `userPreferenceList` and `updateUserPreferenceListItem` do the same.
+
+- [#1572](https://github.com/sanity-io/sdk/pull/1572) [`fae6e5a`](https://github.com/sanity-io/sdk/commit/fae6e5a75857dfbcba91efa12b766efd2e9e7c56) Thanks [@joshuaellis](https://github.com/joshuaellis)! - When `useUsers` can't load the next page, the users already shown stay on screen and the failure is on its new `error` field, so the app can call `loadMore` again. The beta `getUsersState`, `resolveUsers` and `loadMoreUsers` in `@sanity/sdk` are deprecated, as is the `userId` option of `useUsers`: read a list of users with `useUsers`, and one user with `useUser`. They're removed in the next major.
+
+- [#1570](https://github.com/sanity-io/sdk/pull/1570) [`827c11f`](https://github.com/sanity-io/sdk/commit/827c11fc18746d8f35ecc3bc55ce1d4e2afa7087) Thanks [@joshuaellis](https://github.com/joshuaellis)! - `useApplications` reads an organization's applications a page at a time: `loadMore` adds the next page to `data.data`, `hasMore` says whether there is one, and `isPending` is true while it loads. A failed `loadMore` keeps the applications already shown and sets `error`. The `cursor` option is deprecated.
+
+- [#1571](https://github.com/sanity-io/sdk/pull/1571) [`9ecad2e`](https://github.com/sanity-io/sdk/commit/9ecad2ebdae335946ff2b9d8665205c56aee8089) Thanks [@joshuaellis](https://github.com/joshuaellis)! - `useInstallations` reads an organization's installations a page at a time: `loadMore` adds the next page to `data.data`, `hasMore` says whether there is one, and `isPending` is true while it loads. A failed `loadMore` keeps the installations already shown and sets `error`. The `cursor` option is deprecated.
+
+### Patch Changes
+
+- [#1525](https://github.com/sanity-io/sdk/pull/1525) [`3fbddd7`](https://github.com/sanity-io/sdk/commit/3fbddd79735416d310eff5a57ceaa04bb94fa44d) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Update dependencies: `@module-federation/runtime@2.9.3`
+
+- [#1523](https://github.com/sanity-io/sdk/pull/1523) [`76cf050`](https://github.com/sanity-io/sdk/commit/76cf0501844def8f5c5e705d172bf34438570a9b) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Update dependencies: `groq@6.23.0`, `sanity@6.23.0`
+
+- [#1512](https://github.com/sanity-io/sdk/pull/1512) [`8a9995f`](https://github.com/sanity-io/sdk/commit/8a9995f88100b6f5e91c6d262932b07a7c9b35b4) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Update dependencies: `@sanity/client@8.15.1`, `@sanity/types@6.23.0`
+
+- [#1546](https://github.com/sanity-io/sdk/pull/1546) [`431f5a9`](https://github.com/sanity-io/sdk/commit/431f5a909298f64fb0e7459d4851435b9b06db62) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Update dependencies: `zustand@5.1.0`
+
+- [`f01c79f`](https://github.com/sanity-io/sdk/commit/f01c79f72737d735bec469ac58da08680a3cdfff) Thanks [@RostiMelk](https://github.com/RostiMelk)! - A project's preferences now go to the project's API host, `<projectId>.api.sanity.io`, so a Studio or app on its own domain can read and change them: browsers can only call the global host from Sanity's own sites. Set `useProjectHostname: false` in the app's config to keep them on the global host.
+
+- [#1527](https://github.com/sanity-io/sdk/pull/1527) [`4a32181`](https://github.com/sanity-io/sdk/commit/4a3218152c9f5d4234256dff58b4da17e57b0888) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Refreshing an OAuth access token keeps the signed-in user, so `useCurrentUser` no longer returns `null` while `/users/me` is fetched again.
+
+- [#1536](https://github.com/sanity-io/sdk/pull/1536) [`7518e43`](https://github.com/sanity-io/sdk/commit/7518e431f68458814fb1f6ade5b585f782e477fc) Thanks [@joshuaellis](https://github.com/joshuaellis)! - A change that's still saving stays on screen when another change is answered or refused first, or a refetch lands before the server has it. Before, starring two projects quickly or unfavouriting a document straight after favouriting it could hide one of the changes.
+
+- [#1539](https://github.com/sanity-io/sdk/pull/1539) [`b450a60`](https://github.com/sanity-io/sdk/commit/b450a609697d28c2c591278a30ae0e0eab7afc22) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Preferences a page starts reading together are fetched in one request per project, organization or user, with up to 100 keys each, instead of one request per preference.
+
+- [#1555](https://github.com/sanity-io/sdk/pull/1555) [`c21d7da`](https://github.com/sanity-io/sdk/commit/c21d7da704808f814a68307891bed9157d8d3a67) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Saving and then deleting a list item, like a saved query, before the save has answered no longer leaves the item saved. A list item's changes now reach the server in the order they were made, as a preference's already did, and so do an application's updates and deletes and a document's favorite changes over the Dashboard message bus.
+
+- [#1558](https://github.com/sanity-io/sdk/pull/1558) [`e00e43f`](https://github.com/sanity-io/sdk/commit/e00e43f7e90f5e086494be1c9de3b7dbe1f93fbc) Thanks [@joshuaellis](https://github.com/joshuaellis)! - A project, organization, preference or other cached API read that failed with a 401 now reads again once the app gets a new token. These reads also retry network errors and 5xx responses with backoff, as queries and documents do.
+
+- [#1554](https://github.com/sanity-io/sdk/pull/1554) [`a268013`](https://github.com/sanity-io/sdk/commit/a268013cc9920afff4d09dfab42a3ff0a9d82fcc) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Reading a project, organization, preference or other cached API data again after a failed read now sends a new request. Before, it failed with the earlier error until the cache let it go, at least five minutes later, so changing a preference with a function after a dropped connection failed without reaching the API.
+
+- [#1581](https://github.com/sanity-io/sdk/pull/1581) [`205a45f`](https://github.com/sanity-io/sdk/commit/205a45fc89ccea2bfb4edd4eff109ece76281812) Thanks [@joshuaellis](https://github.com/joshuaellis)! - A read that fails for a reason other than the network or the API being unavailable, like a response the read rejects, now shows its error straight away instead of retrying it for good.
+
+## 3.12.0
+
+### Minor Changes
+
+- [#1503](https://github.com/sanity-io/sdk/pull/1503) [`db8fa49`](https://github.com/sanity-io/sdk/commit/db8fa49ba31241710c8f4d33c246f2e4110a42ad) Thanks [@joshuaellis](https://github.com/joshuaellis)! - Each message bus connection has a `key`, sent with every message, and can name the key of the connection that rendered it as its `parentKey`. When the Dashboard renders an app inside another app, the app connects with that parent, and the Dashboard hears it only while it hears the parent.
+  
+  The SDK now reads an app's module id from the root context the Sanity CLI provides, not the separate module context. Update the Sanity CLI and the SDK together: with only one of them updated, an app connects with its app id instead of its module id.
+
+### Patch Changes
+
+- [#1501](https://github.com/sanity-io/sdk/pull/1501) [`aea75c5`](https://github.com/sanity-io/sdk/commit/aea75c53e47023ca96e3e8b104a4c256854192cc) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Update dependencies: `groq@6.21.0`, `sanity@6.21.0`
+
+- [#1500](https://github.com/sanity-io/sdk/pull/1500) [`f39479f`](https://github.com/sanity-io/sdk/commit/f39479f1c0986f1df358302cfcfddc6750150568) Thanks [@squiggler-app](https://github.com/apps/squiggler-app)! - Update dependencies: `@sanity/client@8.14.1`
+
 ## 3.11.0
 
 ### Minor Changes
