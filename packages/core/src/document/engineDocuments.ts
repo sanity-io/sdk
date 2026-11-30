@@ -392,22 +392,47 @@ function startingFromQueue(
 }
 
 const TAB_ID_KEY = 'sanity-sdk-tab-id'
-let fallbackTabId: string | undefined
+/** The Web Lock a tab holds for its whole life, so other tabs can tell it is still open. */
+const tabLockName = (id: string) => `document-sync-tab:${id}`
+let tabIdentity: Promise<string> | undefined
 
 /**
- * This tab's id. It is kept in `sessionStorage`, so it survives a reload of the tab and a reloaded
- * tab finds its own log. Without `sessionStorage` it lasts as long as the page.
+ * This tab's id. It is kept in `sessionStorage`, so a reloaded tab finds its own log, and held as a
+ * Web Lock for the tab's life. A duplicated tab copies `sessionStorage`; it finds the lock held by
+ * the original and takes a new id.
  */
-function tabId(): string {
-  try {
-    const saved = sessionStorage.getItem(TAB_ID_KEY)
-    if (saved) return saved
-    const created = randomUuid()
-    sessionStorage.setItem(TAB_ID_KEY, created)
-    return created
-  } catch {
-    return (fallbackTabId ??= randomUuid())
-  }
+function tabId(): Promise<string> {
+  return (tabIdentity ??= (async () => {
+    let saved: string | null = null
+    try {
+      saved = sessionStorage.getItem(TAB_ID_KEY)
+    } catch {
+      // No `sessionStorage`: the id lasts as long as the page.
+    }
+    const id = saved && (await holdTabLock(saved)) ? saved : randomUuid()
+    if (id !== saved) await holdTabLock(id)
+    try {
+      sessionStorage.setItem(TAB_ID_KEY, id)
+    } catch {
+      // As above.
+    }
+    return id
+  })())
+}
+
+/**
+ * Takes the tab's lock if no other tab holds it, and keeps it until the page closes. True without
+ * Web Locks (insecure origins), where tabs cannot tell each other apart.
+ */
+function holdTabLock(id: string): Promise<boolean> {
+  const locks = globalThis.navigator?.locks
+  if (!locks) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    void locks.request(tabLockName(id), {ifAvailable: true}, (lock) => {
+      resolve(lock !== null)
+      return lock ? new Promise<never>(() => {}) : undefined
+    })
+  })
 }
 
 /**
@@ -420,7 +445,9 @@ function userLogStore(
   key: string,
   onLoad: (log: PendingTransaction[], userId: string | undefined) => void,
 ): LogStore {
-  const store = user.then((u) => logs.store(`${u?.id ?? 'anonymous'}/${key}`))
+  const store = Promise.all([user, tabId()]).then(([u, tab]) =>
+    logs.store(`${u?.id ?? 'anonymous'}/${key}/${tab}`),
+  )
   return {
     load: async () => {
       const log = await (await store).load()
@@ -428,6 +455,58 @@ function userLogStore(
       return log
     },
     save: async (log) => (await store).save(log),
+  }
+}
+
+/** How often an engine looks for unsent edits that closed tabs left for its document. */
+const ADOPT_INTERVAL = 1000
+
+/**
+ * Takes over the logs that closed tabs of the same user left for the document: at start, then
+ * every `ADOPT_INTERVAL`. A tab is closed when its lock is free. Holding that lock, this tab moves
+ * the log into its own (`claim`) and passes it to the engine's `adopt`, so no other tab adopts it
+ * too. Without Web Locks no log is adopted, since an open tab cannot be told from a closed one.
+ */
+function adoptClosedTabs(
+  logs: IndexedDbLogs,
+  engine: DocumentSync,
+  user: Promise<{id: string} | null | undefined>,
+  key: string,
+  onAdopt: (log: PendingTransaction[], userId: string | undefined) => void,
+  onError: (error: unknown) => void,
+): () => void {
+  const locks = globalThis.navigator?.locks
+  if (!locks) return () => {}
+  let stopped = false
+  let scanning = false
+  const scan = async () => {
+    if (stopped || scanning) return
+    scanning = true
+    try {
+      const [u, tab] = await Promise.all([user, tabId()])
+      const prefix = `${u?.id ?? 'anonymous'}/${key}/`
+      for (const other of await logs.keys(prefix)) {
+        const otherTab = other.slice(prefix.length)
+        if (otherTab === tab || stopped) continue
+        await locks.request(tabLockName(otherTab), {ifAvailable: true}, async (lock) => {
+          if (!lock || stopped) return
+          const log = await logs.claim(other, `${prefix}${tab}`)
+          if (!log.length) return
+          onAdopt(log, u?.id)
+          await engine.adopt(log)
+        })
+      }
+    } catch (error) {
+      onError(error)
+    } finally {
+      scanning = false
+    }
+  }
+  void scan()
+  const interval = setInterval(() => void scan(), ADOPT_INTERVAL)
+  return () => {
+    stopped = true
+    clearInterval(interval)
   }
 }
 
@@ -507,7 +586,7 @@ export function subscribeToSubscriptionsAndRunEngines(
           retryDelay: submissionRetryDelay,
           // As on the queue: edits go out together, at most once per interval.
           editBatchInterval: EDIT_BATCH_INTERVAL,
-          logStore: userLogStore(logs, user, `${key.name}/${id}/${tabId()}`, (log, userId) =>
+          logStore: userLogStore(logs, user, `${key.name}/${id}`, (log, userId) =>
             recordLoadedTransactions(state.get(), id, log, userId),
           ),
         })
@@ -526,7 +605,16 @@ export function subscribeToSubscriptionsAndRunEngines(
             paths,
           }),
         )
+        const stopAdopting = adoptClosedTabs(
+          logs,
+          sync,
+          user,
+          `${key.name}/${id}`,
+          (log, userId) => recordLoadedTransactions(state.get(), id, log, userId),
+          (error) => logger.warn('Could not adopt the unsent edits of a closed tab', {error}),
+        )
         cleanups.set(id, () => {
+          stopAdopting()
           unsubscribe()
           unsubscribeDropped()
           unsubscribeDivergence()
