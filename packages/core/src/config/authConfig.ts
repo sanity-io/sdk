@@ -84,6 +84,10 @@ export interface AuthConfig {
    */
   includeUserAttributes?: boolean
 
+  /**
+   * Signs in with OAuth (authorization code with PKCE) instead of the Sanity login flow.
+   * @beta
+   */
   oauth?: {
     /**
      * Opaque OAuth `client_id`.

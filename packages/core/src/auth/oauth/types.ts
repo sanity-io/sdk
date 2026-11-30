@@ -1,7 +1,7 @@
 /**
  * OAuth tokens issued by Sanity's OAuth token endpoint.
  *
- * @public
+ * @beta
  */
 export interface OAuthTokens {
   accessToken: string

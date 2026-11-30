@@ -50,7 +50,7 @@ function isCallbackRoute(href: string, redirectUri: string): boolean {
  * `code_challenge` and `state`, persists the verifier and state to
  * `sessionStorage`, then navigates the browser to the authorize endpoint.
  *
- * @public
+ * @beta
  */
 export const startOAuthAuthorization = bindActionGlobally(authStore, async ({state, instance}) => {
   const logger = getAuthLogger(instance)
@@ -107,7 +107,7 @@ export const startOAuthAuthorization = bindActionGlobally(authStore, async ({sta
  * stripped) is ignored with a warning and still returns the cleaned URL, so a
  * string result does not imply an exchange ran.
  *
- * @public
+ * @beta
  */
 export const handleOAuthCallback = bindActionGlobally(
   authStore,
@@ -225,7 +225,7 @@ export const handleOAuthCallback = bindActionGlobally(
  * resolved tokens omit the refresh token, which core retains internally for
  * subsequent refreshes.
  *
- * @public
+ * @beta
  */
 export const refreshOAuthTokens = bindActionGlobally(authStore, runOAuthTokenRefresh)
 
@@ -233,7 +233,7 @@ export const refreshOAuthTokens = bindActionGlobally(authStore, runOAuthTokenRef
  * Revokes the OAuth tokens then clears local storage and transitions to `LOGGED_OUT`.
  * Local state is cleared even if the revoke request fails.
  *
- * @public
+ * @beta
  */
 export const revokeOAuthTokens = bindActionGlobally(authStore, async ({state, instance}) => {
   const logger = getAuthLogger(instance)
@@ -288,7 +288,7 @@ const selectPublicOAuthTokens = createSelector(
  * long-lived credential held internally by core for `refreshOAuthTokens`, not
  * part of the app-facing token view.
  *
- * @public
+ * @beta
  */
 export const getOAuthTokensState = bindActionGlobally(
   authStore,
