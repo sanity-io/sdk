@@ -97,6 +97,15 @@ describe('normalizeComment', () => {
     ])
   })
 
+  it('reads the author from attribution ahead of the older field', () => {
+    const comment = storedComment({
+      _id: 'comment-1',
+      _system: {createdBy: 'user-old', attribution: {createdBy: 'user-new'}},
+    })
+
+    expect(normalizeComment(comment).authorId).toBe('user-new')
+  })
+
   it('leaves the author out when the comment does not carry one', () => {
     // The organization store records identity server-side and types it as
     // doubly optional, so there are comments with no author to map — an
@@ -104,6 +113,25 @@ describe('normalizeComment', () => {
     const comment = storedComment({_id: 'comment-1', _system: {}})
 
     expect('authorId' in normalizeComment(comment)).toBe(false)
+  })
+
+  it('maps the actor that created the comment', () => {
+    const comment = storedComment({
+      _id: 'comment-1',
+      _system: {createdBy: 'user-1', attribution: {createdByActor: 'client-1'}},
+    })
+
+    expect(normalizeComment(comment).createdByActorId).toBe('client-1')
+  })
+
+  it('leaves the actor out when the comment has none', () => {
+    const withoutAttribution = normalizeComment(storedComment({_id: 'comment-1'}))
+    const withoutActor = normalizeComment(
+      storedComment({_id: 'comment-1', _system: {createdBy: 'user-1', attribution: {}}}),
+    )
+
+    expect('createdByActorId' in withoutAttribution).toBe(false)
+    expect('createdByActorId' in withoutActor).toBe(false)
   })
 
   it('falls back to an id when the comment carries no thread id', () => {

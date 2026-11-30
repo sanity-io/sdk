@@ -25,7 +25,8 @@ function toDocumentId(ref: string): string {
  */
 export function normalizeComment(stored: StoredComment): Comment {
   const {target} = stored
-  const authorId = stored._system?.createdBy
+  const authorId = stored._system?.attribution?.createdBy ?? stored._system?.createdBy
+  const createdByActorId = stored._system?.attribution?.createdByActor
 
   return {
     id: stored._id,
@@ -33,6 +34,7 @@ export function normalizeComment(stored: StoredComment): Comment {
     // Omitted rather than emptied when absent, so a consumer can tell "no
     // author recorded" from a user whose id happens to be falsy.
     ...(authorId ? {authorId} : {}),
+    ...(createdByActorId ? {createdByActorId} : {}),
     message: toCommentMessage(stored.message),
     // A comment always belongs to a thread, but the id is the API's to assign,
     // so fall back to the one a thread would take from its first comment.
