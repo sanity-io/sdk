@@ -13,6 +13,7 @@ import {
 
 import {type StoreContext} from '../../store/defineStore'
 import {DEFAULT_BASE} from '../authConstants'
+import {toAuthError} from '../authError'
 import {AuthStateType} from '../authStateType'
 import {type AuthStoreState} from '../authStore'
 import {type AuthStrategyOptions, type AuthStrategyResult} from '../authStrategy'
@@ -198,7 +199,7 @@ export function initializeOauthAuth(context: StoreContext<AuthStoreState>): {
     // surfaced rather than leaving the app stuck in LOGGING_IN.
     runOAuthTokenRefresh(context).catch((error) => {
       context.state.set('oauthStartupRefreshError', {
-        authState: {type: AuthStateType.ERROR, error},
+        authState: {type: AuthStateType.ERROR, error: toAuthError(error)},
       })
     })
   }
