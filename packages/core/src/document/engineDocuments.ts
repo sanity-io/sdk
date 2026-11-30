@@ -3,9 +3,13 @@ import {
   createDocumentSync,
   type DocumentSync,
   type DroppedEdit,
+  type IndexedDbLogs,
+  indexedDbLogs,
   type ListenEvent,
+  type LogStore,
   type Operation,
   type PatchOps,
+  type PendingTransaction,
   type Transport,
 } from '@sanity/document-sync'
 import {DocumentId, getDraftId, getPublishedId, isDraftId, isVersionId} from '@sanity/id-utils'
@@ -30,6 +34,7 @@ import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
 import {type BoundResourceKey} from '../store/createActionBinder'
 import {type StoreContext} from '../store/defineStore'
 import {type ResolveDocument} from '../typegen/resolve'
+import {randomUuid} from '../utils/ids'
 import {createLogger} from '../utils/logger'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
 import {type Action} from './actions'
@@ -70,14 +75,12 @@ export interface EngineTransaction {
   failedAttempts: number
   /** The user it is sent as, as on the queue (`QueuedTransaction.author`). */
   author?: string
+  /** The published id of the document it writes. */
+  publishedId: string
   /** Settles once the server accepts it (no error) or it is reverted or discarded (the error). */
   settled: Promise<{error?: unknown}>
   settle: (outcome: {error?: unknown}) => void
 }
-
-/** The published id of the document an engine transaction writes. */
-const publishedIdOf = ({actions}: EngineTransaction) =>
-  getPublishedId(DocumentId((actions[0] as EngineAction & {documentId: string}).documentId))
 
 /**
  * The engine's transport over the store's own connections: snapshots from `fetchDocument`,
@@ -132,7 +135,7 @@ function createStoreTransport(
       if (batch.length && user) {
         for (const t of batch) t.author ??= user.id
         if (batch.some((t) => t.author !== user.id)) {
-          state.get().engines[publishedIdOf(batch[0]!)]?.discardPending([transactionId])
+          state.get().engines[batch[0]!.publishedId]?.discardPending([transactionId])
           return
         }
       }
@@ -388,6 +391,80 @@ function startingFromQueue(
   }
 }
 
+const TAB_ID_KEY = 'sanity-sdk-tab-id'
+let fallbackTabId: string | undefined
+
+/**
+ * This tab's id. It is kept in `sessionStorage`, so it survives a reload of the tab and a reloaded
+ * tab finds its own log. Without `sessionStorage` it lasts as long as the page.
+ */
+function tabId(): string {
+  try {
+    const saved = sessionStorage.getItem(TAB_ID_KEY)
+    if (saved) return saved
+    const created = randomUuid()
+    sessionStorage.setItem(TAB_ID_KEY, created)
+    return created
+  } catch {
+    return (fallbackTabId ??= randomUuid())
+  }
+}
+
+/**
+ * An engine's log, saved under the user confirmed when the engine started, so a log is only ever
+ * loaded for the user who made its edits.
+ */
+function userLogStore(
+  logs: IndexedDbLogs,
+  user: Promise<{id: string} | null | undefined>,
+  key: string,
+  onLoad: (log: PendingTransaction[], userId: string | undefined) => void,
+): LogStore {
+  const store = user.then((u) => logs.store(`${u?.id ?? 'anonymous'}/${key}`))
+  return {
+    load: async () => {
+      const log = await (await store).load()
+      if (log?.length) onLoad(log, (await user)?.id)
+      return log
+    },
+    save: async (log) => (await store).save(log),
+  }
+}
+
+/**
+ * Records the transactions of a log loaded from an earlier page, as `applyWithEngine` records new
+ * ones, so the author checks cover them and their outcome is reported. Each is sent as the user
+ * whose edit it is: its `batchKey`, or the user the log was saved under.
+ * @internal
+ */
+export function recordLoadedTransactions(
+  {engineTransactions}: DocumentStoreState,
+  publishedId: string,
+  log: PendingTransaction[],
+  userId: string | undefined,
+): void {
+  for (const transaction of log) {
+    const author = transaction.batchKey ?? userId
+    for (const id of transaction.batchedTransactionIds ?? [transaction.transactionId]) {
+      if (engineTransactions.has(id)) continue
+      let settle!: EngineTransaction['settle']
+      const settled = new Promise<{error?: unknown}>((resolve) => (settle = resolve))
+      engineTransactions.set(id, {
+        settled,
+        settle,
+        // The SDK actions behind it are gone with the page that made it.
+        actions: [],
+        callerTransactionId: id,
+        failedAttempts: 0,
+        ...(author && {author}),
+        publishedId,
+        previous: {},
+        working: {},
+      })
+    }
+  }
+}
+
 /** The queue's backoff for retried submissions, read on each retry. */
 const submissionRetryDelay = (attempt: number) =>
   Math.min(SUBMISSION_RETRY_BASE_DELAY * 2 ** (attempt - 1), SUBMISSION_RETRY_MAX_DELAY)
@@ -399,8 +476,10 @@ const submissionRetryDelay = (attempt: number) =>
 export function subscribeToSubscriptionsAndRunEngines(
   context: StoreContext<DocumentStoreState, BoundResourceKey>,
 ): Subscription {
-  const {state, instance} = context
+  const {state, instance, key} = context
   const transport = createStoreTransport(context)
+  // Pending edits are saved per document, so they survive a reload.
+  const logs = indexedDbLogs()
   const cleanups = new Map<string, () => void>()
   const logger = createLogger('document', {
     instanceContext: {
@@ -419,12 +498,18 @@ export function subscribeToSubscriptionsAndRunEngines(
       const ids = joined ? joined.split(',') : []
       for (const id of ids) {
         if (cleanups.has(id)) continue
+        const user = firstValueFrom(
+          getConfirmedUserState(instance).observable.pipe(first((u) => u !== undefined)),
+        )
         const sync = createDocumentSync({
           documentId: id,
           transport: startingFromQueue(state, transport),
           retryDelay: submissionRetryDelay,
           // As on the queue: edits go out together, at most once per interval.
           editBatchInterval: EDIT_BATCH_INTERVAL,
+          logStore: userLogStore(logs, user, `${key.name}/${id}/${tabId()}`, (log, userId) =>
+            recordLoadedTransactions(state.get(), id, log, userId),
+          ),
         })
         const unsubscribe = sync.subscribe(() => {
           state.set('engineChanged', (prev) => ({engineChanges: prev.engineChanges + 1}))
@@ -485,7 +570,7 @@ export function discardOtherUsersEdits(
   for (const [transactionId, transaction] of engineTransactions) {
     transaction.author ??= userId
     if (transaction.author === userId) continue
-    const publishedId = publishedIdOf(transaction)
+    const {publishedId} = transaction
     byEngine.set(publishedId, [...(byEngine.get(publishedId) ?? []), transactionId])
   }
   for (const [publishedId, transactionIds] of byEngine) {
@@ -669,6 +754,7 @@ export function applyWithEngine(
       callerTransactionId: transactionId,
       failedAttempts: 0,
       ...(author && {author}),
+      publishedId,
       previous: processed.previous,
       working: processed.working,
     })
