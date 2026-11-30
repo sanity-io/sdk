@@ -265,6 +265,23 @@ describe('releasesStore', () => {
     expect(state.getCurrent()).toEqual([])
   })
 
+  it('keeps a listener error when a release fetch result arrives afterwards', () => {
+    const subject = new Subject<ReleaseDocument[]>()
+    vi.mocked(observeReleases).mockReturnValue(subject.asObservable())
+    const state = getActiveReleasesState(instance, {resource: {projectId: 'test', dataset: 'test'}})
+    state.subscribe()
+    const [, options] = vi.mocked(observeReleases).mock.lastCall!
+    const listenerError = new Error('listener unavailable')
+
+    options.onError(listenerError)
+    subject.next([])
+    expect(() => state.getCurrent()).toThrow(listenerError)
+
+    // A replacement client clears the listener error.
+    options.onError(undefined)
+    expect(state.getCurrent()).toEqual([])
+  })
+
   it('should surface the error when the releases query errors', async () => {
     const subject = new Subject<ReleaseDocument[]>()
     vi.mocked(observeReleases).mockReturnValue(subject.asObservable())

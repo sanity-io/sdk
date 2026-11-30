@@ -16,7 +16,11 @@ const RELEASES_API_VERSION = 'v2025-05-06'
 /** @internal */
 export interface ObserveReleasesOptions {
   resource?: DocumentResource
-  /** Reports a listener failure without ending the client subscription. */
+  /**
+   * Reports a listener failure without ending the client subscription, and `undefined` once a
+   * new client replaces the failed listener. A fetch result does not clear a listener failure,
+   * because the fetch can finish after the listener has already failed.
+   */
   onError: (error: unknown) => void
   /**
    * Receives a failed fetch, and `undefined` once a retry with the same client succeeds.
@@ -37,48 +41,58 @@ export function observeReleases(
 ): Observable<ReleaseDocument[] | undefined> {
   const client$ = getClientState(instance, {apiVersion: RELEASES_API_VERSION, resource}).observable
 
-  return client$.pipe(
-    // A new client, such as after a token change, refetches releases.
-    switchMap((client) => {
-      let hasCurrentResult = false
-      return observeQueryChanges(client, {
-        query: RELEASES_LISTEN_QUERY,
-        tag: 'releases.listen',
-        credential: getClientAuthState(instance),
-      }).pipe(
-        // Completing the listener must allow an in-flight fetch to finish.
-        catchError((error: unknown) => {
-          onError(error)
-          return EMPTY
-        }),
-        startWith(undefined),
-        exhaustMapWithTrailing(() =>
-          defer(() =>
-            client.observable.fetch<ReleaseDocument[]>(
-              RELEASES_QUERY,
-              {},
-              {
-                perspective: 'raw',
-                useCdn: false,
-                filterResponse: false,
-                returnQuery: false,
-                tag: 'releases',
-              },
+  return defer(() => {
+    let listenerFailed = false
+    return client$.pipe(
+      // A new client, such as after a token change, refetches releases.
+      switchMap((client) => {
+        // A listener failure is cleared only here, by a new client with a new listener.
+        // A fetch result from the failed listener's client must not clear it.
+        if (listenerFailed) {
+          listenerFailed = false
+          onError(undefined)
+        }
+        let hasCurrentResult = false
+        return observeQueryChanges(client, {
+          query: RELEASES_LISTEN_QUERY,
+          tag: 'releases.listen',
+          credential: getClientAuthState(instance),
+        }).pipe(
+          // Completing the listener must allow an in-flight fetch to finish.
+          catchError((error: unknown) => {
+            listenerFailed = true
+            onError(error)
+            return EMPTY
+          }),
+          startWith(undefined),
+          exhaustMapWithTrailing(() =>
+            defer(() =>
+              client.observable.fetch<ReleaseDocument[]>(
+                RELEASES_QUERY,
+                {},
+                {
+                  perspective: 'raw',
+                  useCdn: false,
+                  filterResponse: false,
+                  returnQuery: false,
+                  tag: 'releases',
+                },
+              ),
+            ).pipe(
+              map((response) => response.result),
+              tap(() => {
+                hasCurrentResult = true
+              }),
+              // A failed refresh must not end the listener, so it retries under the shared
+              // read policy. Keep releases fetched with this client instead of an error.
+              retryRead(getClientAuthState(instance), (error) => {
+                if (error !== undefined && hasCurrentResult) return
+                onFetchError(error)
+              }),
             ),
-          ).pipe(
-            map((response) => response.result),
-            tap(() => {
-              hasCurrentResult = true
-            }),
-            // A failed refresh must not end the listener, so it retries under the shared
-            // read policy. Keep releases fetched with this client instead of an error.
-            retryRead(getClientAuthState(instance), (error) => {
-              if (error !== undefined && hasCurrentResult) return
-              onFetchError(error)
-            }),
           ),
-        ),
-      )
-    }),
-  )
+        )
+      }),
+    )
+  })
 }

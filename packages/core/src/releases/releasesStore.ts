@@ -100,7 +100,7 @@ const subscribeToReleases = ({
 }: StoreContext<ReleasesStoreState, BoundResourceKey>) => {
   const releases$ = observeReleases(instance, {
     resource,
-    // Surface a listener failure while allowing later updates to recover.
+    // A listener failure persists across fetch results until a new client clears it with `undefined`.
     onError: (error) => state.set('setError', {error}),
     onFetchError: (fetchError) => state.set('setFetchError', {fetchError}),
   })
@@ -116,7 +116,6 @@ const subscribeToReleases = ({
           // https://github.com/sanity-io/sanity/blob/156e8fa482703d99219f08da7bacb384517f1513/packages/sanity/src/core/releases/store/useActiveReleases.ts#L29
           const sorted = sortReleases(releases ?? STABLE_EMPTY_RELEASES).reverse()
           state.set('setReleases', {
-            error: undefined,
             fetchError: undefined,
             allReleases: sorted,
             activeReleases: sorted.filter(

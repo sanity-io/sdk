@@ -198,12 +198,29 @@ describe('observeReleases', () => {
     await settle()
     const error = new Error('forbidden')
     events.error(error)
-    expect(onError).toHaveBeenCalledWith(error)
+    expect(onError).toHaveBeenCalledExactlyOnceWith(error)
     const nextEvents = new Subject<ListenEvent>()
     clients.next({observable: {fetch, listen: () => nextEvents}} as unknown as SanityClient)
     await settle()
     expect(nextEvents.observed).toBe(true)
     expect(fetch).toHaveBeenCalledTimes(2)
+    // The replacement client clears the failure it replaced.
+    expect(onError).toHaveBeenCalledTimes(2)
+    expect(onError).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('does not clear a listener error when the in-flight fetch finishes afterwards', async () => {
+    const pending = new Subject<{result: ReleaseDocument[]}>()
+    fetch.mockReturnValueOnce(pending)
+    const onError = vi.fn()
+    observe(onError)
+    await settle()
+    events.error(new Error('listener unavailable'))
+    pending.next({result: [release]})
+    pending.complete()
+    await settle()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError).not.toHaveBeenCalledWith(undefined)
   })
 
   it('finishes an in-flight fetch when the listener fails', async () => {
