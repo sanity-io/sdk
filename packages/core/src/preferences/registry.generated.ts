@@ -68,6 +68,7 @@ export interface Values {
   'context.setup-guide.hidden': boolean
   'context.setup-guide.completion': {
     completedAt?: string
+    playgroundAt?: string
   }
   'dashboard.dashboard-2-opt-in': boolean
   'dashboard.dashboard-2-org-opt-in': boolean

@@ -300,6 +300,9 @@
       "properties": {
         "completedAt": {
           "type": "string"
+        },
+        "playgroundAt": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
