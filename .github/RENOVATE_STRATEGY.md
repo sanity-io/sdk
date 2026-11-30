@@ -9,7 +9,7 @@ For Renovate's own docs, see [Dependency Dashboard](https://docs.renovatebot.com
 1. **Automerge by default**, with CI as the safety net. Nothing is gated behind manual dashboard approval (except security alerts, which we review).
 2. **Production dep updates ship a patch release** via a changeset. A `postUpgradeTasks` hook writes `.changeset/renovate-<branch>.md` into the Renovate PR branch; merging it to `main` triggers the release through Changesets. Commits are `chore(deps)` — the changeset, not the commit type, drives the release.
 3. **Scope rules by package name, not file path** — pnpm catalogs make file paths unreliable for deciding what releases (see below).
-4. **Follow Sanity's shared release-age policy.** External dependencies use the delay from the shared preset. Trusted upstream packages (Sanity-maintained, React, Next, `@types/*`, and the rest of the [preset exemption list](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json)) have no delay. We do not override the company default locally.
+4. **Wait 3 days for new releases.** External dependencies wait 3 days, through the shared [`min-age-3days`](https://github.com/sanity-io/renovate-config/blob/main/min-age-3days.json) preset, which matches `minimumReleaseAge` in `pnpm-workspace.yaml`. Apps that use the SDK wait 3 days too, so a shorter wait here would publish dependency floors they can't install yet. Trusted upstream packages (Sanity-maintained, React, Next, `@types/*`, and the rest of the [preset exemption list](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json)) have no delay.
 
 ## Where to look
 

@@ -57,6 +57,9 @@ export type LoggedOutAuthState = {type: AuthStateType.LOGGED_OUT; isDestroyingSe
  */
 export type LoggingInAuthState = {type: AuthStateType.LOGGING_IN; isExchangingToken: boolean}
 
+// The next major wraps every error here in `AuthError` and types `error` as `AuthError`.
+// Only OAuth sign-in failures are wrapped until then, because the Dashboard token refresh
+// and existing apps read the status code straight off the raw `ClientError`.
 /**
  * Error state from the auth state.
  * @public
@@ -102,6 +105,7 @@ export interface AuthStoreState {
     oauth: AuthConfig['oauth']
   }
   dashboardContext?: DashboardContext
+  /** @beta */
   oauthTokens?: OAuthTokens
   /**
    * Set while a token refresh is in flight; resolves to the credential once it

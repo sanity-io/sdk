@@ -3,6 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {type SanityInstance} from '../../store/createSanityInstance'
 import {type StoreContext} from '../../store/defineStore'
+import {AuthError} from '../authError'
 import {AuthStateType} from '../authStateType'
 import {type AuthStoreState} from '../authStore'
 import {type AuthStrategyOptions} from '../authStrategy'
@@ -283,9 +284,10 @@ describe('initializeOauthAuth', () => {
     initializeOauthAuth(context).dispose()
     await vi.waitFor(() =>
       expect(set).toHaveBeenCalledWith('oauthStartupRefreshError', {
-        authState: {type: AuthStateType.ERROR, error},
+        authState: {type: AuthStateType.ERROR, error: expect.any(AuthError)},
       }),
     )
+    expect(set.mock.lastCall?.[1].authState.error.cause).toBe(error)
   })
 })
 

@@ -30,6 +30,7 @@ export {
   type DeletedResult,
   type UpdateApplicationInput,
 } from '../applications/applications'
+export {AuthError} from '../auth/authError'
 export {AuthStateType} from '../auth/authStateType'
 export {
   type AuthState,
@@ -55,6 +56,7 @@ export {
   revokeOAuthTokens,
   startOAuthAuthorization,
 } from '../auth/oauth/oauthActions'
+export {OAuthError} from '../auth/oauth/oauthError'
 export {type OAuthTokens} from '../auth/oauth/types'
 export {getProjectAccessErrorProjectId} from '../auth/projectAccessError'
 export type {ClientStoreState as ClientState} from '../client/clientStore'

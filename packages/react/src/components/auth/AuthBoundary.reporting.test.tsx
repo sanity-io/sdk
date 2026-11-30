@@ -1,11 +1,10 @@
-import {createSanityInstance} from '@sanity/sdk'
+import {AuthError, createSanityInstance} from '@sanity/sdk'
 import {reportError} from '@sanity/sdk/_internal'
 import {render, screen} from '@testing-library/react'
 import {Component, type ReactNode} from 'react'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {AuthBoundary} from './AuthBoundary'
-import {AuthError} from './AuthError'
 
 // These tests render the real `react-error-boundary`. `AuthBoundary.test.tsx` replaces it with a
 // mock that always calls `componentDidCatch`, which React does not do for a boundary whose
@@ -70,7 +69,7 @@ describe('AuthBoundary error reporting', () => {
     render(
       <AppBoundary>
         <AuthBoundary>
-          <Thrower error={new AuthError(new Error('login failed'))} />
+          <Thrower error={new AuthError('login failed')} />
         </AuthBoundary>
       </AppBoundary>,
     )

@@ -1,6 +1,6 @@
 import {CorsOriginError} from '@sanity/client'
 import {AuthStateType, getCorsErrorProjectId, isImportError} from '@sanity/sdk'
-import {isDashboardEnvironment, isStudioConfig} from '@sanity/sdk/_internal'
+import {isDashboardEnvironment, isStudioConfig, toAuthError} from '@sanity/sdk/_internal'
 import {useEffect, useMemo, useState} from 'react'
 import {ErrorBoundary, type FallbackProps} from 'react-error-boundary'
 
@@ -15,7 +15,6 @@ import {ChunkLoadError} from '../errors/ChunkLoadError'
 import {CorsErrorComponent} from '../errors/CorsErrorComponent'
 import {reportBoundaryError} from '../errors/reportBoundaryError'
 import {isInIframe} from '../utils'
-import {AuthError} from './AuthError'
 import {ConfigurationError} from './ConfigurationError'
 import {LoginCallback} from './LoginCallback'
 import {LoginError, type LoginErrorProps} from './LoginError'
@@ -215,12 +214,12 @@ function AuthSwitch({
   }
 
   if (authorizeError) {
-    throw new AuthError(authorizeError.error)
+    throw toAuthError(authorizeError.error)
   }
 
   switch (authState.type) {
     case AuthStateType.ERROR: {
-      throw new AuthError(authState.error)
+      throw toAuthError(authState.error)
     }
     case AuthStateType.LOGGING_IN: {
       return <CallbackComponent {...props} />

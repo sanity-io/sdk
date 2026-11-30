@@ -1,8 +1,7 @@
 import {CorsOriginError} from '@sanity/client'
-import {isImportError} from '@sanity/sdk'
+import {AuthError, isImportError} from '@sanity/sdk'
 import {reportError} from '@sanity/sdk/_internal'
 
-import {AuthError} from '../auth/AuthError'
 import {ConfigurationError} from '../auth/ConfigurationError'
 
 /**
