@@ -9,7 +9,7 @@ For Renovate's own docs, see [Dependency Dashboard](https://docs.renovatebot.com
 1. **Automerge by default**, with CI as the safety net. Nothing is gated behind manual dashboard approval (except security alerts, which we review).
 2. **Production dep updates ship a patch release** via a changeset. A `postUpgradeTasks` hook writes `.changeset/renovate-<branch>.md` into the Renovate PR branch; merging it to `main` triggers the release through Changesets. Commits are `chore(deps)` — the changeset, not the commit type, drives the release.
 3. **Scope rules by package name, not file path** — pnpm catalogs make file paths unreliable for deciding what releases (see below).
-4. **Follow Sanity's shared release-age policy.** External dependencies use the delay from the shared preset. Trusted upstream packages (Sanity-maintained, React, Next, `@types/*`, and the rest of the [preset exemption list](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json)) have no delay. We do not override the company default locally.
+4. **Follow Sanity's shared release-age policy.** External dependencies wait 3 days (`min-age-3days` preset). Trusted upstream packages (Sanity-maintained, React, Next, `@types/*`, and the rest of the [preset exemption list](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json)) have no delay. `@sanity-labs/*` is exempted locally.
 
 ## Where to look
 
@@ -70,15 +70,15 @@ pnpm catalog deps live in `pnpm-workspace.yaml`; Renovate reports their `package
 
 **Caveat — a new catalog runtime dep must be added to the name list.** The name-matched changeset rule in `.github/renovate.json` lists the current catalog runtime deps of core/react. A NEW catalog runtime dep added to core/react must also be added to that list, or its bumps match no changeset rule, get no `postUpgradeTasks` changeset, and **don't release** on their own. Inline (non-catalog) prod deps are safe — the file-scoped rule covers them without maintenance. The `/review` command flags a catalog runtime dep that is missing from the list.
 
-### Why we follow the shared release age
+### Why we use a 3-day release age
 
-The default [`sanity-io/renovate-config`](https://github.com/sanity-io/renovate-config/blob/main/default.json) preset sets [`minimumReleaseAge`](https://docs.renovatebot.com/configuration-options/#minimumreleaseage) for Sanity repositories. We inherit that value so company policy changes apply here without another config change. `pnpm-workspace.yaml` mirrors the current value in minutes so package resolution applies the same delay.
+We extend [`min-age-3days`](https://github.com/sanity-io/renovate-config/blob/main/min-age-3days.json), which sets [`minimumReleaseAge`](https://docs.renovatebot.com/configuration-options/#minimumreleaseage) to 3 days on top of the shared exceptions. `pnpm-workspace.yaml` mirrors it as `minimumReleaseAge: 4320` (minutes) with a matching `minimumReleaseAgeExclude`, so package resolution applies the same delay and the same exceptions.
 
 Vulnerability alerts bypass the delay (`vulnerabilityAlerts.minimumReleaseAge: null`), so security advisories land immediately.
 
 ### Why 0 days for trusted upstream packages
 
-The Sanity preset exempts packages we trust from the minimum-age delay: our own (`@sanity/*`, `sanity`, `groq`, `groq-js`) and framework deps we use heavily (`react*`, `next*`, `@types/*`, `pnpm`, `@portabletext/*`, etc.). The full list is in [`min-age-exceptions.json`](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json).
+The Sanity preset exempts packages we trust from the minimum-age delay: our own (`@sanity/*`, `@sanity-labs/*`, `sanity`, `groq`, `groq-js`, `mendoza`) and framework deps we use heavily (`react*`, `next*`, `@types/*`, `pnpm`, `@portabletext/*`, etc.). The full list is in [`min-age-exceptions.json`](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json).
 
 ### Updates without branch release timestamps
 
@@ -86,7 +86,7 @@ Renovate checks release age during dependency lookup and again while processing 
 
 GitHub Action `digest` and `pinDigest` updates use `minimumReleaseAgeBehaviour: "timestamp-optional"`. When the `github-tags` datasource provides a timestamp, the lookup still applies the configured delay. The scoped override prevents the later branch check from treating the missing timestamp as a permanent failure.
 
-Lock file maintenance has no single release timestamp, so Renovate's age check does not apply to that update type. pnpm still enforces `minimumReleaseAge: 1440` when it resolves package versions, which mirrors the current one-day company default.
+Lock file maintenance has no single release timestamp, so Renovate's age check does not apply to that update type. pnpm still enforces `minimumReleaseAge: 4320` when it resolves package versions.
 
 ## Commit messages and releases
 

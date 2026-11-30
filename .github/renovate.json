@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "local>sanity-io/renovate-config",
+    "github>sanity-io/renovate-config:min-age-3days",
     "helpers:pinGitHubActionDigests",
     ":configMigration",
     "abandonments:recommended"
@@ -43,6 +44,11 @@
     "automerge": false
   },
   "packageRules": [
+    {
+      "description": "Update @sanity-labs/* without a minimum release age; keep in sync with minimumReleaseAgeExclude in pnpm-workspace.yaml",
+      "matchPackageNames": ["/^@sanity-labs\\//"],
+      "minimumReleaseAge": "0 days"
+    },
     {
       "description": "Update the development Node pin and its pnpm lockfile together",
       "matchManagers": ["custom.regex"],

@@ -9,20 +9,27 @@ allowBuilds:
   esbuild: true
   unrs-resolver: false
 
-minimumReleaseAge: 1440
+minimumReleaseAge: 4320
 
+# Mirrors the 0-day exceptions in github>sanity-io/renovate-config:min-age-exceptions
+# plus @sanity-labs/* (see .github/renovate.json), so pnpm doesn't re-block versions Renovate bumps immediately.
 minimumReleaseAgeExclude:
-  - '@portabletext/*'
   - '@sanity/*'
+  - '@sanity-labs/*'
+  - '@portabletext/*'
   - '@types/*'
   - 'get-it'
-  - 'groq-js'
   - 'groq'
-  - 'lodash-es'
+  - 'groq-js'
+  - 'mendoza'
   - 'react-rx'
   - 'sanity'
   - 'use-effect-event'
-  - 'dotenv'
+  - 'react'
+  - 'react-dom'
+  - 'react-is'
+  - 'oxlint'
+  - '@oxlint/*'
   - 'oxfmt'
   - '@oxfmt/*'
   # Renovate security update: react-router@7.18.2
