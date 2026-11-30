@@ -32,7 +32,7 @@ export type InstallationInclude =
  */
 export interface InstallationAccess {
   id: string
-  resourceType: 'datasets' | 'canvases' | 'dashboards' | 'media-libraries'
+  resourceType: 'dataset' | 'canvas' | 'dashboard' | 'media-library'
   resourceId: string
 }
 

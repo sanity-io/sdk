@@ -107,7 +107,7 @@ export interface ApplicationWorkspace {
  */
 export interface ApplicationAccess {
   id: string
-  resourceType: 'datasets' | 'canvases' | 'dashboards' | 'media-libraries'
+  resourceType: 'dataset' | 'canvas' | 'dashboard' | 'media-library'
   resourceId: string
 }
 
