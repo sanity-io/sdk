@@ -44,7 +44,7 @@ import {createCallbackHook} from '../helpers/createCallbackHook'
  * ```
  *
  * @returns A callback handler that processes the OAuth redirect
- * @public
+ * @beta
  * @category Authentication
  */
 export const useHandleOAuthCallback = createCallbackHook(handleOAuthCallback)

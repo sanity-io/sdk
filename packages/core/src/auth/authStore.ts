@@ -102,6 +102,7 @@ export interface AuthStoreState {
     oauth: AuthConfig['oauth']
   }
   dashboardContext?: DashboardContext
+  /** @beta */
   oauthTokens?: OAuthTokens
   /**
    * Set while a token refresh is in flight; resolves to the credential once it
