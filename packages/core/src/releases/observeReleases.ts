@@ -43,6 +43,7 @@ export function observeReleases(
 
   return defer(() => {
     let listenerFailed = false
+    let fetchFailed = false
     return client$.pipe(
       // A new client, such as after a token change, refetches releases.
       switchMap((client) => {
@@ -51,6 +52,13 @@ export function observeReleases(
         if (listenerFailed) {
           listenerFailed = false
           onError(undefined)
+        }
+        // This switch unsubscribes the old `retryRead` before it can see the new credential,
+        // so it cannot report that it recovered. Clear its failure here, or it keeps
+        // throwing while the new client's fetch is in flight.
+        if (fetchFailed) {
+          fetchFailed = false
+          onFetchError(undefined)
         }
         let hasCurrentResult = false
         return observeQueryChanges(client, {
@@ -82,11 +90,14 @@ export function observeReleases(
               map((response) => response.result),
               tap(() => {
                 hasCurrentResult = true
+                // The result reaches the store, which clears the failure it replaces.
+                fetchFailed = false
               }),
               // A failed refresh must not end the listener, so it retries under the shared
               // read policy. Keep releases fetched with this client instead of an error.
               retryRead(getClientAuthState(instance), (error) => {
                 if (error !== undefined && hasCurrentResult) return
+                fetchFailed = error !== undefined
                 onFetchError(error)
               }),
             ),

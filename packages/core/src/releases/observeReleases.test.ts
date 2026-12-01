@@ -164,6 +164,36 @@ describe('observeReleases', () => {
     expect(onFetchError).toHaveBeenCalledExactlyOnceWith(failure)
   })
 
+  it('clears a failed fetch as soon as a new client replaces the client that failed', async () => {
+    const failure = clientError(403)
+    fetch.mockReturnValueOnce(throwError(() => failure))
+    const onFetchError = vi.fn()
+    observe(vi.fn(), onFetchError)
+    await settle()
+    expect(onFetchError).toHaveBeenCalledExactlyOnceWith(failure)
+    // The new client's fetch never finishes, so only the client change can clear the failure.
+    const nextFetch = vi.fn().mockReturnValue(new Subject())
+    clients.next({
+      observable: {fetch: nextFetch, listen: () => new Subject<ListenEvent>()},
+    } as unknown as SanityClient)
+    expect(onFetchError).toHaveBeenCalledTimes(2)
+    expect(onFetchError).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('does not report a fetch failure again after a later fetch recovered from it', async () => {
+    const onFetchError = vi.fn()
+    fetch.mockReturnValueOnce(throwError(() => clientError(403)))
+    const emissions = observe(vi.fn(), onFetchError)
+    await settle()
+    mutate()
+    await settle()
+    // The recovered result reaches the store, which clears the failure it replaces.
+    expect(emissions).toEqual([[release]])
+    clients.next({...clients.value} as SanityClient)
+    await settle()
+    expect(onFetchError).toHaveBeenCalledExactlyOnceWith(expect.any(ClientError))
+  })
+
   it('refreshes after welcome rather than while reconnecting', async () => {
     observe()
     await settle()

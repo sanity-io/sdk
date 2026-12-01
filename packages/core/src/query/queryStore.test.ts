@@ -609,6 +609,32 @@ describe('queryStore', () => {
     },
   )
 
+  it.each(['client', 'perspective'] as const)(
+    'clears a failed query error when a %s change starts a new fetch',
+    async (change) => {
+      const perspectives = new BehaviorSubject(['release1', 'drafts'])
+      vi.mocked(getPerspectiveState).mockReturnValueOnce({
+        observable: perspectives,
+        getCurrent: () => perspectives.value,
+        subscribe: () => () => {},
+      })
+      const failure = badRequest('rejected')
+      vi.mocked(fetch).mockReturnValueOnce(throwError(() => failure))
+      const state = getQueryState(instance, {query: '*', perspective: {releaseName: 'release1'}})
+      state.subscribe()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(() => state.getCurrent()).toThrow(failure)
+      // The new fetch never finishes, so only the change itself can clear the old error.
+      vi.mocked(fetch).mockReturnValueOnce(new Subject<RawQuerylessQueryResponse<string>>())
+      if (change === 'client') {
+        clients.next({...client} as SanityClient)
+      } else {
+        perspectives.next(['release2', 'release1', 'drafts'])
+      }
+      expect(state.getCurrent()).toBeUndefined()
+    },
+  )
+
   it('keeps query results readable while reconnecting after a channel error', async () => {
     const state = getQueryState(instance, {query: '*'})
     const onError = vi.fn()
@@ -646,6 +672,23 @@ describe('queryStore', () => {
     state.subscribe()
     nextEvents.next({type: 'welcome'} as ListenEvent)
     await settleChanges()
+    expect(state.getCurrent()).toEqual(mockData.movies)
+  })
+
+  it('clears a terminal listener error as soon as a replacement client takes over', async () => {
+    const state = getQueryState(instance, {query: '*'})
+    state.subscribe()
+    await vi.advanceTimersByTimeAsync(10)
+    const error = new CorsOriginError({projectId: 'test'})
+    listenerEvents.error(error)
+    expect(() => state.getCurrent()).toThrow(error)
+    // The replacement listener never emits, so only the client change can clear the error.
+    const nextEvents = new Subject<ListenEvent>()
+    clients.next({
+      ...client,
+      observable: {fetch, listen: () => nextEvents},
+    } as unknown as SanityClient)
+    expect(nextEvents.observed).toBe(true)
     expect(state.getCurrent()).toEqual(mockData.movies)
   })
 
@@ -875,6 +918,27 @@ describe('queryStore', () => {
     )
 
     unsubscribe()
+  })
+
+  it('fetches from the store resource for a query whose key has no resource', async () => {
+    const other = createSanityInstance({projectId: 'p2', dataset: 'd2'})
+    const home = createSanityInstance({projectId: 'p1', dataset: 'd1'})
+    // `other` initializes the p1.d1 store through a dataset override.
+    getQueryState(other, {query: '*[_type == "a"]', projectId: 'p1', dataset: 'd1'}).subscribe()
+    await vi.advanceTimersByTimeAsync(10)
+    vi.mocked(getClientState).mockClear()
+
+    // `home` resolves p1.d1 from its config, so its query key carries no resource.
+    getQueryState(home, {query: '*[_type == "b"]'}).subscribe()
+    await vi.advanceTimersByTimeAsync(10)
+
+    const calls = vi.mocked(getClientState).mock.calls
+    expect(calls.length).toBeGreaterThan(0)
+    for (const [, options] of calls) {
+      expect(options.resource).toEqual({projectId: 'p1', dataset: 'd1'})
+    }
+    other.dispose()
+    home.dispose()
   })
 
   it('uses resource from store context key when not a dataset resource (listenForQueryChanges)', async () => {

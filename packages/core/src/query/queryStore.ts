@@ -149,9 +149,14 @@ const errorHandler = (state: StoreState<{error?: unknown}>) => {
   return (error: unknown): void => state.set('setError', {error})
 }
 
+// The store is shared by every instance that binds to its resource, and the first of them
+// initializes it. Fetch from the store's own resource, like `listenForQueryChanges`: the
+// resource in a query key is absent for an instance that resolves it from its config, so
+// reading it there would fetch from the initializing instance's default instead.
 const listenForNewSubscribersAndFetch = ({
   state,
   instance,
+  key: {resource},
 }: StoreContext<QueryStoreState, BoundResourceKey>) => {
   return state.observable
     .pipe(
@@ -185,7 +190,7 @@ const listenForNewSubscribersAndFetch = ({
               query,
               params,
               tag,
-              resource,
+              resource: _resource,
               perspective: perspectiveFromOptions,
               ...restOptions
             } = parseQueryKey(group$.key)
@@ -208,6 +213,11 @@ const listenForNewSubscribersAndFetch = ({
               // Client and perspective changes cancel obsolete requests. Mutation
               // notifications finish the current fetch before one trailing refetch.
               switchMap(({client, perspective}) => {
+                // The old `retryRead` is unsubscribed before it can see the new credential, so
+                // clear its error here. Otherwise it keeps throwing while the new fetch runs.
+                if (state.get().queries[group$.key]?.error !== undefined) {
+                  state.set('setQueryError', setQueryError(group$.key, undefined))
+                }
                 let hasCurrentResult = false
                 return changes$.pipe(
                   exhaustMapWithTrailing(() =>
@@ -266,11 +276,18 @@ const listenForQueryChanges = ({
   // A stored error must not stop the next mount before it can reopen upstream.
   // Retain it until demand closes, like createStoreInstance's upstream errors.
   const subscription = new Subscription(() => state.set('clearError', {error: undefined}))
+  let listenerFailed = false
   subscription.add(
     getClientState(instance, {apiVersion: QUERY_STORE_API_VERSION, resource})
       .observable.pipe(
-        switchMap((client) =>
-          observeQueryChanges(client, {
+        switchMap((client) => {
+          // A terminal listener error belongs to the client that failed. Clear it when a new
+          // client replaces it, so it does not stay until the new listener first emits.
+          if (listenerFailed) {
+            listenerFailed = false
+            state.set('clearError', {error: undefined})
+          }
+          return observeQueryChanges(client, {
             tag: 'query.listen',
             credential: getClientAuthState(instance),
           }).pipe(
@@ -284,11 +301,12 @@ const listenForQueryChanges = ({
             // The client reconnects transient failures. Keep observing client changes
             // after a terminal error so a rebuilt client can open a new listener.
             catchError((error: unknown) => {
+              listenerFailed = true
               state.set('setError', {error})
               return EMPTY
             }),
-          ),
-        ),
+          )
+        }),
       )
       .subscribe({error: errorHandler(state)}),
   )
