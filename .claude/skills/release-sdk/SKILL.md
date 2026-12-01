@@ -24,7 +24,9 @@ Pick the flow:
 - **Branch snapshot**: a throwaway build under a custom dist-tag such as `experimental`. See
   [Branch snapshot](#branch-snapshot).
 - **Changelog entry only** for a version that's already out: run step 2 against the GitHub
-  release instead of the PR, then steps 8 to 10.
+  release instead of the PR, then steps 8 to 10. Step 10 needs the `ts` of the version's
+  `#coordination-releases` crosspost: search for `sdk-vX.Y.Z in:#coordination-releases`, and
+  run step 7 if there isn't one.
 
 Everything happens in the `sanity-io/sdk` GitHub repo. Every `gh` command passes
 `-R sanity-io/sdk`, so it targets that repo whatever the current directory or its git remote.
@@ -267,9 +269,10 @@ Reply in the thread of your `#coordination-releases` post (`thread_ts` from step
 
 Plain `@editorial` text doesn't notify anyone, so you need the `@editorial` user group's ID. Find
 it with `slack_search_public`: query `editorial changelog in:#coordination-releases`. Other
-teams' changelog requests mention the group as `<@S…>`. User group IDs start with `S`, so take
-the one that keeps coming up in those requests. If you can't find it, post without the mention
-and ask the user to add it.
+teams' changelog requests mention the group, and the search tool shows that mention as `<@S…>`
+rather than Slack's raw `<!subteam^S…>`. User group IDs start with `S`, so take the one that
+keeps coming up in those requests, and post it in the `<!subteam^…>` form above. If you can't
+find it, post without the mention and ask the user to add it.
 
 After posting, read the reply back. If the mention didn't turn into a real ping, tell the user.
 
@@ -312,12 +315,24 @@ the dispatch, and the Slack note.
    `(X+1).0.0-rc.0`. There's no input for this, so to cut a major rc, the branch needs a major
    changeset.
 
-3. **Dispatch the workflow:**
+3. **Dispatch the workflow.** As in step 5, the new run takes a few seconds to appear, so
+   record the latest run first and wait for a different one. Run this in the background.
 
    ```bash
-   gh workflow run -R sanity-io/sdk release-rc.yml --ref <branch>
-   gh run list -R sanity-io/sdk --workflow release-rc.yml --branch <branch> --limit 1
-   gh run watch -R sanity-io/sdk <run-id> --exit-status
+   branch=<branch>
+   latest() {
+     gh run list -R sanity-io/sdk --workflow release-rc.yml --branch "$branch" --limit 1 \
+       --json databaseId --jq '.[0].databaseId // empty'
+   }
+   prev=$(latest)
+   gh workflow run -R sanity-io/sdk release-rc.yml --ref "$branch"
+   for i in $(seq 1 60); do
+     id=$(latest)
+     [ -n "$id" ] && [ "$id" != "$prev" ] && break
+     sleep 5
+   done
+   echo "RUN_ID=$id"
+   gh run watch -R sanity-io/sdk "$id" --exit-status > /dev/null
    ```
 
    The workflow enters pre-release mode, bumps the versions, builds, publishes to `rc`, and

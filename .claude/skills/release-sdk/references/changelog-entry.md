@@ -121,7 +121,9 @@ in the docs Studio.
 Studio URL. If it returns more than one Studio, ask the user which one holds the changelog.
 
 **Check for an existing entry first.** SDK entries use the ID `sdk-react-<base64 of the
-version>`, so `3.16.0` is `sdk-react-My4xNi4w` (`printf 3.16.0 | base64`). Look for either the
+version>` with the `=` padding stripped, since `=` isn't valid in a Sanity ID. So `3.16.0` is
+`sdk-react-My4xNi4w` and `3.9.0` is `sdk-react-My45LjA`
+(`printf 3.9.0 | base64 | tr -d '='`). Look for either the
 published or the draft document, and for any entry that already references the version:
 
 ```groq
