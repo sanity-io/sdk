@@ -108,9 +108,9 @@ export interface FavoriteDocument {
   /** Where the document was favorited. */
   readonly application:
     | {readonly type: 'studio'; readonly id: string; readonly workspaceName: string}
-    | {readonly type: 'media-library' | 'canvas'; readonly id: string}
+    | {readonly type: 'canvas' | 'installation' | 'coreApp'; readonly id: string}
   readonly metadata?: {
-    /** The application path the document was favorited at. */
+    /** The application's path when the document was favorited, relative to its base path. */
     readonly path?: string
   }
   /** When the document was favorited, as an ISO 8601 timestamp. */

@@ -134,7 +134,7 @@ describe('getBusFavoriteState', () => {
         {
           ...favorite,
           document: {id: 'doc', type: 'movie', resource: {id: 'library', type: 'media-library'}},
-          application: {type: 'media-library', id: 'library'},
+          application: {type: 'installation', id: 'v27rvqtlp3lmdvcln6ey3lro'},
         },
       ])
       expect(read({resourceId: 'library', resourceType: 'media-library'})).toBe(true)
