@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.18.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.17.0...sdk-v3.18.0)
+
+_2026-12-01_
+
+### Features
+
+- **dashboard:** Views from `useView`, `usePanel`, `useTile` and `useAssetSource` carry their full `application`, views and web workers carry a flat `entry`, and `useView` also returns window views. `ViewApplication`, `DashboardApplicationBase`, `Dock` and `view.module` are removed from `@sanity/sdk/dashboard`. ([#1652](https://github.com/sanity-io/sdk/pull/1652)) ([f7b87a5](https://github.com/sanity-io/sdk/commit/f7b87a5220512d12c9bc2acd52a0feec8f919b85)) by [@gu-stav](https://github.com/gu-stav)
+
+### Bug Fixes
+
+- **deps:** Update dependencies: `groq-js@2.0.4` ([#1667](https://github.com/sanity-io/sdk/pull/1667)) ([c683cf3](https://github.com/sanity-io/sdk/commit/c683cf3ed20f63f4a19a9714b14d0ad04e8ed574)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@module-federation/runtime@2.9.4` ([#1649](https://github.com/sanity-io/sdk/pull/1649)) ([dd4275f](https://github.com/sanity-io/sdk/commit/dd4275fd2fa598793b02692ecf5c49b81ba937ba)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.20.0` ([#1650](https://github.com/sanity-io/sdk/pull/1650)) ([c3042a0](https://github.com/sanity-io/sdk/commit/c3042a0455434120bf24d225a5473a472a964f2a)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- The OAuth sign-in APIs (the `auth.oauth` config, the OAuth actions and hooks, and `OAuthTokens`) are now marked beta, so they can change in a minor release. ([#1656](https://github.com/sanity-io/sdk/pull/1656)) ([644b4e6](https://github.com/sanity-io/sdk/commit/644b4e69d7ad8ea0c680d589d798548b20649767)) by [@joshuaellis](https://github.com/joshuaellis)
+- When the authorization server refuses an OAuth sign-in, the error in the `ERROR` auth state is now an `OAuthError` whose `code` and `description` hold the server's `error` and `error_description`, so an app can tell an account without access (`invalid_target`) from other failures. `OAuthError` extends the newly exported `AuthError`, which `AuthBoundary` throws for every sign-in failure, so a `LoginErrorComponent` can check for either. Other OAuth sign-in failures in the `ERROR` auth state are now an `AuthError` too, with the original error as `cause`. `LoginError`, the screen `AuthBoundary` shows by default, is exported, so a `LoginErrorComponent` can show its own screen for some errors and the default for the rest. ([#1653](https://github.com/sanity-io/sdk/pull/1653)) ([84b7923](https://github.com/sanity-io/sdk/commit/84b79232b69a64936a8ddb90a073bdd45995a728)) by [@joshuaellis](https://github.com/joshuaellis)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.18.0
+
 ## 3.17.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.16.0...sdk-v3.17.0)
