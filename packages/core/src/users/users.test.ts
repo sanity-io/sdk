@@ -1,7 +1,8 @@
-import {ClientError, type SanityClient} from '@sanity/client'
-import {of, throwError} from 'rxjs'
+import {ClientError, type SanityClient, ServerError} from '@sanity/client'
+import {of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
+import {setAuthToken} from '../auth/authStore'
 import {getClientState} from '../client/clientStore'
 import {uninstallTestMessageBus} from '../dashboard/messageBus/__fixtures__/uninstallTestMessageBus'
 import {installMessageBus} from '../dashboard/messageBus/bus'
@@ -9,6 +10,7 @@ import {createSanityInstance, type SanityInstance} from '../store/createSanityIn
 import {type StateSource} from '../store/createStateSourceAction'
 import {type SanityUser} from './types'
 import {users} from './users'
+import {DISALLOWED_USER_ID_TTL_MS, MAX_CONCURRENT_USER_ID_CHUNKS} from './usersConstants'
 
 vi.mock('../client/clientStore')
 
@@ -472,8 +474,27 @@ describe('users with userIds', () => {
     )
   })
 
-  it('returns an empty result without exceeding one request per ID when every ID is disallowed', async () => {
-    const ids = Array.from({length: 15}, (_, i) => `gDenied${String(i).padStart(2, '0')}`)
+  it('still fetches the last remaining valid ID when linear 403 retries exhaust with one ID left', async () => {
+    const denied = ['g-d1', 'g-d2', 'g-d3', 'g-d4']
+    const deniedSet = new Set(denied)
+
+    request.mockImplementation(({url}: {url: string}) => {
+      const requested = url.replace('/users/', '').split(',')
+      const blocked = requested.find((id) => deniedSet.has(id))
+      if (blocked) {
+        return throwError(() => clientError(403, `Not allowed to fetch user with ID ${blocked}`))
+      }
+      return of(legacyUser(requested[0]!))
+    })
+
+    const pages = await users.resolveState(instance, {userIds: [...denied, 'gValid']})
+
+    expect(pages[0]?.data.map((u) => u.profile.id)).toEqual(['gValid'])
+    expect(pages[0]?.totalCount).toBe(1)
+  })
+
+  it('caps 403 retries at leaf sub-chunks when every ID in a 100-ID chunk is disallowed', async () => {
+    const ids = Array.from({length: 100}, (_, i) => `gDenied${String(i).padStart(3, '0')}`)
     request.mockImplementation(({url}: {url: string}) => {
       const firstId = url.replace('/users/', '').split(',')[0]
       return throwError(() => clientError(403, `Not allowed to fetch user with ID ${firstId}`))
@@ -481,9 +502,154 @@ describe('users with userIds', () => {
 
     const pages = await users.resolveState(instance, {userIds: ids})
 
-    // Each 403 strips one ID before retrying or splitting, so total requests never exceed ids.length
-    expect(request).toHaveBeenCalledTimes(ids.length)
+    // 1 initial + 3 linear + 2 first-level splits + 4 leaves * (1 + 2 retries) = 18 requests
+    expect(request).toHaveBeenCalledTimes(18)
     expect(pages).toEqual([{data: [], totalCount: 0, nextCursor: null}])
+  })
+
+  it('bounds concurrent chunk requests and preserves chunk order when chunks settle out of order', async () => {
+    const ids = Array.from({length: 350}, (_, i) => `pUser${String(i).padStart(3, '0')}`)
+    let inFlight = 0
+    let maxInFlight = 0
+    const pending: Array<{ids: string[]; subject: Subject<ReturnType<typeof legacyUser>[]>}> = []
+
+    request.mockImplementation(({url}: {url: string}) => {
+      const requested = url.replace('/users/', '').split(',')
+      const subject = new Subject<ReturnType<typeof legacyUser>[]>()
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      pending.push({ids: requested, subject})
+      return subject.asObservable()
+    })
+
+    const promise = users.resolveState(instance, {userIds: ids})
+
+    await vi.waitFor(() => expect(pending).toHaveLength(MAX_CONCURRENT_USER_ID_CHUNKS))
+    expect(maxInFlight).toBe(MAX_CONCURRENT_USER_ID_CHUNKS)
+
+    // Complete chunk 1 before chunk 0 to verify deterministic ordering
+    const finish = (index: number) => {
+      const entry = pending[index]!
+      inFlight--
+      entry.subject.next(entry.ids.map((id) => legacyUser(id)))
+      entry.subject.complete()
+    }
+
+    finish(1)
+    expect(pending).toHaveLength(3)
+    expect(maxInFlight).toBe(MAX_CONCURRENT_USER_ID_CHUNKS)
+
+    finish(0)
+    expect(pending).toHaveLength(4)
+    expect(maxInFlight).toBe(MAX_CONCURRENT_USER_ID_CHUNKS)
+
+    finish(3)
+    finish(2)
+
+    const pages = await promise
+    expect(pages[0]?.data.map((u) => u.profile.id)).toEqual(ids)
+    expect(pages[0]?.totalCount).toBe(ids.length)
+  })
+
+  it('remembers disallowed IDs across transient retries, revalidations, TTL expiry, and auth changes', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+
+    // 1. 403 discovers g-robot1, then transient 503 forces retryRead to replay readUsersByIds
+    request
+      .mockReturnValueOnce(
+        throwError(() => clientError(403, 'Not allowed to fetch user with ID g-robot1')),
+      )
+      .mockReturnValueOnce(
+        throwError(
+          () =>
+            new ServerError({
+              statusCode: 503,
+              headers: {},
+              body: {statusCode: 503, error: 'Service Unavailable', message: 'Try again'},
+            }),
+        ),
+      )
+      .mockReturnValueOnce(of([legacyUser('gAlice')]))
+
+    const pending = users.resolveState(instance, {userIds: ['g-robot1', 'gAlice']})
+    await vi.advanceTimersByTimeAsync(1_000)
+    const first = await pending
+
+    expect(first[0]?.data.map((u) => u.profile.id)).toEqual(['gAlice'])
+    // Retry skips g-robot1 instead of replaying its 403
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request).toHaveBeenNthCalledWith(3, {
+      method: 'GET',
+      url: '/users/gAlice',
+      tag: 'users.get',
+    })
+
+    // 2. Subsequent refetch within TTL skips g-robot1 without triggering a 403
+    request.mockClear()
+    request.mockReturnValueOnce(of([legacyUser('gAlice')]))
+    await users.refetch(instance, {userIds: ['g-robot1', 'gAlice']})
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      method: 'GET',
+      url: '/users/gAlice',
+      tag: 'users.get',
+    })
+
+    // 3. Another project scope is not affected by the disallowed cache for project 'test'
+    request.mockClear()
+    request.mockReturnValueOnce(of([legacyUser('g-robot1'), legacyUser('gAlice')]))
+    await users.resolveState(instance, {
+      projectId: 'other-project',
+      userIds: ['g-robot1', 'gAlice'],
+    })
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      method: 'GET',
+      url: '/users/g-robot1,gAlice',
+      tag: 'users.get',
+    })
+
+    // 4. Credential change clears remembered disallowed IDs so newly permitted users resolve
+    request.mockClear()
+    setAuthToken(instance, 'renewed-token')
+    request.mockReturnValueOnce(
+      throwError(() => clientError(403, 'Not allowed to fetch user with ID g-robot1')),
+    )
+    request.mockReturnValueOnce(of([legacyUser('gAlice')]))
+    await users.refetch(instance, {userIds: ['g-robot1', 'gAlice']})
+    expect(request).toHaveBeenNthCalledWith(1, {
+      method: 'GET',
+      url: '/users/g-robot1,gAlice',
+      tag: 'users.get',
+    })
+
+    // 5. After TTL expires, g-robot1 is probed again
+    request.mockClear()
+    await vi.advanceTimersByTimeAsync(DISALLOWED_USER_ID_TTL_MS + 1)
+    request.mockReturnValueOnce(of([legacyUser('g-robot1'), legacyUser('gAlice')]))
+    const afterTtl = await users.refetch(instance, {userIds: ['g-robot1', 'gAlice']})
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      method: 'GET',
+      url: '/users/g-robot1,gAlice',
+      tag: 'users.get',
+    })
+    expect(afterTtl[0]?.data.map((u) => u.profile.id)).toEqual(['g-robot1', 'gAlice'])
+  })
+
+  it('skips network requests entirely when every requested ID is already remembered as disallowed', async () => {
+    request.mockReturnValueOnce(
+      throwError(() => clientError(403, 'Not allowed to fetch user with ID gDeniedOnly')),
+    )
+
+    const first = await users.resolveState(instance, {userIds: ['gDeniedOnly']})
+    expect(first).toEqual([{data: [], totalCount: 0, nextCursor: null}])
+    expect(request).toHaveBeenCalledTimes(1)
+
+    request.mockClear()
+    const second = await users.refetch(instance, {userIds: ['gDeniedOnly']})
+    expect(second).toEqual([{data: [], totalCount: 0, nextCursor: null}])
+    expect(request).not.toHaveBeenCalled()
   })
 
   it('propagates non-403/404 errors like 400 Bad Request and non-ClientError failures', async () => {

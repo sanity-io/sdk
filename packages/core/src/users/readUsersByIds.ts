@@ -1,13 +1,30 @@
 import {ClientError, type SanityClient} from '@sanity/client'
-import {catchError, forkJoin, map, type Observable, of, switchMap, take, throwError} from 'rxjs'
+import {
+  catchError,
+  forkJoin,
+  from,
+  map,
+  mergeMap,
+  type Observable,
+  of,
+  switchMap,
+  take,
+  throwError,
+  toArray,
+} from 'rxjs'
 
+import {getClientAuthState} from '../auth/authStore'
 import {getClientErrorApiBody} from '../auth/utils'
 import {type ClientOptions, getClientState} from '../client/clientStore'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {type GetUsersOptions, type SanityUser, type SanityUserResponse} from './types'
 import {
+  DISALLOWED_USER_ID_TTL_MS,
+  FORBIDDEN_USER_ID_LEAF_RETRIES,
   FORBIDDEN_USER_ID_LINEAR_RETRIES,
   FORBIDDEN_USER_ID_MAX_SPLITS,
+  MAX_CONCURRENT_USER_ID_CHUNKS,
+  MAX_DISALLOWED_USER_ID_CACHE_ENTRIES,
   MAX_USER_IDS_BATCH_SIZE,
   PROJECT_API_VERSION,
 } from './usersConstants'
@@ -86,6 +103,45 @@ function chunkIds(ids: readonly string[], size: number): string[][] {
   return chunks
 }
 
+interface DisallowedCache {
+  credential: unknown
+  /** Maps `${scopeKey}:${userId}` to the epoch ms when the remembered 403 expires */
+  entries: Map<string, number>
+}
+
+const disallowedByInstance = new WeakMap<SanityInstance, DisallowedCache>()
+
+function getDisallowedEntries(instance: SanityInstance): Map<string, number> {
+  const credential = getClientAuthState(instance).getCurrent()
+  const existing = disallowedByInstance.get(instance)
+  if (existing && existing.credential === credential) {
+    return existing.entries
+  }
+  const entries = new Map<string, number>()
+  disallowedByInstance.set(instance, {credential, entries})
+  return entries
+}
+
+function isDisallowedUserId(entries: Map<string, number>, key: string, now: number): boolean {
+  const expiresAt = entries.get(key)
+  if (expiresAt === undefined) return false
+  if (expiresAt <= now) {
+    entries.delete(key)
+    return false
+  }
+  return true
+}
+
+function rememberDisallowedUserId(entries: Map<string, number>, key: string): void {
+  const now = Date.now()
+  entries.delete(key)
+  if (entries.size >= MAX_DISALLOWED_USER_ID_CACHE_ENTRIES) {
+    const oldest = entries.keys().next().value
+    if (oldest !== undefined) entries.delete(oldest)
+  }
+  entries.set(key, now + DISALLOWED_USER_ID_TTL_MS)
+}
+
 function extractDisallowedUserId(error: ClientError): string | undefined {
   const message = getClientErrorApiBody(error)?.message ?? error.message
   return DISALLOWED_USER_ID_RE.exec(message)?.[1]
@@ -94,19 +150,28 @@ function extractDisallowedUserId(error: ClientError): string | undefined {
 function retryRemainingIds(
   client: SanityClient,
   remaining: readonly string[],
-  linearRetriesLeft: number,
+  recordDisallowed: (id: string) => void,
+  retriesLeft: number,
   splitsLeft: number,
 ): Observable<SanityUser[]> {
   if (remaining.length === 0) return of([])
 
-  if (linearRetriesLeft > 0 || splitsLeft <= 0 || remaining.length === 1) {
-    return fetchUsersChunk(client, remaining, Math.max(0, linearRetriesLeft - 1), splitsLeft)
+  if (retriesLeft > 0) {
+    return fetchUsersChunk(client, remaining, recordDisallowed, retriesLeft - 1, splitsLeft)
+  }
+
+  if (splitsLeft <= 0) return of([])
+
+  if (remaining.length === 1) {
+    return fetchUsersChunk(client, remaining, recordDisallowed, 0, 0)
   }
 
   const mid = Math.ceil(remaining.length / 2)
+  const nextSplits = splitsLeft - 1
+  const nextRetries = nextSplits === 0 ? FORBIDDEN_USER_ID_LEAF_RETRIES : 0
   return forkJoin([
-    fetchUsersChunk(client, remaining.slice(0, mid), 0, splitsLeft - 1),
-    fetchUsersChunk(client, remaining.slice(mid), 0, splitsLeft - 1),
+    fetchUsersChunk(client, remaining.slice(0, mid), recordDisallowed, nextRetries, nextSplits),
+    fetchUsersChunk(client, remaining.slice(mid), recordDisallowed, nextRetries, nextSplits),
   ]).pipe(map((batches) => batches.flat()))
 }
 
@@ -114,7 +179,8 @@ function recoverChunkError(
   client: SanityClient,
   ids: readonly string[],
   error: unknown,
-  linearRetriesLeft: number,
+  recordDisallowed: (id: string) => void,
+  retriesLeft: number,
   splitsLeft: number,
 ): Observable<SanityUser[]> {
   if (!(error instanceof ClientError)) return throwError(() => error)
@@ -124,10 +190,12 @@ function recoverChunkError(
   const disallowedId = extractDisallowedUserId(error)
   if (!disallowedId || !ids.includes(disallowedId)) return of([])
 
+  recordDisallowed(disallowedId)
   return retryRemainingIds(
     client,
     ids.filter((id) => id !== disallowedId),
-    linearRetriesLeft,
+    recordDisallowed,
+    retriesLeft,
     splitsLeft,
   )
 }
@@ -135,7 +203,8 @@ function recoverChunkError(
 function fetchUsersChunk(
   client: SanityClient,
   ids: readonly string[],
-  linearRetriesLeft = FORBIDDEN_USER_ID_LINEAR_RETRIES,
+  recordDisallowed: (id: string) => void,
+  retriesLeft = FORBIDDEN_USER_ID_LINEAR_RETRIES,
   splitsLeft = FORBIDDEN_USER_ID_MAX_SPLITS,
 ): Observable<SanityUser[]> {
   return client.observable
@@ -148,7 +217,7 @@ function fetchUsersChunk(
       map((response) => (Array.isArray(response) ? response : response ? [response] : [])),
       map((items) => items.map(toSanityUser)),
       catchError((error: unknown) =>
-        recoverChunkError(client, ids, error, linearRetriesLeft, splitsLeft),
+        recoverChunkError(client, ids, error, recordDisallowed, retriesLeft, splitsLeft),
       ),
     )
 }
@@ -183,23 +252,39 @@ export function readUsersByIds(
   options: GetUsersOptions & {userIds: string[]},
 ): Observable<SanityUserResponse> {
   const source = usersByIdsSource(instance, options)
-  if (source.userIds.length === 0) {
+  const disallowed = getDisallowedEntries(instance)
+  const scopeKey = 'scope' in source ? 'global' : `project:${source.projectId}`
+  const now = Date.now()
+  const allowedIds = source.userIds.filter(
+    (id) => !isDisallowedUserId(disallowed, `${scopeKey}:${id}`, now),
+  )
+
+  if (allowedIds.length === 0) {
     return of({data: [], totalCount: 0, nextCursor: null})
   }
+
+  const recordDisallowed = (id: string) => rememberDisallowedUserId(disallowed, `${scopeKey}:${id}`)
 
   const clientOptions: ClientOptions =
     'scope' in source
       ? {scope: 'global', apiVersion: PROJECT_API_VERSION}
       : {projectId: source.projectId, apiVersion: PROJECT_API_VERSION}
 
-  const chunks = chunkIds(source.userIds, MAX_USER_IDS_BATCH_SIZE)
+  const chunks = chunkIds(allowedIds, MAX_USER_IDS_BATCH_SIZE)
 
   return getClientState(instance, clientOptions).observable.pipe(
     take(1),
-    switchMap((client) => forkJoin(chunks.map((chunk) => fetchUsersChunk(client, chunk)))),
-    map((batches) => {
-      const data = batches.flat()
-      return {data, totalCount: data.length, nextCursor: null}
-    }),
+    switchMap((client) =>
+      from(chunks).pipe(
+        mergeMap(
+          (chunk, index) =>
+            fetchUsersChunk(client, chunk, recordDisallowed).pipe(map((users) => ({index, users}))),
+          MAX_CONCURRENT_USER_ID_CHUNKS,
+        ),
+        toArray(),
+        map((batches) => batches.sort((a, b) => a.index - b.index).flatMap((batch) => batch.users)),
+      ),
+    ),
+    map((data) => ({data, totalCount: data.length, nextCursor: null})),
   )
 }
