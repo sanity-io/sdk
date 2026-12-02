@@ -233,10 +233,15 @@ jobs:
       - name: Publish snapshot to npm
         run: pnpm release:publish next
 
+      - name: Authenticate to the staging module server
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/351269381955/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: modules@sanity-staging-svc.iam.gserviceaccount.com
+
       - name: Upload snapshot bundles for auto-updates to staging
         env:
           GOOGLE_PROJECT_ID: ${{ secrets.GCS_STAGING_PROJECT_ID }}
-          GCLOUD_SERVICE_KEY: ${{ secrets.GCS_STAGING_SERVICE_KEY }}
           GCLOUD_BUCKET: ${{ secrets.GCS_STAGING_BUCKET }}
         run: |
           pnpm build:bundle
@@ -254,6 +259,7 @@ jobs:
     if: needs.release.outputs.published == 'true'
     permissions:
       contents: read # for checkout
+      id-token: write # for workload identity to the module server buckets
     runs-on: ubuntu-latest
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
@@ -268,17 +274,27 @@ jobs:
       - run: pnpm install --ignore-scripts --no-runtime
       - run: pnpm build:bundle
 
+      - name: Authenticate to the staging module server
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/351269381955/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: modules@sanity-staging-svc.iam.gserviceaccount.com
+
       - name: Upload bundles to the staging module server
         env:
           GOOGLE_PROJECT_ID: ${{ secrets.GCS_STAGING_PROJECT_ID }}
-          GCLOUD_SERVICE_KEY: ${{ secrets.GCS_STAGING_SERVICE_KEY }}
           GCLOUD_BUCKET: ${{ secrets.GCS_STAGING_BUCKET }}
         run: pnpm upload:bundles
+
+      - name: Authenticate to the production module server
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/351269381955/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: modules@sanity-production-svc.iam.gserviceaccount.com
 
       - name: Upload bundles to the production module server
         env:
           GOOGLE_PROJECT_ID: ${{ secrets.GCS_PRODUCTION_PROJECT_ID }}
-          GCLOUD_SERVICE_KEY: ${{ secrets.GCS_PRODUCTION_SERVICE_KEY }}
           GCLOUD_BUCKET: ${{ secrets.GCS_PRODUCTION_BUCKET }}
         run: pnpm upload:bundles
 
