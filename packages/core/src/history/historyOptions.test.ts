@@ -3,6 +3,8 @@ import {afterEach, describe, expect, it} from 'vitest'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {
   DEFAULT_HISTORY_LIMIT,
+  getDocumentHistoryOptionsKey,
+  parseDocumentHistoryOptionsKey,
   resolveDocumentHistoryRequest,
   resolveHistoryResource,
 } from './historyOptions'
@@ -287,6 +289,31 @@ describe('historyOptions', () => {
       ).toMatchObject({
         mode: 'drafts',
         targetDocumentIds: ['asset-1', 'drafts.asset-1'],
+      })
+    })
+  })
+
+  describe('getDocumentHistoryOptionsKey / parseDocumentHistoryOptionsKey', () => {
+    it('round-trips DocumentHistoryOptions deterministically regardless of property order', () => {
+      const keyA = getDocumentHistoryOptionsKey({
+        documentId: 'book-1',
+        documentType: 'book',
+        perspective: {releaseName: 'r5WVF9hmL'},
+        limit: 20,
+      })
+      const keyB = getDocumentHistoryOptionsKey({
+        limit: 20,
+        perspective: {releaseName: 'r5WVF9hmL'},
+        documentType: 'book',
+        documentId: 'book-1',
+      })
+
+      expect(keyA).toBe(keyB)
+      expect(parseDocumentHistoryOptionsKey(keyA)).toEqual({
+        documentId: 'book-1',
+        documentType: 'book',
+        perspective: {releaseName: 'r5WVF9hmL'},
+        limit: 20,
       })
     })
   })

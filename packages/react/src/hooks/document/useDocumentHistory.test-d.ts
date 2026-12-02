@@ -1,0 +1,35 @@
+import {createDocumentHandle, type DocumentHistoryEvent} from '@sanity/sdk'
+import {describe, expectTypeOf, it} from 'vitest'
+
+import {
+  useDocumentHistory,
+  type UseDocumentHistoryOptions,
+  type UseDocumentHistoryResult,
+} from './useDocumentHistory'
+
+describe('useDocumentHistory types', () => {
+  it('accepts a DocumentHandle directly or with perspective/limit overrides', () => {
+    const doc = createDocumentHandle({
+      documentId: 'book-1',
+      documentType: 'book',
+      projectId: 'proj-1',
+      dataset: 'production',
+    })
+
+    const options: UseDocumentHistoryOptions<'production', 'proj-1'> = {
+      ...doc,
+      perspective: {releaseName: 'r5WVF9hmL'},
+      limit: 20,
+    }
+
+    expectTypeOf(useDocumentHistory).toBeFunction()
+    expectTypeOf(doc).toExtend<UseDocumentHistoryOptions<'production', 'proj-1'>>()
+    expectTypeOf(options).toExtend<UseDocumentHistoryOptions<'production', 'proj-1'>>()
+
+    type Result = ReturnType<typeof useDocumentHistory<'production', 'proj-1'>>
+    expectTypeOf<Result>().toEqualTypeOf<UseDocumentHistoryResult>()
+    expectTypeOf<Result['data']>().toEqualTypeOf<DocumentHistoryEvent[]>()
+    expectTypeOf<Result['loadMore']>().toEqualTypeOf<() => void>()
+    expectTypeOf<Result['refetch']>().toEqualTypeOf<() => Promise<void>>()
+  })
+})

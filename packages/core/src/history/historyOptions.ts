@@ -141,3 +141,32 @@ export function resolveDocumentHistoryRequest(
     limit,
   }
 }
+
+/**
+ * Serializes {@link DocumentHistoryOptions} into a deterministic string key so React hooks can
+ * memoize and defer option changes without bundling `historyStore` into unrelated entry points.
+ *
+ * @internal
+ */
+export function getDocumentHistoryOptionsKey(options: DocumentHistoryOptions): string {
+  return JSON.stringify({
+    documentId: options.documentId,
+    documentType: options.documentType,
+    projectId: options.projectId,
+    dataset: options.dataset,
+    resource: options.resource,
+    perspective: options.perspective,
+    liveEdit: options.liveEdit,
+    limit: options.limit,
+  } satisfies DocumentHistoryOptions & Record<keyof DocumentHistoryOptions, unknown>)
+}
+
+/**
+ * Reconstructs {@link DocumentHistoryOptions} from a key produced by
+ * {@link getDocumentHistoryOptionsKey}.
+ *
+ * @internal
+ */
+export function parseDocumentHistoryOptionsKey(key: string): DocumentHistoryOptions {
+  return JSON.parse(key) as DocumentHistoryOptions
+}

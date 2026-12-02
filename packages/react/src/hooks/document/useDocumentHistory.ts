@@ -1,0 +1,284 @@
+import {
+  type DocumentHistoryEvent,
+  type DocumentHistoryOptions,
+  getDocumentHistoryErrorState,
+  getDocumentHistoryHasMoreState,
+  getDocumentHistoryState,
+  loadMoreDocumentHistory,
+  refetchDocumentHistory,
+  resolveDocumentHistory,
+  type SanityInstance,
+} from '@sanity/sdk'
+import {getDocumentHistoryOptionsKey, parseDocumentHistoryOptionsKey} from '@sanity/sdk/_internal'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from 'react'
+
+import {type DocumentHandle} from '../../config/handles'
+import {PerspectiveContext} from '../../context/PerspectiveContext'
+import {ResourcesContext} from '../../context/ResourcesContext'
+import {useSanityInstance} from '../context/useSanityInstance'
+import {
+  normalizeResourceOptions,
+  useEffectiveContextResource,
+} from '../helpers/useNormalizedResourceOptions'
+import {trackHookUsage} from '../helpers/useTrackHookUsage'
+import {withSdkOrigin} from '../helpers/withSdkOrigin'
+
+/**
+ * Options for {@link useDocumentHistory}.
+ *
+ * @public
+ * @category Types
+ * @category Document History
+ */
+export interface UseDocumentHistoryOptions<
+  TDataset extends string = string,
+  TProjectId extends string = string,
+> extends DocumentHandle<string, TDataset, TProjectId> {
+  /**
+   * Page size for the History Events API stream (1-100).
+   *
+   * @defaultValue 100
+   */
+  limit?: number
+}
+
+/**
+ * Return value of {@link useDocumentHistory}.
+ *
+ * @public
+ * @category Types
+ * @category Document History
+ */
+export interface UseDocumentHistoryResult {
+  /** History milestone events ordered newest first. */
+  data: DocumentHistoryEvent[]
+  /** True when older pages are available via `loadMore`. */
+  hasMore: boolean
+  /** True while paginating or transitioning between document or perspective selections. */
+  isPending: boolean
+  /** Non-fatal error from a background reload, listener failure, or `loadMore` after initial load. */
+  error: unknown
+  /** Loads the next page of older milestones inside a transition. */
+  loadMore: () => void
+  /** Reloads the latest milestones from the server. */
+  refetch: () => Promise<void>
+}
+
+const FALLBACK_OPTIONS: DocumentHistoryOptions = {documentId: '', documentType: ''}
+
+function createDeferredHistoryEntry(key: string) {
+  const controller = new AbortController()
+  return {
+    key,
+    signal: controller.signal,
+    abort: () => controller.abort(),
+  }
+}
+
+function useNormalizedDocumentHistoryOptions(options: UseDocumentHistoryOptions): {
+  normalized: DocumentHistoryOptions
+  validationError: Error | undefined
+} {
+  const resources = useContext(ResourcesContext)
+  const effectiveContextResource = useEffectiveContextResource()
+  const contextPerspective = useContext(PerspectiveContext)
+
+  return useMemo(() => {
+    try {
+      const normalized = normalizeResourceOptions(
+        options,
+        resources,
+        effectiveContextResource,
+        contextPerspective,
+      ) as DocumentHistoryOptions
+      return {normalized, validationError: undefined}
+    } catch (error) {
+      return {
+        normalized: FALLBACK_OPTIONS,
+        validationError: error instanceof Error ? error : new Error(String(error)),
+      }
+    }
+  }, [options, resources, effectiveContextResource, contextPerspective])
+}
+
+function useDeferredHistoryOptions(normalized: DocumentHistoryOptions) {
+  const currentKey = getDocumentHistoryOptionsKey(normalized)
+  const [isTransitionPending, startTransition] = useTransition()
+  const [deferred, setDeferred] = useState(() => createDeferredHistoryEntry(currentKey))
+  const activeAbortRef = useRef(deferred.abort)
+
+  useEffect(() => {
+    activeAbortRef.current = deferred.abort
+  }, [deferred.abort])
+
+  useEffect(() => {
+    if (currentKey === deferred.key) return
+    activeAbortRef.current()
+    const next = createDeferredHistoryEntry(currentKey)
+    activeAbortRef.current = next.abort
+    startTransition(() => {
+      setDeferred(next)
+    })
+  }, [currentKey, deferred.key])
+
+  useEffect(() => () => activeAbortRef.current(), [])
+
+  const activeOptions = useMemo(() => parseDocumentHistoryOptionsKey(deferred.key), [deferred.key])
+
+  return {activeOptions, signal: deferred.signal, isTransitionPending}
+}
+
+function useHistorySnapshot(
+  instance: SanityInstance,
+  activeOptions: DocumentHistoryOptions,
+  skip: boolean,
+) {
+  const historySource = useMemo(
+    () => (skip ? undefined : getDocumentHistoryState(instance, activeOptions)),
+    [activeOptions, instance, skip],
+  )
+  const hasMoreSource = useMemo(
+    () => (skip ? undefined : getDocumentHistoryHasMoreState(instance, activeOptions)),
+    [activeOptions, instance, skip],
+  )
+  const errorSource = useMemo(
+    () => (skip ? undefined : getDocumentHistoryErrorState(instance, activeOptions)),
+    [activeOptions, instance, skip],
+  )
+
+  const subscribeNoop = useCallback(() => () => {}, [])
+  const getUndefined = useCallback(() => undefined, [])
+  const getFalse = useCallback(() => false, [])
+
+  const events = useSyncExternalStore(
+    historySource ? historySource.subscribe : subscribeNoop,
+    historySource ? historySource.getCurrent : getUndefined,
+  )
+  const hasMore = useSyncExternalStore(
+    hasMoreSource ? hasMoreSource.subscribe : subscribeNoop,
+    hasMoreSource ? hasMoreSource.getCurrent : getFalse,
+  )
+  const error = useSyncExternalStore(
+    errorSource ? errorSource.subscribe : subscribeNoop,
+    errorSource ? errorSource.getCurrent : getUndefined,
+  )
+
+  return {events, hasMore, error}
+}
+
+function useHistoryActions(instance: SanityInstance, activeOptions: DocumentHistoryOptions) {
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [, startLoadMoreTransition] = useTransition()
+
+  const loadMore = useCallback(() => {
+    setIsLoadingMore(true)
+    const clearLoading = () => setIsLoadingMore(false)
+    startLoadMoreTransition(() =>
+      loadMoreDocumentHistory(instance, activeOptions).then(clearLoading, clearLoading),
+    )
+  }, [activeOptions, instance])
+
+  const refetch = useCallback(
+    () => refetchDocumentHistory(instance, activeOptions),
+    [activeOptions, instance],
+  )
+
+  return {isLoadingMore, loadMore, refetch}
+}
+
+function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocumentHistoryResult {
+  const instance = useSanityInstance()
+  trackHookUsage(instance, 'useDocumentHistory')
+
+  const {normalized, validationError} = useNormalizedDocumentHistoryOptions(options)
+  const {activeOptions, signal, isTransitionPending} = useDeferredHistoryOptions(normalized)
+  const {events, hasMore, error} = useHistorySnapshot(
+    instance,
+    activeOptions,
+    Boolean(validationError),
+  )
+  const {isLoadingMore, loadMore, refetch} = useHistoryActions(instance, activeOptions)
+
+  // All hooks have run unconditionally — safe to throw validation or suspense promises now.
+  if (validationError) {
+    throw validationError
+  }
+  if (events === undefined) {
+    throw resolveDocumentHistory(instance, {...activeOptions, signal})
+  }
+
+  const isPending = isTransitionPending || isLoadingMore
+
+  return useMemo(
+    () => ({
+      data: events,
+      hasMore,
+      isPending,
+      error,
+      loadMore,
+      refetch,
+    }),
+    [error, events, hasMore, isPending, loadMore, refetch],
+  )
+}
+
+/**
+ * Reads the milestone history timeline for a document, keeping it synchronized with live
+ * changes and supporting cursor pagination.
+ *
+ * Uses only the Content Lake `/events` endpoint on mount (zero `/transactions` calls) and
+ * resolves author profiles in batches. Accepts any {@link DocumentHandle} directly — including
+ * handles from `useDocuments` carrying a release `perspective` — and falls back cleanly to the
+ * `drafts` timeline when a document has no version in the requested release.
+ *
+ * Suspends until the initial timeline has loaded. Changing the document, perspective, or `limit`
+ * runs inside a React transition so previously loaded events remain visible with `isPending: true`
+ * while the new timeline loads.
+ *
+ * @public
+ * @category Document History
+ * @function
+ * @param options - Document handle (including optional `perspective`) and optional `limit`
+ * @returns Milestone timeline events, pagination status, and actions (`loadMore`, `refetch`)
+ *
+ * @example Render a document's history milestones
+ * ```tsx
+ * import {useDocumentHistory, type DocumentHandle} from '@sanity/sdk-react'
+ *
+ * function HistoryTimeline({doc}: {doc: DocumentHandle}) {
+ *   const {data: events, hasMore, isPending, loadMore} = useDocumentHistory(doc)
+ *
+ *   return (
+ *     <div>
+ *       <ul>
+ *         {events.map((event) => (
+ *           <li key={event.id}>
+ *             {event.action} — {event.author.name ?? event.author.id} — {event.timestamp}
+ *           </li>
+ *         ))}
+ *       </ul>
+ *       {hasMore && (
+ *         <button disabled={isPending} onClick={loadMore}>
+ *           Load older events
+ *         </button>
+ *       )}
+ *     </div>
+ *   )
+ * }
+ * ```
+ */
+export const useDocumentHistory: <
+  TDataset extends string = string,
+  TProjectId extends string = string,
+>(
+  options: UseDocumentHistoryOptions<TDataset, TProjectId>,
+) => UseDocumentHistoryResult = withSdkOrigin(useDocumentHistoryImpl)
