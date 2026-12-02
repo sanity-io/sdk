@@ -159,15 +159,14 @@ jobs:
       # Point `next` at this stable release so it never trails `latest`. The
       # snapshot job below only ever moves `next` forward from here. One VERSION
       # for both packages relies on the `fixed` group in .changeset/config.json.
-      # Trusted publishing only authorizes publish, so dist-tag still needs the token.
+      # Uses trusted publishing (OIDC), which requires "Allow npm dist-tag" to be
+      # enabled on each package's trusted publisher config on npm.
       - name: Move the next dist-tag to the stable release
         if: steps.publish.outputs.published == 'true'
         continue-on-error: true
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_PUBLISH_TOKEN }}
         run: |
-          pnpm config set '//registry.npmjs.org/:_authToken' "${NODE_AUTH_TOKEN}"
           pnpm dist-tag add "@sanity/sdk@$VERSION" next
           pnpm dist-tag add "@sanity/sdk-react@$VERSION" next
 
