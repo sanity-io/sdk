@@ -30,38 +30,6 @@ minimumReleaseAgeExclude:
   - '@oxfmt/*'
   # Renovate security update: react-router@7.18.2
   - react-router@7.18.2
-  # Temporary: in the lockfile before the wait went from 1 day to 3. Remove on 2 Dec.
-  - '@changesets/apply-release-plan@8.2.0'
-  - '@changesets/assemble-release-plan@7.1.0'
-  - '@changesets/changelog-git@1.0.1'
-  - '@changesets/cli@3.1.0'
-  - '@changesets/config@4.1.0'
-  - '@changesets/get-dependents-graph@3.0.1'
-  - '@changesets/git@4.0.2'
-  - '@changesets/parse@1.1.0'
-  - '@changesets/pre@3.0.1'
-  - '@changesets/read@1.1.0'
-  - '@changesets/should-skip-package@1.0.1'
-  - '@changesets/types@7.1.0'
-  - '@changesets/write@1.1.0'
-  - '@fallow-cli/darwin-arm64@3.51.0'
-  - '@fallow-cli/darwin-x64@3.51.0'
-  - '@fallow-cli/linux-arm64-gnu@3.51.0'
-  - '@fallow-cli/linux-arm64-musl@3.51.0'
-  - '@fallow-cli/linux-x64-gnu@3.51.0'
-  - '@fallow-cli/linux-x64-musl@3.51.0'
-  - '@fallow-cli/win32-arm64-msvc@3.51.0'
-  - '@fallow-cli/win32-x64-msvc@3.51.0'
-  - '@rolldown/plugin-babel@0.3.2'
-  - '@sentry/browser-utils@11.20.0'
-  - '@sentry/browser@11.20.0'
-  - '@sentry/core@11.20.0'
-  - '@sentry/feedback@11.20.0'
-  - '@sentry/replay-canvas@11.20.0'
-  - '@sentry/replay@11.20.0'
-  - 'fallow@3.51.0'
-  - 'knip@6.49.0'
-  - 'lint-staged@17.6.3'
 
 overrides:
   # rolldown 1.2.14 crashes api-extractor during `pkg build`; unpin once microsoft/rushstack#6156 is fixed
