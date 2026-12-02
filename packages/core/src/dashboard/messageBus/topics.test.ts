@@ -64,7 +64,7 @@ describe('dashboard topic types', () => {
       }
       readonly application:
         | {readonly type: 'studio'; readonly id: string; readonly workspaceName: string}
-        | {readonly type: 'media-library' | 'canvas'; readonly id: string}
+        | {readonly type: 'canvas' | 'installation' | 'coreApp'; readonly id: string}
       readonly metadata?: {readonly path?: string}
       readonly createdAt: string
       readonly updatedAt: string

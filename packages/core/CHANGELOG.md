@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.18.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.17.0...sdk-v3.18.0)
+
+_2026-12-01_
+
+### Features
+
+- **sdk:** Export the `DashboardApplication` types from `@sanity/sdk/dashboard`. ([#1643](https://github.com/sanity-io/sdk/pull/1643)) ([51c2d9b](https://github.com/sanity-io/sdk/commit/51c2d9b51bf82a14fa8ae9df3ee428821a96f42d)) by [@gu-stav](https://github.com/gu-stav)
+- **dashboard:** Views from `useView`, `usePanel`, `useTile` and `useAssetSource` carry their full `application`, views and web workers carry a flat `entry`, and `useView` also returns window views. `ViewApplication`, `DashboardApplicationBase`, `Dock` and `view.module` are removed from `@sanity/sdk/dashboard`. ([#1652](https://github.com/sanity-io/sdk/pull/1652)) ([f7b87a5](https://github.com/sanity-io/sdk/commit/f7b87a5220512d12c9bc2acd52a0feec8f919b85)) by [@gu-stav](https://github.com/gu-stav)
+- An organization's `slug` is now `null` unless the organization is on a Growth or Enterprise plan and its slug can be used in a URL. ([#1644](https://github.com/sanity-io/sdk/pull/1644)) ([c1fe686](https://github.com/sanity-io/sdk/commit/c1fe68644ff220fe177e89857edb8703cb5005a1)) by [@joshuaellis](https://github.com/joshuaellis)
+- Preference keys and their value types now match the preferences API. ([#1663](https://github.com/sanity-io/sdk/pull/1663)) ([6d68d09](https://github.com/sanity-io/sdk/commit/6d68d09d8538296dd658c2c8ca6916e7c728e8ae)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **core:** A favorite on `favorites.documents` can come from any SDK app, so `FavoriteDocument['application']` is a `studio`, `canvas`, `installation` or `coreApp`. Media Library favorites now come from its `installation`, and the `media-library` type is removed. ([#1673](https://github.com/sanity-io/sdk/pull/1673)) ([04ed81b](https://github.com/sanity-io/sdk/commit/04ed81b3b9b24b7137fd2846ccf709e5d090c9a7)) by [@joshuaellis](https://github.com/joshuaellis)
+
+### Bug Fixes
+
+- **core:** Fix installation and application access resource types to match the Applications API. ([#1661](https://github.com/sanity-io/sdk/pull/1661)) ([c13ccd9](https://github.com/sanity-io/sdk/commit/c13ccd9c95e4d68b30d52fb3a031138c5a0e8c5e)) by [@gu-stav](https://github.com/gu-stav)
+- **deps:** Update dependencies: `groq-js@2.0.4` ([#1667](https://github.com/sanity-io/sdk/pull/1667)) ([c683cf3](https://github.com/sanity-io/sdk/commit/c683cf3ed20f63f4a19a9714b14d0ad04e8ed574)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@module-federation/runtime@2.9.4` ([#1649](https://github.com/sanity-io/sdk/pull/1649)) ([dd4275f](https://github.com/sanity-io/sdk/commit/dd4275fd2fa598793b02692ecf5c49b81ba937ba)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.20.0` ([#1650](https://github.com/sanity-io/sdk/pull/1650)) ([c3042a0](https://github.com/sanity-io/sdk/commit/c3042a0455434120bf24d225a5473a472a964f2a)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- The OAuth sign-in APIs (the `auth.oauth` config, the OAuth actions and hooks, and `OAuthTokens`) are now marked beta, so they can change in a minor release. ([#1656](https://github.com/sanity-io/sdk/pull/1656)) ([644b4e6](https://github.com/sanity-io/sdk/commit/644b4e69d7ad8ea0c680d589d798548b20649767)) by [@joshuaellis](https://github.com/joshuaellis)
+- When the authorization server refuses an OAuth sign-in, the error in the `ERROR` auth state is now an `OAuthError` whose `code` and `description` hold the server's `error` and `error_description`, so an app can tell an account without access (`invalid_target`) from other failures. `OAuthError` extends the newly exported `AuthError`, which `AuthBoundary` throws for every sign-in failure, so a `LoginErrorComponent` can check for either. Other OAuth sign-in failures in the `ERROR` auth state are now an `AuthError` too, with the original error as `cause`. `LoginError`, the screen `AuthBoundary` shows by default, is exported, so a `LoginErrorComponent` can show its own screen for some errors and the default for the rest. ([#1653](https://github.com/sanity-io/sdk/pull/1653)) ([84b7923](https://github.com/sanity-io/sdk/commit/84b79232b69a64936a8ddb90a073bdd45995a728)) by [@joshuaellis](https://github.com/joshuaellis)
+
 ## 3.17.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.16.0...sdk-v3.17.0)
