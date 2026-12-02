@@ -88,7 +88,26 @@ export interface StudioIntentUrl extends DashboardUrl {
  */
 export interface CoreApplicationUrl extends DashboardUrl {
   path(...path: string[]): DashboardUrl
+  /**
+   * Appends a path that is already encoded, such as a favorite's `metadata.path`, as it is.
+   * {@link CoreApplicationUrl.path} encodes each segment instead. The value is a pathname, so a
+   * `?` or `#` in it is encoded into the path, and `..` segments resolve as they would in a URL.
+   *
+   * @example
+   * ```ts
+   * urlFor.applications('inbox').encodedPath('movies/caf%C3%A9').url()
+   * // '/applications/inbox/movies/caf%C3%A9'
+   * ```
+   */
+  encodedPath(path: string): DashboardUrl
 }
+
+/**
+ * An installed application, which the Dashboard serves at its slug.
+ * @beta
+ * @category URLs
+ */
+export type InstallationUrl = CoreApplicationUrl
 
 /**
  * @beta
@@ -349,6 +368,16 @@ class CoreApplicationUrlBuilder extends UrlBuilder implements CoreApplicationUrl
   path(...path: string[]): this {
     return this.append(...splitPath(path))
   }
+
+  encodedPath(path: string): this {
+    const trimmed = path.replace(/^\/+/, '')
+    if (trimmed === '') return this
+
+    // The pathname setter keeps existing escapes and only encodes what a path can't hold.
+    return this.edit((url) => {
+      url.pathname = `${url.pathname.replace(/\/$/, '')}/${trimmed}`
+    })
+  }
 }
 
 class MediaLibraryUrlBuilder extends UrlBuilder implements MediaLibraryUrl {
@@ -425,6 +454,7 @@ export interface Urls {
   studios(appIdOrSlug: string): StudioUrl
   applications(): DashboardUrl
   applications(appIdOrSlug: string): CoreApplicationUrl
+  installations(slug: string): InstallationUrl
   mediaLibrary(): MediaLibraryUrl
   canvas(): CanvasUrl
   home(): DashboardUrl
@@ -475,6 +505,9 @@ const createUrls = <const Builders extends BuilderRegistry>(
   const urls = {
     studios,
     applications,
+    // An installation has no namespace: the Dashboard serves it at its slug.
+    installations: (slug: string): InstallationUrl =>
+      new CoreApplicationUrlBuilder(appendSegments(new URL(relativeUrlBase), [slug])),
     mediaLibrary: () => createRootBuilder(MediaLibraryUrlBuilder),
     canvas: () => createRootBuilder(CanvasUrlBuilder),
     home: () => new UrlBuilder(new URL(relativeUrlBase)),
