@@ -42,6 +42,7 @@ import {type StoreState} from '../store/createStoreState'
 import {defineStore, type StoreContext} from '../store/defineStore'
 import {randomId} from '../utils/ids'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
+import {invalidateOpenHistoryTransactions} from './documentTransactions'
 import {resolveHistoryAuthors} from './historyAuthors'
 import {
   fetchDocumentsHistoryEvents,
@@ -49,6 +50,7 @@ import {
   HISTORY_API_VERSION,
   type RawDocumentHistoryEvent,
 } from './historyClient'
+import {bypassOpenPreloadedEventsForDocument} from './historyEvent'
 import {
   DEFAULT_HISTORY_LIMIT,
   type DocumentHistoryMode,
@@ -69,6 +71,7 @@ const LIVE_EDIT_THROTTLE_MS = 2000
 const LIVE_RELOAD_THROTTLE_MS = 500
 
 interface HistoryEntryContent {
+  resource: DocumentResource
   rawByDocument: Record<string, RawDocumentHistoryEvent[]>
   openTransactions: Record<string, TransactionLogEventWithEffects[]>
   openBaselineByDoc: Record<string, string>
@@ -227,7 +230,11 @@ function mergeTransactionsById(
   return Array.from(byId.values())
 }
 
-function applyInitialBatch(entryKey: string, batch: FetchedHistoryBatch) {
+function applyInitialBatch(
+  entryKey: string,
+  resource: DocumentResource,
+  batch: FetchedHistoryBatch,
+) {
   return (prev: HistoryStoreState): HistoryStoreState => {
     const existing = prev.entries[entryKey]
     if (!existing) return prev
@@ -239,6 +246,7 @@ function applyInitialBatch(entryKey: string, batch: FetchedHistoryBatch) {
         [entryKey]: {
           ...existing,
           content: {
+            resource,
             rawByDocument: mergeRawByDocument(batch.rawByDocument, {}, request.targetDocumentIds),
             openTransactions: batch.openTransactions,
             openBaselineByDoc: batch.openBaselineByDoc,
@@ -274,12 +282,16 @@ function mergeReloadOpenTransactions(
   return merged
 }
 
-function applyReloadBatch(entryKey: string, batch: FetchedHistoryBatch) {
+function applyReloadBatch(
+  entryKey: string,
+  resource: DocumentResource,
+  batch: FetchedHistoryBatch,
+) {
   return (prev: HistoryStoreState): HistoryStoreState => {
     const existing = prev.entries[entryKey]
     if (!existing) return prev
     if (!existing.content) {
-      return applyInitialBatch(entryKey, batch)(prev)
+      return applyInitialBatch(entryKey, resource, batch)(prev)
     }
 
     return {
@@ -774,7 +786,7 @@ function runReloadOnce({
           existingOpen: currentContent,
         }).pipe(retryRead(credential, onError)),
       ),
-      tap((batch) => state.set('applyReloadHistory', applyReloadBatch(entryKey, batch))),
+      tap((batch) => state.set('applyReloadHistory', applyReloadBatch(entryKey, resource, batch))),
       catchError((error: unknown) => {
         onError(error)
         return EMPTY
@@ -898,7 +910,7 @@ function observeHistoryEntry(
             }).pipe(retryRead(credential, onError)),
           ),
           tap((batch) => {
-            state.set('setInitialHistory', applyInitialBatch(entryKey, batch))
+            state.set('setInitialHistory', applyInitialBatch(entryKey, key.resource, batch))
             initialLoaded = true
             flushBufferedEvents(
               bufferedDuringInitial,
@@ -943,6 +955,14 @@ function observeHistoryEntry(
         (trigger) =>
           !hasKnownTransaction(state.get().entries[entryKey], trigger.targetDocumentId, trigger.id),
       ),
+      tap((trigger) => {
+        const openBaselineRev =
+          state.get().entries[entryKey]?.content?.openBaselineByDoc[trigger.targetDocumentId]
+        if (openBaselineRev) {
+          invalidateOpenHistoryTransactions(instance, key.resource, trigger.targetDocumentId)
+          bypassOpenPreloadedEventsForDocument(instance, key.resource, trigger.targetDocumentId)
+        }
+      }),
       switchMap((trigger) =>
         runTailFetchOnce({
           state,
@@ -1013,6 +1033,7 @@ function selectCachedTimeline(content: HistoryEntryContent): DocumentHistoryEven
   if (cached) return cached
 
   const timeline = normalizeDocumentHistoryTimeline(content.rawByDocument, content.authors, {
+    resource: content.resource,
     mode: content.mode,
     publishedId: content.publishedId,
     draftId: content.draftId,
@@ -1324,7 +1345,7 @@ const boundRefetchHistory = bindActionByResource(
       ),
     )
       .then((batch) => {
-        state.set('refetchHistory', applyReloadBatch(entryKey, batch))
+        state.set('refetchHistory', applyReloadBatch(entryKey, key.resource, batch))
       })
       .catch((error: unknown) => {
         state.set('setHistoryError', setEntryError(entryKey, error))

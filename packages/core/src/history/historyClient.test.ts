@@ -6,6 +6,7 @@ import {describe, expect, it, vi} from 'vitest'
 import {
   fetchDocumentsHistoryEvents,
   fetchDocumentTransactions,
+  fetchLifecycleTransactionsReverse,
   getEffectState,
   type RawDocumentHistoryEvent,
 } from './historyClient'
@@ -21,16 +22,26 @@ function createMockClient(responses: unknown | unknown[]) {
   return {client, request, getDataUrl}
 }
 
-function makeTx(id: string, index = 0): TransactionLogEventWithEffects {
+function makeTx(
+  id: string,
+  index = 0,
+  kind: 'created' | 'modified' | 'deleted' = 'modified',
+): TransactionLogEventWithEffects {
   const seconds = String(index % 60).padStart(2, '0')
   const minutes = String(Math.floor(index / 60)).padStart(2, '0')
+  const effect =
+    kind === 'created'
+      ? {apply: [0, {_id: 'drafts.book-1'}], revert: [0, null]}
+      : kind === 'deleted'
+        ? {apply: [0, null], revert: [0, {_id: 'drafts.book-1'}]}
+        : {apply: [1, 'title', 'Updated'], revert: [1, 'title', 'Prev']}
   return {
     id,
     author: 'p1',
     timestamp: `2026-12-01T20:${minutes}:${seconds}Z`,
     documentIDs: ['drafts.book-1'],
     effects: {
-      'drafts.book-1': {apply: [1, 'title', 'Updated'], revert: [1, 'title', 'Prev']},
+      'drafts.book-1': effect,
     },
   }
 }
@@ -229,6 +240,108 @@ describe('historyClient', () => {
           fetchDocumentTransactions(objErrClient, {targetDocumentId: 'drafts.book-1'}),
         ),
       ).rejects.toThrow('Forbidden')
+    })
+  })
+
+  describe('fetchLifecycleTransactionsReverse', () => {
+    it('scans backwards from toTransaction, includes terminal delete and creation, and returns chronological order', async () => {
+      const olderCreate = makeTx('tx-old-create', 0, 'created')
+      const olderDel = makeTx('tx-old-del', 1, 'deleted')
+      const createTx = makeTx('tx-create', 2, 'created')
+      const editTx = makeTx('tx-edit', 3, 'modified')
+      const terminalDel = makeTx('tx-del', 4, 'deleted')
+
+      const ndjson = [terminalDel, editTx, createTx, olderDel, olderCreate]
+        .map((tx) => JSON.stringify(tx))
+        .join('\n')
+      const {client, request} = createMockClient(ndjson)
+
+      const result = await firstValueFrom(
+        fetchLifecycleTransactionsReverse(client, {
+          targetDocumentId: 'drafts.book-1',
+          toTransaction: 'tx-del',
+        }),
+      )
+
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(request).toHaveBeenCalledWith({
+        url: '/data/history/production/transactions/drafts.book-1',
+        query: {
+          excludeContent: 'true',
+          excludeMutations: 'true',
+          includeIdentifiedDocumentsOnly: 'true',
+          effectFormat: 'mendoza',
+          reverse: 'true',
+          limit: '50',
+          toTransaction: 'tx-del',
+          toInclusive: 'true',
+        },
+        tag: 'history.transactions',
+      })
+      expect(result.map((tx) => tx.id)).toEqual(['tx-create', 'tx-edit', 'tx-del'])
+    })
+
+    it('stops before a prior lifecycle delete when no creation transaction is present', async () => {
+      const priorDel = makeTx('tx-prior-del', 1, 'deleted')
+      const edit1 = makeTx('tx-edit-1', 2, 'modified')
+      const edit2 = makeTx('tx-edit-2', 3, 'modified')
+
+      const {client} = createMockClient(
+        [edit2, edit1, priorDel].map((tx) => JSON.stringify(tx)).join('\n'),
+      )
+
+      const result = await firstValueFrom(
+        fetchLifecycleTransactionsReverse(client, {
+          targetDocumentId: 'drafts.book-1',
+          toTransaction: 'tx-edit-2',
+        }),
+      )
+
+      expect(result.map((tx) => tx.id)).toEqual(['tx-edit-1', 'tx-edit-2'])
+    })
+
+    it('paginates backwards with toInclusive: false on subsequent pages and caps at 10 pages', async () => {
+      const pages = Array.from({length: 12}, (_page, pageIdx) =>
+        Array.from({length: 50}, (_item, itemIdx) => {
+          const globalReverseIdx = pageIdx * 50 + itemIdx
+          return makeTx(`tx-${600 - globalReverseIdx}`, 600 - globalReverseIdx, 'modified')
+        })
+          .map((tx) => JSON.stringify(tx))
+          .join('\n'),
+      )
+      const {client, request} = createMockClient(pages)
+
+      const result = await firstValueFrom(
+        fetchLifecycleTransactionsReverse(client, {
+          targetDocumentId: 'drafts.book-1',
+          toTransaction: 'tx-600',
+        }),
+      )
+
+      expect(request).toHaveBeenCalledTimes(10)
+      expect(request).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          query: expect.objectContaining({
+            reverse: 'true',
+            toTransaction: 'tx-600',
+            toInclusive: 'true',
+          }),
+        }),
+      )
+      expect(request).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          query: expect.objectContaining({
+            reverse: 'true',
+            toTransaction: 'tx-551',
+            toInclusive: 'false',
+          }),
+        }),
+      )
+      expect(result).toHaveLength(500)
+      expect(result[0]?.id).toBe('tx-101')
+      expect(result.at(-1)?.id).toBe('tx-600')
     })
   })
 })

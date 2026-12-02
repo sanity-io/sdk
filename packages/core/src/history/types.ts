@@ -93,6 +93,65 @@ export type DocumentHistoryEvent =
     })
 
 /**
+ * A single Mendoza patch in the Content Lake transaction log.
+ *
+ * @public
+ */
+export type MendozaPatch = unknown[]
+
+/**
+ * Action discriminant for a grouped change within a hydrated history event.
+ *
+ * @public
+ */
+export type DocumentHistoryChangeAction = 'created' | 'edited' | 'discarded' | 'deleted'
+
+/**
+ * A single chronological Mendoza effect pair within a {@link DocumentHistoryChange}.
+ *
+ * @public
+ */
+export interface DocumentHistoryEffect {
+  /** ISO-8601 timestamp of the underlying transaction. */
+  timestamp: string
+  /** User ID of the actor who authored the transaction. */
+  author: string
+  /** Forward Mendoza patch transforming the document to the next state. */
+  apply: MendozaPatch
+  /** Reverse Mendoza patch reverting the document to the previous state. */
+  revert: MendozaPatch
+}
+
+/**
+ * A grouped change (such as a 5-minute edit burst or standalone creation/discard) inside a
+ * hydrated {@link DocumentHistoryEventDetail}.
+ *
+ * @public
+ */
+export interface DocumentHistoryChange {
+  /** Deterministic identifier for UI keys (`<targetDocumentId>:<latestTransactionId>`). */
+  id: string
+  /** Action represented by this grouped change. */
+  action: DocumentHistoryChangeAction
+  /** ISO-8601 timestamp of the latest transaction in this change. */
+  timestamp: string
+  /** Distinct resolved authors who contributed to this change. */
+  authors: DocumentHistoryAuthor[]
+  /** Underlying Mendoza effects ordered chronologically (oldest first). */
+  effects: DocumentHistoryEffect[]
+}
+
+/**
+ * A {@link DocumentHistoryEvent} hydrated with its grouped changes and Mendoza effects.
+ *
+ * @public
+ */
+export type DocumentHistoryEventDetail = DocumentHistoryEvent & {
+  /** Grouped changes ordered newest first. */
+  changes: DocumentHistoryChange[]
+}
+
+/**
  * Options for reading the history timeline of a document.
  *
  * @internal
