@@ -1,19 +1,23 @@
-import {ClientError, type SanityClient} from '@sanity/client'
-import {BehaviorSubject, Observable, Subject} from 'rxjs'
+import {type SanityClient} from '@sanity/client'
+import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {getClientState} from '../client/clientStore'
 import {type DocumentChangeEvent, observeDocumentChanges} from '../document/documentChangeSource'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {type StateSource} from '../store/createStateSourceAction'
-import {fetchDocumentsHistoryEvents, type RawDocumentHistoryEvent} from './historyClient'
 import {
-  getDocumentsHistoryErrorState,
-  getDocumentsHistoryHasMoreState,
-  getDocumentsHistoryState,
-  loadMoreDocumentsHistory,
-  refetchDocumentsHistory,
-  resolveDocumentsHistory,
+  fetchDocumentsHistoryEvents,
+  fetchHistoryUsers,
+  type RawDocumentHistoryEvent,
+} from './historyClient'
+import {
+  getDocumentHistoryErrorState,
+  getDocumentHistoryHasMoreState,
+  getDocumentHistoryState,
+  loadMoreDocumentHistory,
+  refetchDocumentHistory,
+  resolveDocumentHistory,
 } from './historyStore'
 
 vi.mock('../client/clientStore', async (importOriginal) => ({
@@ -29,10 +33,10 @@ vi.mock('../document/documentChangeSource', async (importOriginal) => ({
 vi.mock('./historyClient', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./historyClient')>()),
   fetchDocumentsHistoryEvents: vi.fn(),
+  fetchHistoryUsers: vi.fn(),
 }))
 
-const DOC_A = {documentId: 'doc-a', documentType: 'article'}
-const DOC_B = {documentId: 'doc-b', documentType: 'article'}
+const BOOK = {documentId: 'book-1', documentType: 'book'}
 
 function emitEventsResponse(
   eventsByVariant: Record<string, RawDocumentHistoryEvent[]>,
@@ -66,6 +70,9 @@ describe('historyStore', () => {
 
     vi.mocked(observeDocumentChanges).mockReturnValue(changes$.asObservable())
     vi.mocked(fetchDocumentsHistoryEvents).mockImplementation(() => emitEventsResponse({}))
+    vi.mocked(fetchHistoryUsers).mockImplementation((_client, ids) =>
+      of(ids.map((id) => ({id, name: `User ${id}`, avatarUrl: `https://example.com/${id}.png`}))),
+    )
 
     instance = createSanityInstance({projectId: 'proj-1', dataset: 'production'})
   })
@@ -75,379 +82,383 @@ describe('historyStore', () => {
     instance.dispose()
   })
 
-  it('short-circuits synchronously with empty arrays when documents is empty', async () => {
-    const state = getDocumentsHistoryState(instance, {documents: []})
-    const hasMore = getDocumentsHistoryHasMoreState(instance, {documents: []})
-    const error = getDocumentsHistoryErrorState(instance, {documents: []})
-
-    expect(state.getCurrent()).toEqual([])
-    expect(hasMore.getCurrent()).toBe(false)
-    expect(error.getCurrent()).toBeUndefined()
-    await expect(resolveDocumentsHistory(instance, {documents: []})).resolves.toEqual([])
-    await expect(loadMoreDocumentsHistory(instance, {documents: []})).resolves.toBeUndefined()
-    await expect(refetchDocumentsHistory(instance, {documents: []})).resolves.toBeUndefined()
-    expect(fetchDocumentsHistoryEvents).not.toHaveBeenCalled()
-    expect(getClientState).not.toHaveBeenCalled()
-  })
-
-  it('loads merged multi-document events, folds draft lifecycles per variant, and preserves WeakMap array stability', async () => {
-    const rawPublishA: RawDocumentHistoryEvent = {
-      type: 'publishDocumentVersion',
-      documentId: 'doc-a',
-      revisionId: 'shared-rev-1',
-      versionId: 'drafts.doc-a',
-      versionRevisionId: 'draft-a-2',
-      publishCause: 'document.publish',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:10:00.000Z',
-    }
-    const rawCreateA: RawDocumentHistoryEvent = {
-      type: 'createDocumentVersion',
-      documentId: 'doc-a',
-      versionId: 'drafts.doc-a',
-      versionRevisionId: 'draft-a-1',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00.000Z',
-    }
-    const rawPublishB: RawDocumentHistoryEvent = {
-      type: 'publishDocumentVersion',
-      documentId: 'doc-b',
-      revisionId: 'shared-rev-1',
-      versionId: 'drafts.doc-b',
-      versionRevisionId: 'draft-b-1',
-      publishCause: 'release.publish',
-      releaseId: 'rSummer',
-      author: 'user-2',
-      timestamp: '2025-05-06T12:10:00.000Z',
-    }
-
+  it('fetches /events for published + draft variants and resolves authors in one batch', async () => {
     vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
       emitEventsResponse({
-        'drafts.doc-a': [rawPublishA, rawCreateA],
-        'doc-b': [rawPublishB],
+        'book-1': [
+          {
+            type: 'publishDocumentVersion',
+            author: 'p1',
+            timestamp: '2026-12-01T19:50:06Z',
+            documentId: 'book-1',
+            revisionId: 'pub-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-rev-2',
+            publishCause: 'document.publish',
+          },
+        ],
+        'drafts.book-1': [
+          {
+            type: 'createDocumentVersion',
+            author: 'p1',
+            timestamp: '2026-12-01T20:34:14Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-open',
+          },
+          {
+            type: 'publishDocumentVersion',
+            author: 'p1',
+            timestamp: '2026-12-01T19:50:06Z',
+            documentId: 'book-1',
+            revisionId: 'pub-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-rev-2',
+            publishCause: 'document.publish',
+          },
+          {
+            type: 'createDocumentVersion',
+            author: 'p1',
+            timestamp: '2026-12-01T19:41:12Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-create-1',
+          },
+        ],
       }),
     )
 
-    const options = {
-      documents: [DOC_A, {...DOC_B, perspective: 'published' as const}],
-    }
-    const stateSource = getDocumentsHistoryState(instance, options)
-    const unsubscribe = stateSource.subscribe(() => {})
+    const events = await resolveDocumentHistory(instance, BOOK)
 
-    await vi.waitFor(() => {
-      expect(stateSource.getCurrent()).toBeDefined()
-    })
-
-    const firstRead = stateSource.getCurrent()
-    const secondRead = stateSource.getCurrent()
-    expect(firstRead).toBe(secondRead)
-
-    expect(firstRead).toHaveLength(2)
-    expect(firstRead?.[0]).toMatchObject({
-      id: 'doc-b:shared-rev-1',
-      type: 'published',
-      documentId: 'doc-b',
-      variantId: 'doc-b',
-      documentVariantType: 'published',
-    })
-    expect(firstRead?.[1]).toMatchObject({
-      id: 'drafts.doc-a:draft-a-2',
-      type: 'published',
-      documentId: 'doc-a',
-      variantId: 'drafts.doc-a',
-      documentVariantType: 'draft',
-      creationEvent: {
-        id: 'drafts.doc-a:draft-a-1',
-        variantId: 'drafts.doc-a',
-        versionRevisionId: 'draft-a-1',
-      },
-    })
-
-    unsubscribe()
-  })
-
-  it('shares a single cache entry regardless of document handle order and keeps multi-doc entries isolated from single-doc entries', async () => {
-    const rawA: RawDocumentHistoryEvent = {
-      type: 'createLiveDocument',
-      documentId: 'doc-a',
-      revisionId: 'rev-a',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00.000Z',
-    }
-    const rawB: RawDocumentHistoryEvent = {
-      type: 'createLiveDocument',
-      documentId: 'doc-b',
-      revisionId: 'rev-b',
-      author: 'user-2',
-      timestamp: '2025-05-06T11:00:00.000Z',
-    }
-
-    vi.mocked(fetchDocumentsHistoryEvents)
-      .mockReturnValueOnce(emitEventsResponse({'doc-a': [rawA], 'doc-b': []}, 'cursor-page-2'))
-      .mockReturnValueOnce(emitEventsResponse({'doc-b': [rawB]}))
-
-    const pubA = {...DOC_A, perspective: 'published' as const}
-    const pubB = {...DOC_B, perspective: 'published' as const}
-
-    const abSource = getDocumentsHistoryState(instance, {documents: [pubA, pubB]})
-    const baSource = getDocumentsHistoryState(instance, {documents: [pubB, pubA]})
-    const unsubAB = abSource.subscribe(() => {})
-    const unsubBA = baSource.subscribe(() => {})
-
-    await vi.waitFor(() => {
-      expect(abSource.getCurrent()).toHaveLength(1)
-    })
-    expect(baSource.getCurrent()).toBe(abSource.getCurrent())
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
-
-    // Standalone doc-b has its own cache entry and is NOT polluted by the empty page-1 slice in [docA, docB]
-    const bSource = getDocumentsHistoryState(instance, {documents: [pubB]})
-    const unsubB = bSource.subscribe(() => {})
-    await vi.waitFor(() => {
-      expect(bSource.getCurrent()).toHaveLength(1)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledWith(expect.anything(), {
+      variantIds: ['book-1', 'drafts.book-1'],
+      limit: 100,
+      nextCursor: undefined,
     })
-    expect(bSource.getCurrent()?.[0]?.documentId).toBe('doc-b')
-    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
-
-    unsubAB()
-    unsubBA()
-    unsubB()
+    expect(fetchHistoryUsers).toHaveBeenCalledTimes(1)
+    expect(fetchHistoryUsers).toHaveBeenCalledWith(expect.anything(), ['p1'])
+    expect(events).toEqual([
+      {
+        id: 'draft-open',
+        action: 'draft',
+        timestamp: '2026-12-01T20:34:14Z',
+        author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+      },
+      {
+        id: 'pub-1',
+        action: 'published',
+        timestamp: '2026-12-01T19:50:06Z',
+        author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+      },
+    ])
   })
 
-  it('paginates with loadMore, deduplicates concurrent requests, and preserves cursor on error', async () => {
-    const page1Event: RawDocumentHistoryEvent = {
-      type: 'createLiveDocument',
-      documentId: 'doc-a',
-      revisionId: 'rev-2',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00.000Z',
-    }
-    const page2Event: RawDocumentHistoryEvent = {
-      type: 'createLiveDocument',
-      documentId: 'doc-a',
-      revisionId: 'rev-1',
-      author: 'user-1',
-      timestamp: '2025-05-06T11:00:00.000Z',
-    }
+  it('supports release perspectives and falls back to drafts when the doc is not in the release', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
+      emitEventsResponse({
+        'versions.r5WVF9hmL.book-1': [],
+        'book-1': [
+          {
+            type: 'publishDocumentVersion',
+            author: 'p1',
+            timestamp: '2026-12-01T19:50:06Z',
+            documentId: 'book-1',
+            revisionId: 'pub-1',
+            versionId: 'drafts.book-1',
+            publishCause: 'document.publish',
+          },
+        ],
+        'drafts.book-1': [],
+      }),
+    )
 
-    const page2Deferred = new Subject<{
-      eventsByVariant: Record<string, RawDocumentHistoryEvent[]>
-      nextCursor: string
-    }>()
+    const events = await resolveDocumentHistory(instance, {
+      ...BOOK,
+      perspective: {releaseName: 'r5WVF9hmL'},
+    })
 
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledWith(expect.anything(), {
+      variantIds: ['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'],
+      limit: 100,
+      nextCursor: undefined,
+    })
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({id: 'pub-1', action: 'published'})
+  })
+
+  it('probes an archived release version when page 1 is truncated by newer draft events', async () => {
     vi.mocked(fetchDocumentsHistoryEvents)
-      .mockReturnValueOnce(emitEventsResponse({'doc-a': [page1Event]}, 'cursor-1'))
       .mockReturnValueOnce(
-        new Observable((sub) => {
-          sub.error(new Error('loadMore failed'))
-        }),
+        emitEventsResponse(
+          {
+            'versions.archived1.book-1': [],
+            'book-1': [
+              {
+                type: 'publishDocumentVersion',
+                author: 'p1',
+                timestamp: '2026-12-01T19:50:06Z',
+                documentId: 'book-1',
+                revisionId: 'pub-recent',
+                versionId: 'drafts.book-1',
+                publishCause: 'document.publish',
+              },
+            ],
+            'drafts.book-1': [],
+          },
+          'cursor-more',
+        ),
       )
-      .mockReturnValueOnce(page2Deferred.asObservable())
-
-    const options = {documents: [{...DOC_A, perspective: 'published' as const}]}
-    const state = getDocumentsHistoryState(instance, options)
-    const hasMore = getDocumentsHistoryHasMoreState(instance, options)
-    const error = getDocumentsHistoryErrorState(instance, options)
-    const unsub = state.subscribe(() => {})
-
-    await vi.waitFor(() => {
-      expect(state.getCurrent()).toHaveLength(1)
-      expect(hasMore.getCurrent()).toBe(true)
-    })
-
-    // First loadMore fails -> preserves existing events and nextCursor
-    await expect(loadMoreDocumentsHistory(instance, options)).rejects.toThrow('loadMore failed')
-    expect(state.getCurrent()).toHaveLength(1)
-    expect(hasMore.getCurrent()).toBe(true)
-    expect(error.getCurrent()).toBeInstanceOf(Error)
-
-    // Concurrent loadMore calls for the same cursor share one request
-    const p1 = loadMoreDocumentsHistory(instance, options)
-    const p2 = loadMoreDocumentsHistory(instance, options)
-    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
-
-    page2Deferred.next({eventsByVariant: {'doc-a': [page2Event]}, nextCursor: ''})
-    page2Deferred.complete()
-    await Promise.all([p1, p2])
-
-    expect(state.getCurrent()?.map((e) => e.id)).toEqual(['doc-a:rev-2', 'doc-a:rev-1'])
-    expect(hasMore.getCurrent()).toBe(false)
-    expect(error.getCurrent()).toBeUndefined()
-
-    unsub()
-  })
-
-  it('coalesces multi-document listener mutations sharing a transactionId and ignores draft update transitions', async () => {
-    const initialA: RawDocumentHistoryEvent = {
-      type: 'createDocumentVersion',
-      documentId: 'doc-a',
-      versionId: 'drafts.doc-a',
-      versionRevisionId: 'rev-a1',
-      author: 'user-1',
-      timestamp: '2025-05-06T10:00:00.000Z',
-    }
-    const publishedA: RawDocumentHistoryEvent = {
-      type: 'publishDocumentVersion',
-      documentId: 'doc-a',
-      revisionId: 'tx-publish',
-      versionId: 'drafts.doc-a',
-      versionRevisionId: 'rev-a2',
-      publishCause: 'release.publish',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00.000Z',
-    }
-    const publishedB: RawDocumentHistoryEvent = {
-      type: 'publishDocumentVersion',
-      documentId: 'doc-b',
-      revisionId: 'tx-publish',
-      versionId: 'drafts.doc-b',
-      versionRevisionId: 'rev-b2',
-      publishCause: 'release.publish',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00.000Z',
-    }
-
-    vi.mocked(fetchDocumentsHistoryEvents)
-      .mockReturnValueOnce(emitEventsResponse({'drafts.doc-a': [initialA], 'drafts.doc-b': []}))
       .mockReturnValueOnce(
         emitEventsResponse({
-          'drafts.doc-a': [publishedA, initialA],
-          'drafts.doc-b': [publishedB],
+          'versions.archived1.book-1': [
+            {
+              type: 'createDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-06-01T10:00:00Z',
+              documentId: 'book-1',
+              releaseId: 'archived1',
+              versionId: 'versions.archived1.book-1',
+              versionRevisionId: 'arch-create',
+            },
+          ],
         }),
       )
 
-    const options = {documents: [DOC_A, DOC_B]}
-    const state = getDocumentsHistoryState(instance, options)
-    const unsub = state.subscribe(() => {})
-
-    await vi.waitFor(() => {
-      expect(state.getCurrent()).toHaveLength(1)
+    const events = await resolveDocumentHistory(instance, {
+      ...BOOK,
+      perspective: {releaseName: 'archived1'},
     })
 
-    // Initial connected signal does not trigger a redundant reload
-    changes$.next({type: 'connected'})
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
+    expect(events).toEqual([
+      {
+        id: 'arch-create',
+        action: 'created',
+        releaseId: 'archived1',
+        timestamp: '2026-06-01T10:00:00Z',
+        author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+      },
+    ])
+  })
+
+  it('paginates with loadMoreDocumentHistory and updates hasMore', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {
+            'book-1': [
+              {
+                type: 'publishDocumentVersion',
+                author: 'p1',
+                timestamp: '2026-12-01T20:00:00Z',
+                documentId: 'book-1',
+                revisionId: 'pub-2',
+                versionId: 'drafts.book-1',
+                publishCause: 'document.publish',
+              },
+            ],
+            'drafts.book-1': [],
+          },
+          'cursor-page-2',
+        ),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'publishDocumentVersion',
+              author: 'p2',
+              timestamp: '2026-12-01T19:00:00Z',
+              documentId: 'book-1',
+              revisionId: 'pub-1',
+              versionId: 'drafts.book-1',
+              publishCause: 'document.publish',
+            },
+          ],
+          'drafts.book-1': [],
+        }),
+      )
+
+    const historySource = getDocumentHistoryState(instance, BOOK)
+    const hasMoreSource = getDocumentHistoryHasMoreState(instance, BOOK)
+    const unsub = historySource.subscribe()
+
+    expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['pub-2'])
+    expect(hasMoreSource.getCurrent()).toBe(true)
+
+    await loadMoreDocumentHistory(instance, BOOK)
+
+    expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['pub-2', 'pub-1'])
+    expect(hasMoreSource.getCurrent()).toBe(false)
+    unsub()
+  })
+
+  it('skips reloading /events for update mutations on an already-open draft, but reloads on lifecycle changes', () => {
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [],
+          'drafts.book-1': [
+            {
+              type: 'createDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-12-01T20:34:14Z',
+              documentId: 'book-1',
+              versionId: 'drafts.book-1',
+              versionRevisionId: 'draft-open',
+            },
+          ],
+        }),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'publishDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-12-01T20:35:00Z',
+              documentId: 'book-1',
+              revisionId: 'pub-1',
+              versionId: 'drafts.book-1',
+              publishCause: 'document.publish',
+            },
+          ],
+          'drafts.book-1': [
+            {
+              type: 'publishDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-12-01T20:35:00Z',
+              documentId: 'book-1',
+              revisionId: 'pub-1',
+              versionId: 'drafts.book-1',
+              publishCause: 'document.publish',
+            },
+          ],
+        }),
+      )
+
+    const source = getDocumentHistoryState(instance, BOOK)
+    const unsub = source.subscribe()
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
 
-    // Intermediate draft 'update' does not produce /events/documents entries -> no reload
+    // Keystroke edit on already-open draft: should NOT hit /events again
     changes$.next({
       type: 'mutation',
-      documentId: 'drafts.doc-a',
-      identity: 'user-1',
-      mutations: [],
-      timestamp: '2025-05-06T11:00:00.000Z',
+      documentId: 'drafts.book-1',
       transactionId: 'tx-edit-1',
       transition: 'update',
-      previousRev: 'rev-a1',
-      resultRev: 'rev-a2',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:34:15Z',
+      mutations: [],
     })
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
 
-    // Multi-document publish emits two mutations with the same transactionId -> coalesced to ONE reload
+    // Publish deletes draft + updates published in same transactionId: triggers 1 coalesced reload
     changes$.next({
       type: 'mutation',
-      documentId: 'doc-a',
-      identity: 'user-1',
+      documentId: 'drafts.book-1',
+      transactionId: 'tx-publish-1',
+      transition: 'disappear',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:35:00Z',
       mutations: [],
-      timestamp: '2025-05-06T12:00:00.000Z',
-      transactionId: 'tx-publish',
-      transition: 'appear',
-      previousRev: 'rev-0',
-      resultRev: 'tx-publish',
     })
     changes$.next({
       type: 'mutation',
-      documentId: 'doc-b',
-      identity: 'user-1',
-      mutations: [],
-      timestamp: '2025-05-06T12:00:00.000Z',
-      transactionId: 'tx-publish',
+      documentId: 'book-1',
+      transactionId: 'tx-publish-1',
       transition: 'appear',
-      previousRev: 'rev-0',
-      resultRev: 'tx-publish',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:35:00Z',
+      mutations: [],
     })
 
-    await vi.waitFor(() => {
-      expect(state.getCurrent()).toHaveLength(2)
-    })
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
-
-    // Resync triggers a reload (and consecutive resyncs are not coalesced)
-    changes$.next({type: 'resync'})
-    await vi.waitFor(() => {
-      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
-    })
-
+    expect(source.getCurrent()?.map((e) => e.action)).toEqual(['published'])
     unsub()
   })
 
-  it('refetches latest events while preserving pagination cursor and supports aborting resolveDocumentsHistory', async () => {
-    const controller = new AbortController()
-    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(new Observable(() => {}))
-
-    const pending = resolveDocumentsHistory(instance, {
-      documents: [DOC_A],
-      signal: controller.signal,
-    })
-    controller.abort()
-    await expect(pending).rejects.toThrow(/aborted/i)
-
-    const initial: RawDocumentHistoryEvent = {
-      type: 'createLiveDocument',
-      documentId: 'doc-a',
-      revisionId: 'rev-1',
-      author: 'user-1',
-      timestamp: '2025-05-06T10:00:00.000Z',
-    }
-    const newer: RawDocumentHistoryEvent = {
-      type: 'updateLiveDocument',
-      documentId: 'doc-a',
-      revisionId: 'rev-2',
-      author: 'user-2',
-      timestamp: '2025-05-06T12:00:00.000Z',
-    }
+  it('surfaces non-fatal loadMore errors on error state while preserving loaded milestones', async () => {
+    const loadMoreError = new Error('Network error')
     vi.mocked(fetchDocumentsHistoryEvents)
-      .mockReturnValueOnce(emitEventsResponse({'doc-a': [initial]}, 'cursor-next'))
-      .mockReturnValueOnce(emitEventsResponse({'doc-a': [newer]}))
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {
+            'book-1': [
+              {
+                type: 'createLiveDocument',
+                author: 'p1',
+                timestamp: '2026-12-01T20:00:00Z',
+                documentId: 'book-1',
+                revisionId: 'rev-1',
+              },
+            ],
+            'drafts.book-1': [],
+          },
+          'cursor-2',
+        ),
+      )
+      .mockReturnValueOnce(throwError(() => loadMoreError))
 
-    const options = {documents: [{...DOC_A, perspective: 'published' as const}]}
-    const state = getDocumentsHistoryState(instance, options)
-    const hasMore = getDocumentsHistoryHasMoreState(instance, options)
-    const unsub = state.subscribe(() => {})
+    const historySource = getDocumentHistoryState(instance, BOOK)
+    const errorSource = getDocumentHistoryErrorState(instance, BOOK)
+    const unsub = historySource.subscribe()
 
-    await vi.waitFor(() => {
-      expect(state.getCurrent()).toHaveLength(1)
-      expect(hasMore.getCurrent()).toBe(true)
-    })
-
-    await refetchDocumentsHistory(instance, options)
-    expect(state.getCurrent()?.map((e) => e.id)).toEqual(['doc-a:rev-2', 'doc-a:rev-1'])
-    expect(hasMore.getCurrent()).toBe(true)
-
+    await expect(loadMoreDocumentHistory(instance, BOOK)).rejects.toThrow('Network error')
+    expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['rev-1'])
+    expect(errorSource.getCurrent()).toBe(loadMoreError)
     unsub()
   })
 
-  it('throws terminal initial-load errors from the state selector', async () => {
-    const fatalError = new ClientError({
-      body: {error: 'Forbidden', message: 'Not allowed', statusCode: 403},
-      statusCode: 403,
-      url: '/data/history/production/events/documents/doc-a',
-      method: 'GET',
-      headers: {},
-    })
-    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
-      new Observable((sub) => {
-        sub.error(fatalError)
-      }),
-    )
+  it('supports manual refetchDocumentHistory and AbortSignal cancellation', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'createLiveDocument',
+              author: 'p1',
+              timestamp: '2026-12-01T19:00:00Z',
+              documentId: 'book-1',
+              revisionId: 'rev-1',
+            },
+          ],
+          'drafts.book-1': [],
+        }),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'publishDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-12-01T20:00:00Z',
+              documentId: 'book-1',
+              revisionId: 'pub-2',
+              versionId: 'drafts.book-1',
+              publishCause: 'document.publish',
+            },
+          ],
+          'drafts.book-1': [],
+        }),
+      )
 
-    const options = {documents: [{...DOC_A, perspective: 'published' as const}]}
-    const state = getDocumentsHistoryState(instance, options)
-    const unsub = state.subscribe(() => {})
-
-    await vi.waitFor(() => {
-      expect(() => state.getCurrent()).toThrow(fatalError)
-    })
-
+    const source = getDocumentHistoryState(instance, BOOK)
+    const unsub = source.subscribe()
+    await refetchDocumentHistory(instance, BOOK)
+    expect(source.getCurrent()?.map((e) => e.id)).toEqual(['pub-2', 'rev-1'])
     unsub()
+
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      resolveDocumentHistory(instance, {
+        documentId: 'book-2',
+        documentType: 'book',
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({name: 'AbortError'})
   })
 })

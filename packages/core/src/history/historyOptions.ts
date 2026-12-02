@@ -1,17 +1,17 @@
-import {DocumentId, isDraftId, isVersionId} from '@sanity/id-utils'
+import {
+  DocumentId,
+  getDraftId,
+  getPublishedId,
+  getVersionId,
+  getVersionNameFromId,
+  isVersionId,
+} from '@sanity/id-utils'
 
-import {type DocumentHandle, type DocumentResource} from '../config/sanityConfig'
-import {getDocumentVariantId} from '../document/getDocumentVariantId'
+import {type DatasetHandle, type DocumentResource} from '../config/sanityConfig'
+import {getEffectiveDocumentModel} from '../document/resourceRules'
+import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
 import {type SanityInstance} from '../store/createSanityInstance'
-import {isDeepEqual} from '../utils/object'
-import {type DocumentsHistoryOptions, type DocumentVariantType} from './types'
-
-/**
- * Maximum number of distinct document variants supported in a single history events request.
- *
- * @internal
- */
-export const MAX_HISTORY_DOCUMENTS = 100
+import {type DocumentHistoryOptions} from './types'
 
 /**
  * Default page size for the History Events API.
@@ -21,114 +21,130 @@ export const MAX_HISTORY_DOCUMENTS = 100
 export const DEFAULT_HISTORY_LIMIT = 100
 
 /**
- * Normalized request parameters for reading history across one or more document variants.
+ * Resolved timeline mode for a document history query.
+ *
+ * - `'published'` — reads only the published document (`<id>`), used for `perspective: 'published'`
+ *   or `liveEdit` documents.
+ * - `'drafts'` — reads `<id>` and `drafts.<id>` in one request and presents a unified timeline.
+ * - `'release'` — reads `versions.<release>.<id>`, `<id>`, and `drafts.<id>` in one request,
+ *   showing the release version's timeline when present and falling back to `'drafts'` otherwise.
  *
  * @internal
  */
-export interface ResolvedDocumentsHistoryRequest {
+export type DocumentHistoryMode = 'drafts' | 'published' | 'release'
+
+/**
+ * Normalized request parameters for reading a single document's history timeline.
+ *
+ * @internal
+ */
+export interface ResolvedDocumentHistoryRequest {
   resource: DocumentResource
+  publishedId: string
+  draftId: string
+  versionId?: string
+  releaseName?: string
   variantIds: string[]
+  mode: DocumentHistoryMode
   limit: number
 }
 
 /**
- * Resolves a document handle and resource to the exact Content Lake document variant ID
- * (`<id>`, `drafts.<id>`, or `versions.<release>.<id>`) whose history timeline should be read.
+ * Resolves the effective {@link DocumentResource} for a history read from explicit options
+ * (`resource` or `projectId`/`dataset`) or the `SanityInstance` config.
  *
  * @internal
  */
-export function resolveHistoryDocumentId(
-  handle: Pick<DocumentHandle, 'documentId' | 'documentType' | 'liveEdit' | 'perspective'>,
-  resource?: DocumentResource,
-): string {
-  if (isVersionId(DocumentId(handle.documentId))) {
-    return handle.documentId
+export function resolveHistoryResource(
+  instance: SanityInstance,
+  options?: DatasetHandle,
+): DocumentResource {
+  if (options?.resource) return options.resource
+  if (options?.projectId && options?.dataset) {
+    return {projectId: options.projectId, dataset: options.dataset}
   }
-
-  return getDocumentVariantId(handle, resource)
-}
-
-/**
- * Classifies a Content Lake document ID into `'draft'`, `'published'`, or `'version'`.
- *
- * @internal
- */
-export function getDocumentVariantType(variantId: string): DocumentVariantType {
-  const docId = DocumentId(variantId)
-  if (isVersionId(docId)) return 'version'
-  if (isDraftId(docId)) return 'draft'
-  return 'published'
-}
-
-function getInstanceFallbackResource(instance: SanityInstance): DocumentResource | undefined {
   if (instance.config.resource) return instance.config.resource
   if (instance.config.projectId && instance.config.dataset) {
     return {projectId: instance.config.projectId, dataset: instance.config.dataset}
   }
-  return undefined
-}
-
-function resolveHandleResource(
-  handle: DocumentHandle,
-  fallbackResource: DocumentResource | undefined,
-): DocumentResource {
-  if (handle.resource) return handle.resource
-  if (handle.projectId && handle.dataset) {
-    return {projectId: handle.projectId, dataset: handle.dataset}
-  }
-  if (fallbackResource) return fallbackResource
   throw new Error('This API requires a project ID and dataset configured.')
 }
 
+function resolveReleaseName(
+  docId: ReturnType<typeof DocumentId>,
+  perspective: DocumentHistoryOptions['perspective'],
+  supportsReleases: boolean,
+): string | undefined {
+  if (isVersionId(docId)) {
+    return getVersionNameFromId(docId)
+  }
+  if (supportsReleases && isReleasePerspective(perspective)) {
+    return perspective.releaseName
+  }
+  return undefined
+}
+
 /**
- * Validates and resolves {@link DocumentsHistoryOptions} into a single shared resource,
- * canonical deduplicated/sorted `variantIds`, and page `limit`.
- *
- * Returns `null` when `options.documents` is empty so callers can short-circuit without
- * touching `historyStore` or `clientStore`.
+ * Resolves {@link DocumentHistoryOptions} into its resource, timeline mode, and the exact
+ * Content Lake variant IDs to request from `/history/events/documents/<ids>`.
  *
  * @internal
  */
-export function resolveDocumentsHistoryRequest(
+export function resolveDocumentHistoryRequest(
   instance: SanityInstance,
-  options: DocumentsHistoryOptions,
-): ResolvedDocumentsHistoryRequest | null {
-  if (options.documents.length === 0) {
-    return null
-  }
+  options: DocumentHistoryOptions,
+): ResolvedDocumentHistoryRequest {
+  const resource = resolveHistoryResource(instance, options)
+  const docId = DocumentId(options.documentId)
+  const publishedId = getPublishedId(docId)
+  const draftId = getDraftId(docId)
+  const limit = options.limit ?? DEFAULT_HISTORY_LIMIT
+  const effectivePerspective = options.perspective ?? instance.config.perspective
+  const model = getEffectiveDocumentModel(resource, options.documentType)
 
-  const fallbackResource = getInstanceFallbackResource(instance)
-  let sharedResource: DocumentResource | undefined
-  const variantSet = new Set<string>()
-
-  for (const handle of options.documents) {
-    const handleResource = resolveHandleResource(handle, fallbackResource)
-    if (!sharedResource) {
-      sharedResource = handleResource
-    } else if (!isDeepEqual(handleResource, sharedResource)) {
-      throw new Error(
-        `Mismatched resources found in documents. All documents must belong to the same resource. Found "${JSON.stringify(handleResource)}" but expected "${JSON.stringify(sharedResource)}".`,
-      )
+  if ((model.liveEdit ?? options.liveEdit) === true) {
+    return {
+      resource,
+      publishedId,
+      draftId,
+      variantIds: [publishedId],
+      mode: 'published',
+      limit,
     }
-
-    variantSet.add(
-      resolveHistoryDocumentId(
-        {...handle, perspective: handle.perspective ?? instance.config.perspective},
-        sharedResource,
-      ),
-    )
   }
 
-  const variantIds = Array.from(variantSet).sort()
-  if (variantIds.length > MAX_HISTORY_DOCUMENTS) {
-    throw new Error(
-      `Cannot read history for more than ${MAX_HISTORY_DOCUMENTS} documents at once (received ${variantIds.length}).`,
-    )
+  const releaseName = resolveReleaseName(docId, effectivePerspective, model.supportsReleases)
+  if (releaseName) {
+    const versionId = getVersionId(docId, releaseName)
+    return {
+      resource,
+      publishedId,
+      draftId,
+      versionId,
+      releaseName,
+      variantIds: [versionId, publishedId, draftId],
+      mode: 'release',
+      limit,
+    }
+  }
+
+  if (effectivePerspective === 'published') {
+    return {
+      resource,
+      publishedId,
+      draftId,
+      variantIds: [publishedId],
+      mode: 'published',
+      limit,
+    }
   }
 
   return {
-    resource: sharedResource!,
-    variantIds,
-    limit: options.limit ?? DEFAULT_HISTORY_LIMIT,
+    resource,
+    publishedId,
+    draftId,
+    variantIds: [publishedId, draftId],
+    mode: 'drafts',
+    limit,
   }
 }

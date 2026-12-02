@@ -1,7 +1,7 @@
 import {type SanityClient} from '@sanity/client'
 import {map, type Observable} from 'rxjs'
 
-import {type DocumentHistoryPublishCause} from './types'
+import {type DocumentHistoryAuthor} from './types'
 
 /**
  * API version used for Content Lake History API requests.
@@ -53,7 +53,7 @@ export type RawDocumentHistoryEvent =
       releaseId?: string
       versionId: string
       versionRevisionId?: string
-      publishCause: DocumentHistoryPublishCause
+      publishCause: 'document.publish' | 'release.publish' | 'release.schedule'
       contributors?: string[]
     })
   | (RawDocumentHistoryBaseEvent & {
@@ -66,6 +66,12 @@ export type RawDocumentHistoryEvent =
 interface HistoryEventsApiResponse {
   events?: Record<string, RawDocumentHistoryEvent[] | undefined>
   nextCursor?: string
+}
+
+interface RawHistoryUser {
+  id?: string
+  displayName?: string
+  imageUrl?: string
 }
 
 /**
@@ -109,6 +115,44 @@ export function fetchDocumentsHistoryEvents(
           eventsByVariant,
           nextCursor: response.nextCursor ?? '',
         }
+      }),
+    )
+}
+
+function toHistoryAuthor(raw: RawHistoryUser): DocumentHistoryAuthor | undefined {
+  if (!raw.id) return undefined
+  return {
+    id: raw.id,
+    ...(raw.displayName ? {name: raw.displayName} : {}),
+    ...(raw.imageUrl ? {avatarUrl: raw.imageUrl} : {}),
+  }
+}
+
+/**
+ * Batch-fetches user profiles from `/users/<ids>` for a list of author IDs on a project client.
+ *
+ * @internal
+ */
+export function fetchHistoryUsers(
+  client: SanityClient,
+  userIds: readonly string[],
+): Observable<DocumentHistoryAuthor[]> {
+  const encodedIds = userIds.map((id) => encodeURIComponent(id)).join(',')
+  return client.observable
+    .request<RawHistoryUser | RawHistoryUser[] | null | undefined>({
+      url: `/users/${encodedIds}`,
+      tag: 'history.users',
+    })
+    .pipe(
+      map((response) => {
+        if (!response) return []
+        const list = Array.isArray(response) ? response : [response]
+        const authors: DocumentHistoryAuthor[] = []
+        for (const entry of list) {
+          const author = toHistoryAuthor(entry)
+          if (author) authors.push(author)
+        }
+        return authors
       }),
     )
 }

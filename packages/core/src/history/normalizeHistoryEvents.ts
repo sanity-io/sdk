@@ -1,292 +1,269 @@
+import {toResolvedAuthor} from './historyAuthors'
 import {type RawDocumentHistoryEvent} from './historyClient'
-import {getDocumentVariantType} from './historyOptions'
+import {type DocumentHistoryMode} from './historyOptions'
 import {
-  type DocumentHistoryBaseEvent,
-  type DocumentHistoryCreatedEvent,
-  type DocumentHistoryEditedEvent,
+  type DocumentHistoryAction,
+  type DocumentHistoryAuthor,
   type DocumentHistoryEvent,
-  type DocumentHistoryEventType,
-  type DocumentVariantType,
 } from './types'
 
 const MERGE_WINDOW_MS = 5 * 60 * 1000
 
-const EVENT_SORT_RANK: Record<DocumentHistoryEventType, number> = {
-  deleted: 0,
-  unpublished: 1,
-  published: 2,
-  discarded: 3,
-  edited: 4,
-  created: 5,
+const ACTION_SORT_RANK: Record<DocumentHistoryAction, number> = {
+  draft: 0,
+  deleted: 1,
+  unpublished: 2,
+  published: 3,
+  discarded: 4,
+  edited: 5,
+  created: 6,
 }
 
-const RAW_TO_EVENT_TYPE: Record<RawDocumentHistoryEvent['type'], DocumentHistoryEventType> = {
-  createLiveDocument: 'created',
-  createDocumentVersion: 'created',
-  updateLiveDocument: 'edited',
+type RawEventFieldResolver<TType extends RawDocumentHistoryEvent['type']> = (
+  event: Extract<RawDocumentHistoryEvent, {type: TType}>,
+) => string
+
+const RAW_EVENT_KEY_RESOLVERS: {
+  [K in RawDocumentHistoryEvent['type']]: RawEventFieldResolver<K>
+} = {
+  publishDocumentVersion: (ev) => `publish:${ev.revisionId || ev.timestamp}`,
+  createDocumentVersion: (ev) => `createVersion:${ev.versionRevisionId || ev.timestamp}`,
+  deleteDocumentVersion: (ev) => `discardVersion:${ev.versionRevisionId || ev.timestamp}`,
+  unpublishDocument: (ev) => `unpublish:${ev.versionRevisionId || ev.timestamp}`,
+  createLiveDocument: (ev) => `createLive:${ev.revisionId || ev.timestamp}`,
+  updateLiveDocument: (ev) => `updateLive:${ev.revisionId || ev.timestamp}`,
+  deleteDocumentGroup: (ev) => `deleteGroup:${ev.timestamp || 'unknown'}`,
+}
+
+const CANONICAL_ID_RESOLVERS: {
+  [K in RawDocumentHistoryEvent['type']]: RawEventFieldResolver<K>
+} = {
+  publishDocumentVersion: (ev) => ev.revisionId || `published:${ev.timestamp || 'unknown'}`,
+  createDocumentVersion: (ev) => ev.versionRevisionId || `created:${ev.timestamp || 'unknown'}`,
+  deleteDocumentVersion: (ev) => ev.versionRevisionId || `discarded:${ev.timestamp || 'unknown'}`,
+  unpublishDocument: (ev) =>
+    ev.versionRevisionId
+      ? `unpublish-${ev.versionRevisionId}`
+      : `unpublishAt-${ev.timestamp || 'unknown'}`,
+  createLiveDocument: (ev) => ev.revisionId || `created:${ev.timestamp || 'unknown'}`,
+  updateLiveDocument: (ev) => ev.revisionId || `edited:${ev.timestamp || 'unknown'}`,
+  deleteDocumentGroup: (ev) => `deleted-${ev.timestamp || 'unknown'}`,
+}
+
+const RAW_TO_DEFAULT_ACTION: Record<RawDocumentHistoryEvent['type'], DocumentHistoryAction> = {
   publishDocumentVersion: 'published',
-  unpublishDocument: 'unpublished',
   deleteDocumentVersion: 'discarded',
+  unpublishDocument: 'unpublished',
   deleteDocumentGroup: 'deleted',
+  createLiveDocument: 'created',
+  updateLiveDocument: 'edited',
+  createDocumentVersion: 'created',
 }
 
 function isWithinMergeWindow(timestampA: string, timestampB: string): boolean {
   return Math.abs(Date.parse(timestampA) - Date.parse(timestampB)) < MERGE_WINDOW_MS
 }
 
-function timestampPrefixed(prefix: string, timestamp: string): string {
-  return timestamp ? `${prefix}${timestamp}` : ''
-}
-
-type RawEventIdResolver<TType extends RawDocumentHistoryEvent['type']> = (
-  event: Extract<RawDocumentHistoryEvent, {type: TType}>,
-) => string
-
-const PUBLISHED_ID_RESOLVERS: {
-  [K in RawDocumentHistoryEvent['type']]: RawEventIdResolver<K>
-} = {
-  createLiveDocument: (ev) => ev.revisionId,
-  updateLiveDocument: (ev) => ev.revisionId,
-  publishDocumentVersion: (ev) => ev.revisionId,
-  createDocumentVersion: (ev) =>
-    ev.revisionId || timestampPrefixed('publishCreation--', ev.timestamp),
-  deleteDocumentVersion: (ev) => timestampPrefixed('deleteAt-', ev.timestamp),
-  unpublishDocument: (ev) => timestampPrefixed('unpublishAt-', ev.timestamp),
-  deleteDocumentGroup: (ev) => timestampPrefixed('deleted-', ev.timestamp),
-}
-
-const VARIANT_ID_RESOLVERS: {
-  [K in RawDocumentHistoryEvent['type']]: RawEventIdResolver<K>
-} = {
-  createLiveDocument: (ev) => ev.revisionId,
-  updateLiveDocument: (ev) => ev.revisionId,
-  publishDocumentVersion: (ev) => ev.versionRevisionId || ev.revisionId,
-  createDocumentVersion: (ev) => ev.versionRevisionId,
-  deleteDocumentVersion: (ev) => ev.versionRevisionId,
-  unpublishDocument: (ev) =>
-    ev.versionRevisionId || timestampPrefixed('unpublishAt-', ev.timestamp),
-  deleteDocumentGroup: (ev) => timestampPrefixed('deleted-', ev.timestamp),
-}
-
-type RawEventNormalizer<TType extends RawDocumentHistoryEvent['type']> = (
-  event: Extract<RawDocumentHistoryEvent, {type: TType}>,
-  base: Omit<DocumentHistoryBaseEvent, 'type'>,
-) => DocumentHistoryEvent
-
-const RAW_EVENT_NORMALIZERS: {
-  [K in RawDocumentHistoryEvent['type']]: RawEventNormalizer<K>
-} = {
-  createLiveDocument: (ev, base) => ({...base, type: 'created', revisionId: ev.revisionId}),
-  createDocumentVersion: (ev, base) => ({
-    ...base,
-    type: 'created',
-    versionId: ev.versionId,
-    versionRevisionId: ev.versionRevisionId,
-    ...(ev.revisionId !== undefined ? {revisionId: ev.revisionId} : {}),
-    ...(ev.releaseId !== undefined ? {releaseId: ev.releaseId} : {}),
-  }),
-  updateLiveDocument: (ev, base) => ({
-    ...base,
-    type: 'edited',
-    revisionId: ev.revisionId,
-    contributors: ev.author ? [ev.author] : [],
-    transactions: [
-      {
-        type: 'editTransaction',
-        author: ev.author,
-        timestamp: ev.timestamp,
-        revisionId: ev.revisionId,
-      },
-    ],
-  }),
-  publishDocumentVersion: (ev, base) => ({
-    ...base,
-    type: 'published',
-    revisionId: ev.revisionId,
-    versionId: ev.versionId,
-    publishCause: ev.publishCause,
-    ...(ev.versionRevisionId !== undefined ? {versionRevisionId: ev.versionRevisionId} : {}),
-    ...(ev.releaseId !== undefined ? {releaseId: ev.releaseId} : {}),
-    ...(ev.contributors !== undefined ? {contributors: ev.contributors} : {}),
-  }),
-  unpublishDocument: (ev, base) => ({
-    ...base,
-    type: 'unpublished',
-    versionId: ev.versionId,
-    versionRevisionId: ev.versionRevisionId,
-    ...(ev.releaseId !== undefined ? {releaseId: ev.releaseId} : {}),
-  }),
-  deleteDocumentVersion: (ev, base) => ({
-    ...base,
-    type: 'discarded',
-    versionId: ev.versionId,
-    versionRevisionId: ev.versionRevisionId,
-    ...(ev.releaseId !== undefined ? {releaseId: ev.releaseId} : {}),
-  }),
-  deleteDocumentGroup: (_ev, base) => ({...base, type: 'deleted'}),
-}
-
-function resolveRawEventId(
-  rawEvent: RawDocumentHistoryEvent,
-  variantType: DocumentVariantType,
-): string {
-  const table = variantType === 'published' ? PUBLISHED_ID_RESOLVERS : VARIANT_ID_RESOLVERS
-  const resolver = table[rawEvent.type] as (event: RawDocumentHistoryEvent) => string
-  return resolver(rawEvent)
-}
-
 /**
- * Normalizes a raw Content Lake History API event into a {@link DocumentHistoryEvent} with a
- * deterministic, variant-namespaced `id` (`${variantId}:${localId}`), `variantId`, and
- * `documentVariantType`. Never produces an empty string `id`.
+ * Computes a deterministic deduplication key for a raw Content Lake history event.
+ * Matches `publishDocumentVersion` on `revisionId` and `createDocumentVersion` on
+ * `versionRevisionId`.
  *
  * @internal
  */
-export function normalizeHistoryEvent(
-  rawEvent: RawDocumentHistoryEvent,
-  variantId: string,
-): DocumentHistoryEvent {
-  const variantType = getDocumentVariantType(variantId)
-  const localId =
-    resolveRawEventId(rawEvent, variantType) ||
-    `${RAW_TO_EVENT_TYPE[rawEvent.type]}:${rawEvent.timestamp || 'unknown'}`
-  const base: Omit<DocumentHistoryBaseEvent, 'type'> = {
-    id: `${variantId}:${localId}`,
-    author: rawEvent.author,
-    timestamp: rawEvent.timestamp,
-    documentId: rawEvent.documentId,
-    variantId,
-    documentVariantType: variantType,
-  }
-  const normalize = RAW_EVENT_NORMALIZERS[rawEvent.type] as (
-    event: RawDocumentHistoryEvent,
-    baseEvent: Omit<DocumentHistoryBaseEvent, 'type'>,
-  ) => DocumentHistoryEvent
-  return normalize(rawEvent, base)
+export function getRawEventKey(event: RawDocumentHistoryEvent): string {
+  const resolver = RAW_EVENT_KEY_RESOLVERS[event.type] as (ev: RawDocumentHistoryEvent) => string
+  return resolver(event)
 }
 
-/**
- * Merges two event arrays while removing duplicates by `id`.
- *
- * Semantic lifecycle events replace edit events that share the same ID, and distinct lifecycle
- * event types sharing an ID receive disambiguated IDs so neither is dropped.
- *
- * @internal
- */
-export function dedupeHistoryEvents(
-  existing: DocumentHistoryEvent[],
-  incoming: DocumentHistoryEvent[],
-): DocumentHistoryEvent[] {
-  const byId = new Map<string, DocumentHistoryEvent>()
-  for (const event of [...existing, ...incoming]) {
-    const current = byId.get(event.id)
-    if (!current) {
-      byId.set(event.id, event)
-      continue
-    }
-    if (current.type === 'edited' && event.type !== 'edited') {
-      byId.set(event.id, event)
-      continue
-    }
-    if (current.type !== 'edited' && event.type === 'edited') {
-      continue
-    }
-    if (current.type !== event.type) {
-      const disambiguatedId = `${event.type}:${event.id}`
-      if (!byId.has(disambiguatedId)) {
-        byId.set(disambiguatedId, {...event, id: disambiguatedId})
-      }
+function getCanonicalEventId(event: RawDocumentHistoryEvent): string {
+  const resolver = CANONICAL_ID_RESOLVERS[event.type] as (ev: RawDocumentHistoryEvent) => string
+  return resolver(event)
+}
+
+function mergeTwoRawEvents(
+  primary: RawDocumentHistoryEvent,
+  secondary: RawDocumentHistoryEvent,
+): RawDocumentHistoryEvent {
+  if (primary.type === 'publishDocumentVersion' && secondary.type === 'publishDocumentVersion') {
+    return {
+      ...secondary,
+      ...primary,
+      versionRevisionId: primary.versionRevisionId ?? secondary.versionRevisionId,
+      releaseId: primary.releaseId ?? secondary.releaseId,
+      contributors: primary.contributors ?? secondary.contributors,
     }
   }
-  return Array.from(byId.values())
-}
-
-function compareHistoryEvents(a: DocumentHistoryEvent, b: DocumentHistoryEvent): number {
-  const timeDiff = Date.parse(b.timestamp) - Date.parse(a.timestamp)
-  if (timeDiff !== 0) return timeDiff
-  const rankDiff = EVENT_SORT_RANK[a.type] - EVENT_SORT_RANK[b.type]
-  if (rankDiff !== 0) return rankDiff
-  return a.id.localeCompare(b.id)
+  return primary
 }
 
 /**
- * Sorts history events newest-first using a strictly transitive comparator.
+ * Merges two raw event lists for a single variant, deduplicating by canonical event key and
+ * ordering newest first while preserving relative server order on equal timestamps.
  *
  * @internal
  */
-export function sortHistoryEvents(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
-  return [...events].sort(compareHistoryEvents)
-}
-
-function isLifecycleBoundary(event: DocumentHistoryEvent): boolean {
-  return (
-    event.type === 'published' ||
-    event.type === 'discarded' ||
-    event.type === 'unpublished' ||
-    event.type === 'deleted'
+export function mergeRawVariantEvents(
+  primary: readonly RawDocumentHistoryEvent[],
+  secondary: readonly RawDocumentHistoryEvent[],
+): RawDocumentHistoryEvent[] {
+  const byKey = new Map<string, RawDocumentHistoryEvent>()
+  for (const ev of primary) {
+    byKey.set(getRawEventKey(ev), ev)
+  }
+  for (const ev of secondary) {
+    const key = getRawEventKey(ev)
+    const existing = byKey.get(key)
+    byKey.set(key, existing ? mergeTwoRawEvents(existing, ev) : ev)
+  }
+  return Array.from(byKey.values()).sort(
+    (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp),
   )
 }
 
-function consumeDraftLifecycleAt(
-  events: DocumentHistoryEvent[],
-  index: number,
-  consumed: Set<number>,
-): DocumentHistoryEvent {
-  const current = events[index]!
-  if (current.type !== 'published' && current.type !== 'discarded') {
-    return current
-  }
-
-  let creationEvent: DocumentHistoryCreatedEvent | undefined
-  for (let j = index + 1; j < events.length; j++) {
-    const older = events[j]!
-    if (older.type === 'created') {
-      creationEvent = older
-      consumed.add(j)
-      break
-    }
-    if (isLifecycleBoundary(older)) {
-      break
-    }
-  }
-
-  return creationEvent ? {...current, creationEvent} : current
+function isLifecycleClose(event: RawDocumentHistoryEvent): boolean {
+  return event.type === 'publishDocumentVersion' || event.type === 'deleteDocumentVersion'
 }
 
-function foldDraftLifecycles(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
+function isLifecycleBoundary(event: RawDocumentHistoryEvent): boolean {
+  return (
+    isLifecycleClose(event) ||
+    event.type === 'unpublishDocument' ||
+    event.type === 'deleteDocumentGroup'
+  )
+}
+
+function findConsumedCreationIndices(rawEvents: readonly RawDocumentHistoryEvent[]): Set<number> {
   const consumed = new Set<number>()
-  const result: DocumentHistoryEvent[] = []
-  for (let i = 0; i < events.length; i++) {
-    if (consumed.has(i)) continue
-    result.push(consumeDraftLifecycleAt(events, i, consumed))
+  for (let i = 0; i < rawEvents.length; i++) {
+    if (!isLifecycleClose(rawEvents[i]!)) continue
+    for (let j = i + 1; j < rawEvents.length; j++) {
+      const older = rawEvents[j]!
+      if (older.type === 'createDocumentVersion') {
+        consumed.add(j)
+        break
+      }
+      if (isLifecycleBoundary(older)) {
+        break
+      }
+    }
   }
+  return consumed
+}
+
+function toMilestone(
+  event: RawDocumentHistoryEvent,
+  action: DocumentHistoryAction,
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+  fallbackReleaseId?: string,
+): DocumentHistoryEvent {
+  const releaseId = ('releaseId' in event ? event.releaseId : undefined) ?? fallbackReleaseId
+  return {
+    id: getCanonicalEventId(event),
+    action,
+    timestamp: event.timestamp,
+    author: toResolvedAuthor(event.author, authors),
+    ...(releaseId !== undefined ? {releaseId} : {}),
+  }
+}
+
+function getLatestDeleteGroupMs(rawEvents: readonly RawDocumentHistoryEvent[]): number | undefined {
+  for (const ev of rawEvents) {
+    if (ev.type === 'deleteDocumentGroup') {
+      const parsed = Date.parse(ev.timestamp)
+      if (!Number.isNaN(parsed)) return parsed
+    }
+  }
+  return undefined
+}
+
+function isBeforeDeleteGroup(timestamp: string, deletedAtMs: number | undefined): boolean {
+  if (deletedAtMs === undefined) return false
+  const evMs = Date.parse(timestamp)
+  return !Number.isNaN(evMs) && evMs <= deletedAtMs
+}
+
+function mapCreateVersionEvent(
+  ev: Extract<RawDocumentHistoryEvent, {type: 'createDocumentVersion'}>,
+  {
+    isVersion,
+    releaseName,
+    deletedAtMs,
+    seenLifecycleClose,
+    authors,
+  }: {
+    isVersion: boolean
+    releaseName?: string
+    deletedAtMs?: number
+    seenLifecycleClose: boolean
+    authors: Readonly<Record<string, DocumentHistoryAuthor>>
+  },
+): DocumentHistoryEvent | undefined {
+  if (isVersion) {
+    return toMilestone(ev, 'created', authors, releaseName)
+  }
+  if (isBeforeDeleteGroup(ev.timestamp, deletedAtMs)) {
+    return undefined
+  }
+  return toMilestone(ev, seenLifecycleClose ? 'created' : 'draft', authors)
+}
+
+function normalizeVariantStream(
+  rawEvents: readonly RawDocumentHistoryEvent[],
+  {
+    isVersion,
+    releaseName,
+    deletedAtMs,
+    authors,
+  }: {
+    isVersion: boolean
+    releaseName?: string
+    deletedAtMs?: number
+    authors: Readonly<Record<string, DocumentHistoryAuthor>>
+  },
+): DocumentHistoryEvent[] {
+  const consumed = findConsumedCreationIndices(rawEvents)
+  const result: DocumentHistoryEvent[] = []
+  let seenLifecycleClose = false
+
+  for (let i = 0; i < rawEvents.length; i++) {
+    const ev = rawEvents[i]!
+    if (isLifecycleClose(ev)) seenLifecycleClose = true
+    if (consumed.has(i)) continue
+
+    const milestone =
+      ev.type === 'createDocumentVersion'
+        ? mapCreateVersionEvent(ev, {
+            isVersion,
+            releaseName,
+            deletedAtMs,
+            seenLifecycleClose,
+            authors,
+          })
+        : toMilestone(
+            ev,
+            RAW_TO_DEFAULT_ACTION[ev.type],
+            authors,
+            isVersion ? releaseName : undefined,
+          )
+
+    if (milestone) result.push(milestone)
+  }
+
   return result
 }
 
-function isSquashableLiveEditPair(
-  previous: DocumentHistoryEvent | undefined,
-  current: DocumentHistoryEvent,
-): previous is DocumentHistoryEditedEvent {
-  return Boolean(
-    previous &&
-    previous.type === 'edited' &&
-    previous.documentVariantType === 'published' &&
-    current.type === 'edited' &&
-    current.documentVariantType === 'published' &&
-    previous.author === current.author &&
-    isWithinMergeWindow(previous.timestamp, current.timestamp),
-  )
-}
-
-function squashLiveEditEvents(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
+function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
   const result: DocumentHistoryEvent[] = []
   for (const event of events) {
     const previous = result.at(-1)
-    if (isSquashableLiveEditPair(previous, event) && event.type === 'edited') {
-      result[result.length - 1] = {
-        ...previous,
-        transactions: [...previous.transactions, ...event.transactions],
-      }
+    if (
+      previous &&
+      previous.action === 'edited' &&
+      event.action === 'edited' &&
+      previous.author.id === event.author.id &&
+      isWithinMergeWindow(previous.timestamp, event.timestamp)
+    ) {
       continue
     }
     result.push(event)
@@ -294,40 +271,93 @@ function squashLiveEditEvents(events: DocumentHistoryEvent[]): DocumentHistoryEv
   return result
 }
 
-/**
- * Applies single-variant post-processing without mutating input events:
- * - stamps `documentVariantType`
- * - folds completed draft publish/discard lifecycles onto their parent event via `creationEvent`
- * - squashes consecutive same-author published `edited` events within 5 minutes
- *
- * Must be called per `variantId` before merging timelines across documents.
- *
- * @internal
- */
-export function applyVariantTransforms(
-  events: DocumentHistoryEvent[],
-  variantType: DocumentVariantType,
+function normalizePublishedStream(
+  rawEvents: readonly RawDocumentHistoryEvent[],
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
 ): DocumentHistoryEvent[] {
-  const stamped = events.map((event) =>
-    event.documentVariantType === variantType
-      ? event
-      : {...event, documentVariantType: variantType},
-  )
+  const milestones = rawEvents.map((ev) => toMilestone(ev, RAW_TO_DEFAULT_ACTION[ev.type], authors))
+  return squashConsecutiveEdits(milestones)
+}
 
-  const transformed = variantType === 'draft' ? foldDraftLifecycles(stamped) : stamped
-  return squashLiveEditEvents(transformed)
+function compareMilestones(a: DocumentHistoryEvent, b: DocumentHistoryEvent): number {
+  const timeDiff = Date.parse(b.timestamp) - Date.parse(a.timestamp)
+  if (timeDiff !== 0) return timeDiff
+  const rankDiff = ACTION_SORT_RANK[a.action] - ACTION_SORT_RANK[b.action]
+  if (rankDiff !== 0) return rankDiff
+  return a.id.localeCompare(b.id)
+}
+
+function mergeMilestones(
+  primary: readonly DocumentHistoryEvent[],
+  secondary: readonly DocumentHistoryEvent[],
+): DocumentHistoryEvent[] {
+  const byId = new Map<string, DocumentHistoryEvent>()
+  for (const event of primary) {
+    byId.set(event.id, event)
+  }
+  for (const event of secondary) {
+    const existing = byId.get(event.id)
+    if (!existing) {
+      byId.set(event.id, event)
+      continue
+    }
+    if (existing.releaseId === undefined && event.releaseId !== undefined) {
+      byId.set(event.id, {...existing, releaseId: event.releaseId})
+    }
+  }
+  return Array.from(byId.values()).sort(compareMilestones)
 }
 
 /**
- * Merges already-normalized per-variant timelines into a single newest-first stream.
+ * Translates raw per-variant `/events/documents` responses into a single clean milestone timeline
+ * for a document, hiding variant IDs, folding completed draft/version creations into their
+ * closing milestone, marking an active unpublished draft as `'draft'`, deduplicating shared
+ * publish/unpublish/delete events, and applying release-to-drafts fallback when a document has
+ * no version in the requested release.
  *
  * @internal
  */
-export function mergeVariantTimelines(
-  timelines: readonly DocumentHistoryEvent[][],
+export function normalizeDocumentHistoryTimeline(
+  rawByVariant: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+  {
+    mode,
+    publishedId,
+    draftId,
+    versionId,
+    releaseName,
+  }: {
+    mode: DocumentHistoryMode
+    publishedId: string
+    draftId: string
+    versionId?: string
+    releaseName?: string
+  },
 ): DocumentHistoryEvent[] {
-  const nonEmpty = timelines.filter((timeline) => timeline.length > 0)
-  if (nonEmpty.length === 0) return []
-  if (nonEmpty.length === 1) return nonEmpty[0]!
-  return sortHistoryEvents(nonEmpty.flat())
+  if (mode === 'published') {
+    return normalizePublishedStream(rawByVariant[publishedId] ?? [], authors)
+  }
+
+  if (mode === 'release' && versionId) {
+    const versionRaw = rawByVariant[versionId] ?? []
+    if (versionRaw.length > 0) {
+      return normalizeVariantStream(versionRaw, {
+        isVersion: true,
+        releaseName,
+        authors,
+      })
+    }
+  }
+
+  const publishedRaw = rawByVariant[publishedId] ?? []
+  const draftRaw = rawByVariant[draftId] ?? []
+  const deletedAtMs = getLatestDeleteGroupMs(publishedRaw)
+  const draftMilestones = normalizeVariantStream(draftRaw, {
+    isVersion: false,
+    deletedAtMs,
+    authors,
+  })
+  const publishedMilestones = normalizePublishedStream(publishedRaw, authors)
+
+  return mergeMilestones(draftMilestones, publishedMilestones)
 }

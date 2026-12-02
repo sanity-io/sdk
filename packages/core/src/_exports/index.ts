@@ -206,28 +206,19 @@ export type {
 } from '../favorites/favorites'
 export {favorites, setFavorite} from '../favorites/favorites'
 export {
-  getDocumentsHistoryErrorState,
-  getDocumentsHistoryHasMoreState,
-  getDocumentsHistoryState,
-  loadMoreDocumentsHistory,
-  refetchDocumentsHistory,
-  resolveDocumentsHistory,
+  getDocumentHistoryErrorState,
+  getDocumentHistoryHasMoreState,
+  getDocumentHistoryState,
+  loadMoreDocumentHistory,
+  refetchDocumentHistory,
+  resolveDocumentHistory,
 } from '../history/historyStore'
 export {
-  type DocumentHistoryBaseEvent,
-  type DocumentHistoryCreatedEvent,
-  type DocumentHistoryDeletedEvent,
-  type DocumentHistoryDiscardedEvent,
-  type DocumentHistoryEditedEvent,
-  type DocumentHistoryEditTransaction,
+  type DocumentHistoryAction,
+  type DocumentHistoryAuthor,
   type DocumentHistoryEvent,
-  type DocumentHistoryEventType,
-  type DocumentHistoryPublishCause,
-  type DocumentHistoryPublishedEvent,
-  type DocumentHistoryUnpublishedEvent,
-  type DocumentsHistoryOptions,
-  type DocumentVariantType,
-  type ResolveDocumentsHistoryOptions,
+  type DocumentHistoryOptions,
+  type ResolveDocumentHistoryOptions,
 } from '../history/types'
 export {installation, installations} from '../installations/installations'
 export {

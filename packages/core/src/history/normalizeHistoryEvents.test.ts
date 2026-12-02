@@ -1,308 +1,318 @@
 import {describe, expect, it} from 'vitest'
 
 import {type RawDocumentHistoryEvent} from './historyClient'
-import {
-  applyVariantTransforms,
-  dedupeHistoryEvents,
-  mergeVariantTimelines,
-  normalizeHistoryEvent,
-  sortHistoryEvents,
-} from './normalizeHistoryEvents'
-import {
-  type DocumentHistoryCreatedEvent,
-  type DocumentHistoryEditedEvent,
-  type DocumentHistoryEvent,
-  type DocumentHistoryPublishedEvent,
-} from './types'
+import {mergeRawVariantEvents, normalizeDocumentHistoryTimeline} from './normalizeHistoryEvents'
+import {type DocumentHistoryAuthor} from './types'
 
-describe('normalizeHistoryEvent', () => {
-  it('assigns variant-namespaced IDs, variantId, and normalized published documentId', () => {
-    const rawUnpublish: RawDocumentHistoryEvent = {
-      type: 'unpublishDocument',
-      documentId: 'doc-1',
-      versionId: 'drafts.doc-1',
-      versionRevisionId: '',
-      author: 'user-1',
-      timestamp: '2025-05-06T10:00:00Z',
-    }
+const MAYA: DocumentHistoryAuthor = {
+  id: 'p3q7gJsGh',
+  name: 'Maya Lin',
+  avatarUrl: 'https://cdn.example.com/maya.png',
+}
 
-    const normalized = normalizeHistoryEvent(rawUnpublish, 'drafts.doc-1')
-    expect(normalized).toMatchObject({
-      id: 'drafts.doc-1:unpublishAt-2025-05-06T10:00:00Z',
-      type: 'unpublished',
-      documentId: 'doc-1',
-      variantId: 'drafts.doc-1',
-      documentVariantType: 'draft',
-    })
-  })
+const AUTHORS: Record<string, DocumentHistoryAuthor> = {
+  [MAYA.id]: MAYA,
+}
 
-  it('produces distinct IDs for different documents sharing a revisionId in a multi-doc transaction', () => {
-    const publishDocA: RawDocumentHistoryEvent = {
-      type: 'publishDocumentVersion',
-      documentId: 'doc-a',
-      revisionId: 'shared-tx-1',
-      versionId: 'versions.r1.doc-a',
-      versionRevisionId: 'shared-tx-1',
-      publishCause: 'release.publish',
-      releaseId: 'r1',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00Z',
-    }
-    const publishDocB: RawDocumentHistoryEvent = {
-      type: 'publishDocumentVersion',
-      documentId: 'doc-b',
-      revisionId: 'shared-tx-1',
-      versionId: 'versions.r1.doc-b',
-      versionRevisionId: 'shared-tx-1',
-      publishCause: 'release.publish',
-      releaseId: 'r1',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00Z',
-    }
-
-    const eventA = normalizeHistoryEvent(publishDocA, 'doc-a')
-    const eventB = normalizeHistoryEvent(publishDocB, 'doc-b')
-    expect(eventA.id).toBe('doc-a:shared-tx-1')
-    expect(eventB.id).toBe('doc-b:shared-tx-1')
-    expect(dedupeHistoryEvents([eventA], [eventB])).toHaveLength(2)
-  })
-
-  it('produces distinct IDs for published and draft variants of the same document', () => {
-    const rawPublish: RawDocumentHistoryEvent = {
-      type: 'publishDocumentVersion',
-      documentId: 'doc-1',
-      revisionId: 'rev-1',
-      versionId: 'drafts.doc-1',
-      versionRevisionId: 'rev-1',
-      publishCause: 'document.publish',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00Z',
-    }
-
-    const pubEvent = normalizeHistoryEvent(rawPublish, 'doc-1')
-    const draftEvent = normalizeHistoryEvent(rawPublish, 'drafts.doc-1')
-    expect(pubEvent.id).toBe('doc-1:rev-1')
-    expect(draftEvent.id).toBe('drafts.doc-1:rev-1')
-    expect(pubEvent.variantId).toBe('doc-1')
-    expect(draftEvent.variantId).toBe('drafts.doc-1')
-  })
-
-  it('normalizes updateLiveDocument into an edited event with a single edit transaction', () => {
-    const rawLiveEdit: RawDocumentHistoryEvent = {
-      type: 'updateLiveDocument',
-      documentId: 'doc-1',
-      revisionId: 'rev-10',
-      author: 'user-1',
-      timestamp: '2025-05-06T10:05:00Z',
-    }
-
-    const normalized = normalizeHistoryEvent(rawLiveEdit, 'doc-1')
-    expect(normalized).toEqual({
-      id: 'doc-1:rev-10',
-      type: 'edited',
-      author: 'user-1',
-      timestamp: '2025-05-06T10:05:00Z',
-      documentId: 'doc-1',
-      variantId: 'doc-1',
-      documentVariantType: 'published',
-      revisionId: 'rev-10',
-      contributors: ['user-1'],
-      transactions: [
+describe('normalizeHistoryEvents', () => {
+  it('produces an open draft milestone and deduplicated published milestone in drafts mode', () => {
+    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+      'book-1': [
         {
-          type: 'editTransaction',
-          author: 'user-1',
-          timestamp: '2025-05-06T10:05:00Z',
-          revisionId: 'rev-10',
+          type: 'publishDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T19:50:06Z',
+          documentId: 'book-1',
+          revisionId: 'evt_publish_1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'c486',
+          publishCause: 'document.publish',
         },
       ],
-    })
-  })
-})
-
-describe('dedupeHistoryEvents', () => {
-  it('prefers semantic events over edited events sharing an ID and keeps distinct lifecycle types', () => {
-    const edited: DocumentHistoryEditedEvent = {
-      id: 'doc-1:rev-1',
-      type: 'edited',
-      author: 'user-1',
-      timestamp: '2025-05-06T10:00:00Z',
-      documentId: 'doc-1',
-      variantId: 'doc-1',
-      documentVariantType: 'published',
-      revisionId: 'rev-1',
-      contributors: ['user-1'],
-      transactions: [
+      'drafts.book-1': [
         {
-          type: 'editTransaction',
-          author: 'user-1',
-          timestamp: '2025-05-06T10:00:00Z',
+          type: 'createDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:34:14Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'evt_draft_open',
+        },
+        {
+          type: 'publishDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T19:50:06Z',
+          documentId: 'book-1',
+          revisionId: 'evt_publish_1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'c486',
+          publishCause: 'document.publish',
+        },
+        {
+          type: 'createDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T19:41:12Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: '7b3f',
+        },
+      ],
+    }
+
+    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+      mode: 'drafts',
+      publishedId: 'book-1',
+      draftId: 'drafts.book-1',
+    })
+
+    expect(timeline).toEqual([
+      {
+        id: 'evt_draft_open',
+        action: 'draft',
+        timestamp: '2026-12-01T20:34:14Z',
+        author: MAYA,
+      },
+      {
+        id: 'evt_publish_1',
+        action: 'published',
+        timestamp: '2026-12-01T19:50:06Z',
+        author: MAYA,
+      },
+    ])
+  })
+
+  it('returns release timeline with releaseId when version has events in release mode', () => {
+    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+      'versions.r5WVF9hmL.book-1': [
+        {
+          type: 'createDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:35:08Z',
+          documentId: 'book-1',
+          releaseId: 'r5WVF9hmL',
+          versionId: 'versions.r5WVF9hmL.book-1',
+          versionRevisionId: 'evt_release_create',
+        },
+      ],
+      'book-1': [
+        {
+          type: 'publishDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T19:50:06Z',
+          documentId: 'book-1',
+          revisionId: 'evt_publish_1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'c486',
+          publishCause: 'document.publish',
+        },
+      ],
+      'drafts.book-1': [],
+    }
+
+    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+      mode: 'release',
+      publishedId: 'book-1',
+      draftId: 'drafts.book-1',
+      versionId: 'versions.r5WVF9hmL.book-1',
+      releaseName: 'r5WVF9hmL',
+    })
+
+    expect(timeline).toEqual([
+      {
+        id: 'evt_release_create',
+        action: 'created',
+        releaseId: 'r5WVF9hmL',
+        timestamp: '2026-12-01T20:35:08Z',
+        author: MAYA,
+      },
+    ])
+  })
+
+  it('falls back to drafts timeline in release mode when version has no events', () => {
+    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+      'versions.r5WVF9hmL.book-1': [],
+      'book-1': [
+        {
+          type: 'publishDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T19:50:06Z',
+          documentId: 'book-1',
+          revisionId: 'evt_publish_1',
+          versionId: 'drafts.book-1',
+          publishCause: 'document.publish',
+        },
+      ],
+      'drafts.book-1': [],
+    }
+
+    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+      mode: 'release',
+      publishedId: 'book-1',
+      draftId: 'drafts.book-1',
+      versionId: 'versions.r5WVF9hmL.book-1',
+      releaseName: 'r5WVF9hmL',
+    })
+
+    expect(timeline).toEqual([
+      {
+        id: 'evt_publish_1',
+        action: 'published',
+        timestamp: '2026-12-01T19:50:06Z',
+        author: MAYA,
+      },
+    ])
+  })
+
+  it('folds createDocumentVersion into discarded and preserves unpublishDocument milestones', () => {
+    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+      'book-1': [
+        {
+          type: 'unpublishDocument',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:00:00Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'unpub-1',
+        },
+      ],
+      'drafts.book-1': [
+        {
+          type: 'deleteDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:10:00Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'disc-1',
+        },
+        {
+          type: 'createDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:05:00Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'create-2',
+        },
+        {
+          type: 'unpublishDocument',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:00:00Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'unpub-1',
+        },
+      ],
+    }
+
+    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+      mode: 'drafts',
+      publishedId: 'book-1',
+      draftId: 'drafts.book-1',
+    })
+
+    expect(timeline.map((e) => ({id: e.id, action: e.action}))).toEqual([
+      {id: 'disc-1', action: 'discarded'},
+      {id: 'unpublish-unpub-1', action: 'unpublished'},
+    ])
+  })
+
+  it('squashes consecutive same-author live-edit updates within 5 minutes in published mode', () => {
+    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+      'book-1': [
+        {
+          type: 'updateLiveDocument',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:04:00Z',
+          documentId: 'book-1',
+          revisionId: 'rev-3',
+        },
+        {
+          type: 'updateLiveDocument',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:01:00Z',
+          documentId: 'book-1',
+          revisionId: 'rev-2',
+        },
+        {
+          type: 'createLiveDocument',
+          author: MAYA.id,
+          timestamp: '2026-12-01T19:00:00Z',
+          documentId: 'book-1',
           revisionId: 'rev-1',
         },
       ],
     }
-    const published: DocumentHistoryPublishedEvent = {
-      id: 'doc-1:rev-1',
-      type: 'published',
-      author: 'user-1',
-      timestamp: '2025-05-06T10:00:00Z',
-      documentId: 'doc-1',
-      variantId: 'doc-1',
-      documentVariantType: 'published',
-      revisionId: 'rev-1',
-      versionId: 'drafts.doc-1',
-      publishCause: 'document.publish',
-    }
-    const created: DocumentHistoryCreatedEvent = {
-      id: 'doc-1:rev-1',
-      type: 'created',
-      author: 'user-1',
-      timestamp: '2025-05-06T10:00:00Z',
-      documentId: 'doc-1',
-      variantId: 'doc-1',
-      documentVariantType: 'published',
-      revisionId: 'rev-1',
-    }
 
-    const deduped = dedupeHistoryEvents([edited], [published, created])
-    expect(deduped.map((e) => `${e.type}:${e.id}`)).toEqual([
-      'published:doc-1:rev-1',
-      'created:created:doc-1:rev-1',
+    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+      mode: 'published',
+      publishedId: 'book-1',
+      draftId: 'drafts.book-1',
+    })
+
+    expect(timeline.map((e) => ({id: e.id, action: e.action}))).toEqual([
+      {id: 'rev-3', action: 'edited'},
+      {id: 'rev-1', action: 'created'},
     ])
   })
-})
 
-describe('sortHistoryEvents', () => {
-  it('orders newest first with deterministic event-rank and id tie-breaking', () => {
-    const events: DocumentHistoryEvent[] = [
-      {
-        id: 'drafts.doc-1:c1',
-        type: 'created',
-        author: 'u1',
-        timestamp: '2025-05-06T10:00:00.000Z',
-        documentId: 'doc-1',
-        variantId: 'drafts.doc-1',
-        documentVariantType: 'draft',
-      },
-      {
-        id: 'drafts.doc-1:p1',
-        type: 'published',
-        author: 'u1',
-        timestamp: '2025-05-06T10:00:00.000Z',
-        documentId: 'doc-1',
-        variantId: 'drafts.doc-1',
-        documentVariantType: 'draft',
-        revisionId: 'p1',
-        versionId: 'drafts.doc-1',
-        publishCause: 'document.publish',
-      },
-      {
-        id: 'drafts.doc-1:d1',
-        type: 'deleted',
-        author: 'u1',
-        timestamp: '2025-05-06T10:00:00.000Z',
-        documentId: 'doc-1',
-        variantId: 'drafts.doc-1',
-        documentVariantType: 'draft',
-      },
-    ]
-
-    expect(sortHistoryEvents(events).map((e) => e.type)).toEqual([
-      'deleted',
-      'published',
-      'created',
-    ])
-  })
-})
-
-describe('applyVariantTransforms & mergeVariantTimelines', () => {
-  it('folds completed draft lifecycles per variant without crossing document boundaries', () => {
-    const docAPublish: DocumentHistoryPublishedEvent = {
-      id: 'drafts.doc-a:p1',
-      type: 'published',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:10:00Z',
-      documentId: 'doc-a',
-      variantId: 'drafts.doc-a',
-      documentVariantType: 'draft',
-      revisionId: 'pub-a',
-      versionId: 'drafts.doc-a',
-      versionRevisionId: 'vrev-a2',
-      publishCause: 'document.publish',
-    }
-    const docBCreate: DocumentHistoryCreatedEvent = {
-      id: 'drafts.doc-b:c1',
-      type: 'created',
-      author: 'user-2',
-      timestamp: '2025-05-06T12:05:00Z',
-      documentId: 'doc-b',
-      variantId: 'drafts.doc-b',
-      documentVariantType: 'draft',
-      versionId: 'drafts.doc-b',
-      versionRevisionId: 'vrev-b1',
-    }
-    const docACreate: DocumentHistoryCreatedEvent = {
-      id: 'drafts.doc-a:c1',
-      type: 'created',
-      author: 'user-1',
-      timestamp: '2025-05-06T12:00:00Z',
-      documentId: 'doc-a',
-      variantId: 'drafts.doc-a',
-      documentVariantType: 'draft',
-      versionId: 'drafts.doc-a',
-      versionRevisionId: 'vrev-a1',
-    }
-
-    const timelineA = applyVariantTransforms(sortHistoryEvents([docAPublish, docACreate]), 'draft')
-    const timelineB = applyVariantTransforms(sortHistoryEvents([docBCreate]), 'draft')
-    const merged = mergeVariantTimelines([timelineA, timelineB])
-
-    expect(merged).toHaveLength(2)
-    expect(merged[0]).toMatchObject({
-      type: 'published',
-      documentId: 'doc-a',
-      creationEvent: {id: 'drafts.doc-a:c1'},
-    })
-    expect(merged[1]).toMatchObject({
-      type: 'created',
-      documentId: 'doc-b',
-      id: 'drafts.doc-b:c1',
-    })
-  })
-
-  it('squashes consecutive same-author published edited events within 5 minutes and keeps different authors separate', () => {
-    const makeLiveEdit = (
-      id: string,
-      author: string,
-      timestamp: string,
-    ): DocumentHistoryEditedEvent => ({
-      id: `doc-1:${id}`,
-      type: 'edited',
-      author,
-      timestamp,
-      documentId: 'doc-1',
-      variantId: 'doc-1',
-      documentVariantType: 'published',
-      revisionId: id,
-      contributors: [author],
-      transactions: [{type: 'editTransaction', author, timestamp, revisionId: id}],
-    })
-
-    const events = [
-      makeLiveEdit('r3', 'user-1', '2025-05-06T12:04:00Z'),
-      makeLiveEdit('r2', 'user-1', '2025-05-06T12:01:00Z'),
-      makeLiveEdit('r1', 'user-2', '2025-05-06T12:00:00Z'),
-    ]
-
-    const transformed = applyVariantTransforms(events, 'published')
-    expect(transformed).toHaveLength(2)
-    expect(transformed[0]).toMatchObject({
-      id: 'doc-1:r3',
-      author: 'user-1',
-      transactions: [
-        {revisionId: 'r3', author: 'user-1'},
-        {revisionId: 'r2', author: 'user-1'},
+  it('does not show an open draft when a newer deleteDocumentGroup exists', () => {
+    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+      'book-1': [
+        {
+          type: 'deleteDocumentGroup',
+          author: MAYA.id,
+          timestamp: '2026-12-01T21:00:00Z',
+          documentId: 'book-1',
+        },
       ],
+      'drafts.book-1': [
+        {
+          type: 'createDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:00:00Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'draft-1',
+        },
+      ],
+    }
+
+    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+      mode: 'drafts',
+      publishedId: 'book-1',
+      draftId: 'drafts.book-1',
     })
-    expect(transformed[1]).toMatchObject({id: 'doc-1:r1', author: 'user-2'})
+
+    expect(timeline.map((e) => e.action)).toEqual(['deleted'])
+  })
+
+  it('mergeRawVariantEvents deduplicates publishDocumentVersion on revisionId and preserves versionRevisionId', () => {
+    const merged = mergeRawVariantEvents(
+      [
+        {
+          type: 'publishDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T19:50:06Z',
+          documentId: 'book-1',
+          revisionId: 'pub-1',
+          versionId: 'drafts.book-1',
+          publishCause: 'document.publish',
+        },
+      ],
+      [
+        {
+          type: 'publishDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T19:50:06Z',
+          documentId: 'book-1',
+          revisionId: 'pub-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'c486',
+          publishCause: 'document.publish',
+        },
+      ],
+    )
+
+    expect(merged).toHaveLength(1)
+    expect(merged[0]).toMatchObject({revisionId: 'pub-1', versionRevisionId: 'c486'})
   })
 })

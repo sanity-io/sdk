@@ -3,223 +3,173 @@ import {afterEach, describe, expect, it} from 'vitest'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {
   DEFAULT_HISTORY_LIMIT,
-  getDocumentVariantType,
-  MAX_HISTORY_DOCUMENTS,
-  resolveDocumentsHistoryRequest,
-  resolveHistoryDocumentId,
+  resolveDocumentHistoryRequest,
+  resolveHistoryResource,
 } from './historyOptions'
 
-describe('resolveHistoryDocumentId', () => {
-  const datasetResource = {projectId: 'proj-1', dataset: 'production'} as const
-  const canvasResource = {canvasId: 'canvas-1'} as const
-  const mediaLibraryResource = {mediaLibraryId: 'ml-1'} as const
-
-  it('preserves explicit version IDs regardless of perspective or resource', () => {
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'versions.rSummer.article-1',
-          documentType: 'article',
-          perspective: 'published',
-        },
-        canvasResource,
-      ),
-    ).toBe('versions.rSummer.article-1')
-  })
-
-  it('returns the published ID when liveEdit is enabled on the handle', () => {
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'drafts.article-1',
-          documentType: 'article',
-          liveEdit: true,
-        },
-        datasetResource,
-      ),
-    ).toBe('article-1')
-  })
-
-  it('returns the published ID for Canvas resources even without liveEdit on the handle', () => {
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'drafts.doc-1',
-          documentType: 'canvasDoc',
-          perspective: {releaseName: 'r1'},
-        },
-        canvasResource,
-      ),
-    ).toBe('doc-1')
-  })
-
-  it('respects drafted vs liveEdit types on Media Library resources', () => {
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'asset-1',
-          documentType: 'sanity.asset',
-        },
-        mediaLibraryResource,
-      ),
-    ).toBe('drafts.asset-1')
-
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'asset-1',
-          documentType: 'sanity.asset',
-          perspective: {releaseName: 'r1'},
-        },
-        mediaLibraryResource,
-      ),
-    ).toBe('drafts.asset-1')
-
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'drafts.aspect-1',
-          documentType: 'customAspect',
-        },
-        mediaLibraryResource,
-      ),
-    ).toBe('aspect-1')
-  })
-
-  it('returns the version ID under a release perspective when releases are supported', () => {
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'article-1',
-          documentType: 'article',
-          perspective: {releaseName: 'rLaunch'},
-        },
-        datasetResource,
-      ),
-    ).toBe('versions.rLaunch.article-1')
-  })
-
-  it('returns the published ID when perspective is published', () => {
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'drafts.article-1',
-          documentType: 'article',
-          perspective: 'published',
-        },
-        datasetResource,
-      ),
-    ).toBe('article-1')
-  })
-
-  it('defaults to the draft ID for drafts or omitted perspective', () => {
-    expect(
-      resolveHistoryDocumentId({
-        documentId: 'article-1',
-        documentType: 'article',
-      }),
-    ).toBe('drafts.article-1')
-
-    expect(
-      resolveHistoryDocumentId(
-        {
-          documentId: 'article-1',
-          documentType: 'article',
-          perspective: 'drafts',
-        },
-        datasetResource,
-      ),
-    ).toBe('drafts.article-1')
-  })
-})
-
-describe('getDocumentVariantType', () => {
-  it('classifies published, draft, and version IDs', () => {
-    expect(getDocumentVariantType('article-1')).toBe('published')
-    expect(getDocumentVariantType('drafts.article-1')).toBe('draft')
-    expect(getDocumentVariantType('versions.r1.article-1')).toBe('version')
-  })
-})
-
-describe('resolveDocumentsHistoryRequest', () => {
-  let instance: SanityInstance | undefined
+describe('historyOptions', () => {
+  const instances: SanityInstance[] = []
+  const makeInstance = (config: Parameters<typeof createSanityInstance>[0]) => {
+    const instance = createSanityInstance(config)
+    instances.push(instance)
+    return instance
+  }
 
   afterEach(() => {
-    instance?.dispose()
-    instance = undefined
+    for (const instance of instances.splice(0)) {
+      instance.dispose()
+    }
   })
 
-  it('returns null when documents array is empty', () => {
-    instance = createSanityInstance({projectId: 'proj-1', dataset: 'production'})
-    expect(resolveDocumentsHistoryRequest(instance, {documents: []})).toBeNull()
-  })
-
-  it('deduplicates and sorts resolved variant IDs across perspectives', () => {
-    instance = createSanityInstance({projectId: 'proj-1', dataset: 'production'})
-    const resolved = resolveDocumentsHistoryRequest(instance, {
-      documents: [
-        {documentId: 'doc-b', documentType: 'article'},
-        {documentId: 'doc-a', documentType: 'article', perspective: 'published'},
-        {documentId: 'doc-b', documentType: 'article', perspective: 'drafts'},
-        {documentId: 'doc-a', documentType: 'article', perspective: {releaseName: 'r1'}},
-      ],
-      limit: 50,
+  describe('resolveHistoryResource', () => {
+    it('prefers explicit resource over projectId/dataset and instance config', () => {
+      const instance = makeInstance({projectId: 'inst-proj', dataset: 'inst-ds'})
+      expect(
+        resolveHistoryResource(instance, {
+          resource: {projectId: 'exp-proj', dataset: 'exp-ds'},
+          projectId: 'other-proj',
+          dataset: 'other-ds',
+        }),
+      ).toEqual({projectId: 'exp-proj', dataset: 'exp-ds'})
     })
 
-    expect(resolved).toEqual({
-      resource: {projectId: 'proj-1', dataset: 'production'},
-      variantIds: ['doc-a', 'drafts.doc-b', 'versions.r1.doc-a'],
-      limit: 50,
-    })
-  })
+    it('falls back to explicit projectId/dataset, then instance resource, then instance config', () => {
+      const inst1 = makeInstance({projectId: 'inst-proj', dataset: 'inst-ds'})
+      expect(resolveHistoryResource(inst1, {projectId: 'p2', dataset: 'd2'})).toEqual({
+        projectId: 'p2',
+        dataset: 'd2',
+      })
+      expect(resolveHistoryResource(inst1)).toEqual({projectId: 'inst-proj', dataset: 'inst-ds'})
 
-  it('falls back to instance config perspective and default limit', () => {
-    instance = createSanityInstance({
-      projectId: 'proj-1',
-      dataset: 'production',
-      perspective: 'published',
-    })
-    const resolved = resolveDocumentsHistoryRequest(instance, {
-      documents: [{documentId: 'doc-1', documentType: 'article'}],
+      const inst2 = makeInstance({resource: {canvasId: 'canvas-1'}})
+      expect(resolveHistoryResource(inst2)).toEqual({canvasId: 'canvas-1'})
     })
 
-    expect(resolved).toEqual({
-      resource: {projectId: 'proj-1', dataset: 'production'},
-      variantIds: ['doc-1'],
-      limit: DEFAULT_HISTORY_LIMIT,
+    it('throws when no resource or projectId/dataset is configured', () => {
+      const instance = makeInstance({})
+      expect(() => resolveHistoryResource(instance)).toThrow(
+        'This API requires a project ID and dataset configured.',
+      )
     })
   })
 
-  it('throws when handles belong to different resources', () => {
-    instance = createSanityInstance({projectId: 'proj-1', dataset: 'production'})
-    expect(() =>
-      resolveDocumentsHistoryRequest(instance!, {
-        documents: [
-          {documentId: 'doc-1', documentType: 'article'},
-          {documentId: 'doc-2', documentType: 'article', projectId: 'proj-1', dataset: 'staging'},
-        ],
-      }),
-    ).toThrow(/Mismatched resources found in documents/)
-  })
+  describe('resolveDocumentHistoryRequest', () => {
+    it('defaults to drafts mode querying both published and draft variants', () => {
+      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
+      const resolved = resolveDocumentHistoryRequest(instance, {
+        documentId: 'book-1',
+        documentType: 'book',
+      })
 
-  it('throws when no resource is configured on handles or instance', () => {
-    instance = createSanityInstance({})
-    expect(() =>
-      resolveDocumentsHistoryRequest(instance!, {
-        documents: [{documentId: 'doc-1', documentType: 'article'}],
-      }),
-    ).toThrow(/requires a project ID and dataset/)
-  })
+      expect(resolved).toEqual({
+        resource: {projectId: 'p1', dataset: 'prod'},
+        publishedId: 'book-1',
+        draftId: 'drafts.book-1',
+        variantIds: ['book-1', 'drafts.book-1'],
+        mode: 'drafts',
+        limit: DEFAULT_HISTORY_LIMIT,
+      })
+    })
 
-  it('throws when distinct resolved variants exceed MAX_HISTORY_DOCUMENTS', () => {
-    instance = createSanityInstance({projectId: 'proj-1', dataset: 'production'})
-    const documents = Array.from({length: MAX_HISTORY_DOCUMENTS + 1}, (_, i) => ({
-      documentId: `doc-${i}`,
-      documentType: 'article',
-    }))
+    it('normalizes a drafts.* documentId cleanly', () => {
+      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
+      const resolved = resolveDocumentHistoryRequest(instance, {
+        documentId: 'drafts.book-1',
+        documentType: 'book',
+        limit: 20,
+      })
 
-    expect(() => resolveDocumentsHistoryRequest(instance!, {documents})).toThrow(
-      new RegExp(`more than ${MAX_HISTORY_DOCUMENTS}`),
-    )
+      expect(resolved.publishedId).toBe('book-1')
+      expect(resolved.draftId).toBe('drafts.book-1')
+      expect(resolved.variantIds).toEqual(['book-1', 'drafts.book-1'])
+      expect(resolved.mode).toBe('drafts')
+      expect(resolved.limit).toBe(20)
+    })
+
+    it('uses published mode when perspective is published or liveEdit is true', () => {
+      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'book-1',
+          documentType: 'book',
+          perspective: 'published',
+        }),
+      ).toMatchObject({
+        mode: 'published',
+        variantIds: ['book-1'],
+      })
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'book-1',
+          documentType: 'book',
+          liveEdit: true,
+        }),
+      ).toMatchObject({
+        mode: 'published',
+        variantIds: ['book-1'],
+      })
+    })
+
+    it('uses release mode with fallback variants for release perspectives', () => {
+      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
+      const resolved = resolveDocumentHistoryRequest(instance, {
+        documentId: 'book-1',
+        documentType: 'book',
+        perspective: {releaseName: 'r5WVF9hmL'},
+      })
+
+      expect(resolved).toEqual({
+        resource: {projectId: 'p1', dataset: 'prod'},
+        publishedId: 'book-1',
+        draftId: 'drafts.book-1',
+        versionId: 'versions.r5WVF9hmL.book-1',
+        releaseName: 'r5WVF9hmL',
+        variantIds: ['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'],
+        mode: 'release',
+        limit: DEFAULT_HISTORY_LIMIT,
+      })
+    })
+
+    it('infers release mode when documentId is already a version ID', () => {
+      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
+      const resolved = resolveDocumentHistoryRequest(instance, {
+        documentId: 'versions.r5WVF9hmL.book-1',
+        documentType: 'book',
+      })
+
+      expect(resolved.mode).toBe('release')
+      expect(resolved.releaseName).toBe('r5WVF9hmL')
+      expect(resolved.versionId).toBe('versions.r5WVF9hmL.book-1')
+      expect(resolved.variantIds).toEqual(['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'])
+    })
+
+    it('inherits instance perspective when handle omits perspective', () => {
+      const instance = makeInstance({
+        projectId: 'p1',
+        dataset: 'prod',
+        perspective: {releaseName: 'summer'},
+      })
+      const resolved = resolveDocumentHistoryRequest(instance, {
+        documentId: 'book-1',
+        documentType: 'book',
+      })
+
+      expect(resolved.mode).toBe('release')
+      expect(resolved.releaseName).toBe('summer')
+    })
+
+    it('forces published mode for Canvas resources and drops release perspectives', () => {
+      const instance = makeInstance({resource: {canvasId: 'canvas-1'}})
+      const resolved = resolveDocumentHistoryRequest(instance, {
+        documentId: 'doc-1',
+        documentType: 'canvas.document',
+        perspective: {releaseName: 'r1'},
+      })
+
+      expect(resolved.mode).toBe('published')
+      expect(resolved.variantIds).toEqual(['doc-1'])
+    })
   })
 })
