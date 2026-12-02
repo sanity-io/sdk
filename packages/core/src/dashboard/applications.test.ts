@@ -90,7 +90,7 @@ describe('toDashboardViews', () => {
         name: 'notifications',
         title: 'Notifications',
         version: '1',
-        moduleId: 'views/notifications',
+        moduleId: 'application-1/views/notifications',
         metadata: null,
         entry: 'https://inbox--apps--organization-1.sanity.run',
         application: {...application, isLocal: false},
@@ -101,7 +101,7 @@ describe('toDashboardViews', () => {
         name: 'summary',
         title: 'Summary',
         version: '2',
-        moduleId: 'views/summary',
+        moduleId: 'installation-1/views/summary',
         metadata: {size: 'small'},
         entry: 'https://remote--apps--organization-publisher.sanity.run',
         application: {
