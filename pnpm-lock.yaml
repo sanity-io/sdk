@@ -721,8 +721,8 @@ importers:
         specifier: ^7.0.0
         version: 7.0.0
       '@sanity/document-sync':
-        specifier: https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@0dc66f2
-        version: https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@0dc66f2(@types/react@19.3.3)(vitest@5.1.2)
+        specifier: https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@a4215f4
+        version: https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@a4215f4(@types/react@19.3.3)(vitest@5.1.2)
       '@sanity/id-utils':
         specifier: ^1.1.0
         version: 1.1.0
@@ -790,6 +790,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: 'catalog:'
         version: 5.1.2(vitest@5.1.2)
+      fake-indexeddb:
+        specifier: ^6.2.8
+        version: 6.2.8
       json-schema-to-typescript:
         specifier: ^16.0.0
         version: 16.0.0
@@ -3681,8 +3684,8 @@ packages:
     resolution: {integrity: sha512-bxnqN8vvB7aKIbB2ouTVFnNtIOlUASbi69IxQaidU66eB9hocGCTLnqUcYHMUMfAGcjFGzbtdTYwycTkjyRSpA==}
     engines: {node: '>=22.12'}
 
-  '@sanity/document-sync@https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@0dc66f2':
-    resolution: {integrity: sha512-tRdDpOceP85ZtOjF4w+tVzf3MLoSAhmZXYaYwwFwVp/sRnOnPBXoPSdhVtAK+DIvIog9Ryn3h6qNrll5nUkrIQ==, tarball: https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@0dc66f2}
+  '@sanity/document-sync@https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@a4215f4':
+    resolution: {integrity: sha512-rlplk6pjteyNbVQ4v7QWlFTlLCUxmRPn+WCVZIx2POVPrhnf2TQ9HY9pC8QKqfePwscZ1JDrHZCcA2eJuCmWLw==, tarball: https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@a4215f4}
     version: 0.0.0
     engines: {node: '>=20.19'}
 
@@ -5489,6 +5492,10 @@ packages:
 
   extend@3.0.2:
     resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
+
+  fake-indexeddb@6.2.8:
+    resolution: {integrity: sha512-mpVW/HLUqwKXJ6F/s0hMgdK1eQfM4ncTHDioNGHWL0WKV3VcZCoZq1NKgboBbAge07aRCO7L48yziKssL59XEQ==}
+    engines: {node: '>=18'}
 
   fallow@3.51.0:
     resolution: {integrity: sha512-iCnzzXXnhDNgF1w9wawp2gifmK9KOlHQ+fitB7+kRaHoNIeV7z6PHfFCLq7ItkCwUGBPi1mJ6A608+tgO6eqzQ==}
@@ -11139,7 +11146,7 @@ snapshots:
     dependencies:
       '@sanity/diff-match-patch': 3.2.1
 
-  '@sanity/document-sync@https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@0dc66f2(@types/react@19.3.3)(vitest@5.1.2)':
+  '@sanity/document-sync@https://pkg.pr.new/sanity-labs/document-sync/@sanity/document-sync@a4215f4(@types/react@19.3.3)(vitest@5.1.2)':
     dependencies:
       '@sanity/client': 8.17.0(vitest@5.1.2)
       '@sanity/diff-match-patch': 3.2.1
@@ -13199,6 +13206,8 @@ snapshots:
   expect-type@1.4.0: {}
 
   extend@3.0.2: {}
+
+  fake-indexeddb@6.2.8: {}
 
   fallow@3.51.0:
     dependencies:

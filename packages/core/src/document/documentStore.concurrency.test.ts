@@ -49,7 +49,12 @@ import {type StateSource} from '../store/createStateSourceAction'
 import {randomUuid} from '../utils/ids'
 import {editDocument, publishDocument} from './actions'
 import {applyDocumentActions} from './applyDocumentActions'
-import {documentStore, getDocumentState, getDocumentSyncStatus} from './documentStore'
+import {
+  documentStore,
+  getDocumentState,
+  getDocumentSyncStatus,
+  resolveDocument,
+} from './documentStore'
 import {engineForHandle} from './engineDocuments'
 import {type DatasetAcl} from './permissions'
 import {type DocumentSet, getDocumentIds, processMutations} from './processMutations'
@@ -1388,5 +1393,14 @@ describe.each([
       const result = await runRebaseCollision(scenario, order, documentSync)
       scenario.verify(result, firstWriter)
     })
+  })
+})
+
+describe('resolveDocument with experimental_documentSync', () => {
+  it('resolves once the engine is ready, so a write made then goes through the engine', async () => {
+    useDocumentSyncEngine()
+    server.seed({[DRAFT_ID]: seedDocument()})
+    await resolveDocument(clientA.instance, handle)
+    expect(hasReadyEngine(clientA.instance, handle)).toBe(true)
   })
 })

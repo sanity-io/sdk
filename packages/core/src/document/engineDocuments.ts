@@ -3,9 +3,13 @@ import {
   createDocumentSync,
   type DocumentSync,
   type DroppedEdit,
+  type IndexedDbLogs,
+  indexedDbLogs,
   type ListenEvent,
+  type LogStore,
   type Operation,
   type PatchOps,
+  type PendingTransaction,
   type Transport,
 } from '@sanity/document-sync'
 import {DocumentId, getDraftId, getPublishedId, isDraftId, isVersionId} from '@sanity/id-utils'
@@ -30,6 +34,7 @@ import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
 import {type BoundResourceKey} from '../store/createActionBinder'
 import {type StoreContext} from '../store/defineStore'
 import {type ResolveDocument} from '../typegen/resolve'
+import {randomUuid} from '../utils/ids'
 import {createLogger} from '../utils/logger'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
 import {type Action} from './actions'
@@ -70,14 +75,12 @@ export interface EngineTransaction {
   failedAttempts: number
   /** The user it is sent as, as on the queue (`QueuedTransaction.author`). */
   author?: string
+  /** The published id of the document it writes. */
+  publishedId: string
   /** Settles once the server accepts it (no error) or it is reverted or discarded (the error). */
   settled: Promise<{error?: unknown}>
   settle: (outcome: {error?: unknown}) => void
 }
-
-/** The published id of the document an engine transaction writes. */
-const publishedIdOf = ({actions}: EngineTransaction) =>
-  getPublishedId(DocumentId((actions[0] as EngineAction & {documentId: string}).documentId))
 
 /**
  * The engine's transport over the store's own connections: snapshots from `fetchDocument`,
@@ -132,7 +135,7 @@ function createStoreTransport(
       if (batch.length && user) {
         for (const t of batch) t.author ??= user.id
         if (batch.some((t) => t.author !== user.id)) {
-          state.get().engines[publishedIdOf(batch[0]!)]?.discardPending([transactionId])
+          state.get().engines[batch[0]!.publishedId]?.discardPending([transactionId])
           return
         }
       }
@@ -388,6 +391,159 @@ function startingFromQueue(
   }
 }
 
+const TAB_ID_KEY = 'sanity-sdk-tab-id'
+/** The Web Lock a tab holds for its whole life, so other tabs can tell it is still open. */
+const tabLockName = (id: string) => `document-sync-tab:${id}`
+let tabIdentity: Promise<string> | undefined
+
+/**
+ * This tab's id. It is kept in `sessionStorage`, so a reloaded tab finds its own log, and held as a
+ * Web Lock for the tab's life. A duplicated tab copies `sessionStorage`; it finds the lock held by
+ * the original and takes a new id.
+ */
+function tabId(): Promise<string> {
+  return (tabIdentity ??= (async () => {
+    let saved: string | null = null
+    try {
+      saved = sessionStorage.getItem(TAB_ID_KEY)
+    } catch {
+      // No `sessionStorage`: the id lasts as long as the page.
+    }
+    const id = saved && (await holdTabLock(saved)) ? saved : randomUuid()
+    if (id !== saved) await holdTabLock(id)
+    try {
+      sessionStorage.setItem(TAB_ID_KEY, id)
+    } catch {
+      // As above.
+    }
+    return id
+  })())
+}
+
+/**
+ * Takes the tab's lock if no other tab holds it, and keeps it until the page closes. True without
+ * Web Locks (insecure origins), where tabs cannot tell each other apart.
+ */
+function holdTabLock(id: string): Promise<boolean> {
+  const locks = globalThis.navigator?.locks
+  if (!locks) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    void locks.request(tabLockName(id), {ifAvailable: true}, (lock) => {
+      resolve(lock !== null)
+      return lock ? new Promise<never>(() => {}) : undefined
+    })
+  })
+}
+
+/**
+ * An engine's log, saved under the user confirmed when the engine started, so a log is only ever
+ * loaded for the user who made its edits.
+ */
+function userLogStore(
+  logs: IndexedDbLogs,
+  user: Promise<{id: string} | null | undefined>,
+  key: string,
+  onLoad: (log: PendingTransaction[], userId: string | undefined) => void,
+): LogStore {
+  const store = Promise.all([user, tabId()]).then(([u, tab]) =>
+    logs.store(`${u?.id ?? 'anonymous'}/${key}/${tab}`),
+  )
+  return {
+    load: async () => {
+      const log = await (await store).load()
+      if (log?.length) onLoad(log, (await user)?.id)
+      return log
+    },
+    save: async (log) => (await store).save(log),
+  }
+}
+
+/** How often an engine looks for unsent edits that closed tabs left for its document. */
+const ADOPT_INTERVAL = 1000
+
+/**
+ * Takes over the logs that closed tabs of the same user left for the document: at start, then
+ * every `ADOPT_INTERVAL`. A tab is closed when its lock is free. Holding that lock, this tab moves
+ * the log into its own (`claim`) and passes it to the engine's `adopt`, so no other tab adopts it
+ * too. Without Web Locks no log is adopted, since an open tab cannot be told from a closed one.
+ */
+function adoptClosedTabs(
+  logs: IndexedDbLogs,
+  engine: DocumentSync,
+  user: Promise<{id: string} | null | undefined>,
+  key: string,
+  onAdopt: (log: PendingTransaction[], userId: string | undefined) => void,
+  onError: (error: unknown) => void,
+): () => void {
+  const locks = globalThis.navigator?.locks
+  if (!locks) return () => {}
+  let stopped = false
+  let scanning = false
+  const scan = async () => {
+    if (stopped || scanning) return
+    scanning = true
+    try {
+      const [u, tab] = await Promise.all([user, tabId()])
+      const prefix = `${u?.id ?? 'anonymous'}/${key}/`
+      for (const other of await logs.keys(prefix)) {
+        const otherTab = other.slice(prefix.length)
+        if (otherTab === tab || stopped) continue
+        await locks.request(tabLockName(otherTab), {ifAvailable: true}, async (lock) => {
+          if (!lock || stopped) return
+          const log = await logs.claim(other, `${prefix}${tab}`)
+          if (!log.length) return
+          onAdopt(log, u?.id)
+          await engine.adopt(log)
+        })
+      }
+    } catch (error) {
+      onError(error)
+    } finally {
+      scanning = false
+    }
+  }
+  void scan()
+  const interval = setInterval(() => void scan(), ADOPT_INTERVAL)
+  return () => {
+    stopped = true
+    clearInterval(interval)
+  }
+}
+
+/**
+ * Records the transactions of a log loaded from an earlier page, as `applyWithEngine` records new
+ * ones, so the author checks cover them and their outcome is reported. Each is sent as the user
+ * whose edit it is: its `batchKey`, or the user the log was saved under.
+ * @internal
+ */
+export function recordLoadedTransactions(
+  {engineTransactions}: DocumentStoreState,
+  publishedId: string,
+  log: PendingTransaction[],
+  userId: string | undefined,
+): void {
+  for (const transaction of log) {
+    const author = transaction.batchKey ?? userId
+    for (const id of transaction.batchedTransactionIds ?? [transaction.transactionId]) {
+      if (engineTransactions.has(id)) continue
+      let settle!: EngineTransaction['settle']
+      const settled = new Promise<{error?: unknown}>((resolve) => (settle = resolve))
+      engineTransactions.set(id, {
+        settled,
+        settle,
+        // The SDK actions behind it are gone with the page that made it.
+        actions: [],
+        callerTransactionId: id,
+        failedAttempts: 0,
+        ...(author && {author}),
+        publishedId,
+        previous: {},
+        working: {},
+      })
+    }
+  }
+}
+
 /** The queue's backoff for retried submissions, read on each retry. */
 const submissionRetryDelay = (attempt: number) =>
   Math.min(SUBMISSION_RETRY_BASE_DELAY * 2 ** (attempt - 1), SUBMISSION_RETRY_MAX_DELAY)
@@ -399,8 +555,10 @@ const submissionRetryDelay = (attempt: number) =>
 export function subscribeToSubscriptionsAndRunEngines(
   context: StoreContext<DocumentStoreState, BoundResourceKey>,
 ): Subscription {
-  const {state, instance} = context
+  const {state, instance, key} = context
   const transport = createStoreTransport(context)
+  // Pending edits are saved per document, so they survive a reload.
+  const logs = indexedDbLogs()
   const cleanups = new Map<string, () => void>()
   const logger = createLogger('document', {
     instanceContext: {
@@ -419,12 +577,18 @@ export function subscribeToSubscriptionsAndRunEngines(
       const ids = joined ? joined.split(',') : []
       for (const id of ids) {
         if (cleanups.has(id)) continue
+        const user = firstValueFrom(
+          getConfirmedUserState(instance).observable.pipe(first((u) => u !== undefined)),
+        )
         const sync = createDocumentSync({
           documentId: id,
           transport: startingFromQueue(state, transport),
           retryDelay: submissionRetryDelay,
           // As on the queue: edits go out together, at most once per interval.
           editBatchInterval: EDIT_BATCH_INTERVAL,
+          logStore: userLogStore(logs, user, `${key.name}/${id}`, (log, userId) =>
+            recordLoadedTransactions(state.get(), id, log, userId),
+          ),
         })
         const unsubscribe = sync.subscribe(() => {
           state.set('engineChanged', (prev) => ({engineChanges: prev.engineChanges + 1}))
@@ -441,7 +605,16 @@ export function subscribeToSubscriptionsAndRunEngines(
             paths,
           }),
         )
+        const stopAdopting = adoptClosedTabs(
+          logs,
+          sync,
+          user,
+          `${key.name}/${id}`,
+          (log, userId) => recordLoadedTransactions(state.get(), id, log, userId),
+          (error) => logger.warn('Could not adopt the unsent edits of a closed tab', {error}),
+        )
         cleanups.set(id, () => {
+          stopAdopting()
           unsubscribe()
           unsubscribeDropped()
           unsubscribeDivergence()
@@ -485,7 +658,7 @@ export function discardOtherUsersEdits(
   for (const [transactionId, transaction] of engineTransactions) {
     transaction.author ??= userId
     if (transaction.author === userId) continue
-    const publishedId = publishedIdOf(transaction)
+    const {publishedId} = transaction
     byEngine.set(publishedId, [...(byEngine.get(publishedId) ?? []), transactionId])
   }
   for (const [publishedId, transactionIds] of byEngine) {
@@ -494,14 +667,19 @@ export function discardOtherUsersEdits(
   for (const engine of Object.values(engines)) engine?.retryNow()
 }
 
+/**
+ * Whether the engine handles the document: a published document and its draft. liveEdit and
+ * release versions stay on the transaction queue.
+ */
+export const isEngineHandle = (handle: Pick<DocumentHandle, 'liveEdit' | 'perspective'>): boolean =>
+  !handle.liveEdit && !isReleasePerspective(handle.perspective)
+
 /** The ready engine for a handle's document, or `undefined` when the engine does not handle it. */
 export function engineForHandle(
   state: DocumentStoreState,
   handle: Pick<DocumentHandle, 'documentId' | 'liveEdit' | 'perspective'>,
 ): DocumentSync | undefined {
-  // The engine handles a published document and its draft; liveEdit and release versions stay
-  // on the transaction queue.
-  if (handle.liveEdit || isReleasePerspective(handle.perspective)) return undefined
+  if (!isEngineHandle(handle)) return undefined
   if (!queueHasLoaded(state, handle.documentId) || queueOwnsDocument(state, handle.documentId))
     return undefined
   const engine = state.engines[getPublishedId(DocumentId(handle.documentId))]
@@ -669,6 +847,7 @@ export function applyWithEngine(
       callerTransactionId: transactionId,
       failedAttempts: 0,
       ...(author && {author}),
+      publishedId,
       previous: processed.previous,
       working: processed.working,
     })

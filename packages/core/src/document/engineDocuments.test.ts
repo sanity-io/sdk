@@ -1,6 +1,7 @@
 import {ClientError, ServerError} from '@sanity/client'
-import {type DocumentSync, type Operation} from '@sanity/document-sync'
+import {type DocumentSync, indexedDbLogs, type Operation} from '@sanity/document-sync'
 import {type SanityDocument} from '@sanity/types'
+import {IDBFactory} from 'fake-indexeddb'
 import {concat, defer, NEVER, type Observable, of, Subject, throwError} from 'rxjs'
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
@@ -23,6 +24,7 @@ import {
   emitDropped,
   emitSubmitFailed,
   engineLocalDocument,
+  recordLoadedTransactions,
   settleOnEcho,
   subscribeToSubscriptionsAndRunEngines,
 } from './engineDocuments'
@@ -463,6 +465,57 @@ describe('signed-in user changes', () => {
   })
 })
 
+describe('loaded logs', () => {
+  const loaded = (transactionId: string, extra: object = {}) => ({
+    transactionId,
+    actions: [],
+    submitted: false,
+    ...extra,
+  })
+
+  it('records each loaded transaction under its own author, or the user the log was saved under', () => {
+    const state = stateWith({})
+    recordLoadedTransactions(
+      state,
+      'a',
+      [loaded('mine'), loaded('theirs', {batchKey: 'user-b'})],
+      'user-a',
+    )
+    expect(state.engineTransactions.get('mine')).toMatchObject({author: 'user-a', publishedId: 'a'})
+    expect(state.engineTransactions.get('theirs')).toMatchObject({author: 'user-b'})
+  })
+
+  it('records every transaction merged into a loaded batch, and keeps existing records', () => {
+    const state = stateWith({})
+    const {engine} = fakeEngine()
+    applyWithEngine(
+      stateWith({a: engine}, {engineTransactions: state.engineTransactions}),
+      [editDocument(handle, {set: {name: 'y'}})],
+      'one',
+      'user-a',
+    )
+    const existing = state.engineTransactions.get('one')
+    recordLoadedTransactions(
+      state,
+      'a',
+      [loaded('two', {batchedTransactionIds: ['one', 'two']})],
+      'user-a',
+    )
+    expect(state.engineTransactions.get('one')).toBe(existing)
+    expect(state.engineTransactions.get('two')).toMatchObject({callerTransactionId: 'two'})
+  })
+
+  it('drops a loaded transaction another user made when a user is confirmed', () => {
+    const {engine} = fakeEngine()
+    const discardPending = vi.fn()
+    Object.assign(engine, {discardPending, retryNow: vi.fn()})
+    const state = stateWith({a: engine})
+    recordLoadedTransactions(state, 'a', [loaded('theirs', {batchKey: 'user-b'})], 'user-b')
+    discardOtherUsersEdits(state, 'user-a')
+    expect(discardPending).toHaveBeenCalledWith(['theirs'])
+  })
+})
+
 describe('engineLocalDocument', () => {
   it("reads the ready engine's local view", () => {
     const {engine} = fakeEngine()
@@ -485,7 +538,12 @@ describe('subscribeToSubscriptionsAndRunEngines', () => {
     {
       events = new Subject<never>() as Observable<never>,
       fetchDocument = () => of(null),
-    }: {events?: Observable<never>; fetchDocument?: (id: string) => Observable<null>} = {},
+      run = subscribeToSubscriptionsAndRunEngines,
+    }: {
+      events?: Observable<never>
+      fetchDocument?: (id: string) => Observable<null>
+      run?: typeof subscribeToSubscriptionsAndRunEngines
+    } = {},
   ) {
     instance = createSanityInstance({projectId: 'p', dataset: 'd', experimental_documentSync})
     const state = createStoreState({
@@ -497,7 +555,7 @@ describe('subscribeToSubscriptionsAndRunEngines', () => {
       fetchDocument,
     } as unknown as DocumentStoreState)
     const key = {name: 'p.d', resource: {projectId: 'p', dataset: 'd'}}
-    const subscription = subscribeToSubscriptionsAndRunEngines({instance, state, key})
+    const subscription = run({instance, state, key})
     const subscribe = (...ids: string[]) =>
       state.set('documentStates', {
         documentStates: Object.fromEntries(
@@ -563,6 +621,85 @@ describe('subscribeToSubscriptionsAndRunEngines', () => {
     subscribe('drafts.a', 'a')
     await vi.waitFor(() => expect(subscriptions).toBe(2))
     subscription.unsubscribe()
+  })
+
+  describe('saved logs', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    /**
+     * Browser storage holding `tabId` as this tab's id, and a fresh copy of the engines, since the
+     * tab id is read once per page.
+     */
+    async function inTab(tabId: string) {
+      const factory = new IDBFactory()
+      const session = new Map([['sanity-sdk-tab-id', tabId]])
+      vi.stubGlobal('indexedDB', factory)
+      vi.stubGlobal('sessionStorage', {
+        getItem: (k: string) => session.get(k) ?? null,
+        setItem: (k: string, v: string) => void session.set(k, v),
+      })
+      vi.resetModules()
+      const {subscribeToSubscriptionsAndRunEngines: run} = await import('./engineDocuments')
+      // With no token, the confirmed user is null and logs are saved as `anonymous`.
+      const logs = indexedDbLogs({indexedDB: factory})
+      const save = (tab: string, transactionId: string, batchKey?: string) =>
+        logs
+          .store(`anonymous/p.d/a/${tab}`)
+          .save([{transactionId, actions: [], submitted: false, ...(batchKey && {batchKey})}])
+      return {logs, session, save, run}
+    }
+
+    /** Holds a tab's lock, as an open tab does, until the returned function is called. */
+    async function openTab(tabId: string) {
+      let close!: () => void
+      const closed = new Promise<void>((resolve) => (close = resolve))
+      await new Promise<void>((acquired) =>
+        navigator.locks.request(`document-sync-tab:${tabId}`, () => (acquired(), closed)),
+      )
+      return close
+    }
+
+    it("loads this user's and this tab's saved log for the document", async () => {
+      const tab = await inTab('tab-1')
+      await tab.save('tab-1', 'saved', 'user-b')
+      const closeOther = await openTab('tab-2')
+      await tab.save('tab-2', 'other-tab')
+      const {state, subscription, subscribe} = setup(true, {run: tab.run})
+      subscribe('drafts.a', 'a')
+      await vi.waitFor(() => expect(state.get().engineTransactions.has('saved')).toBe(true))
+      expect(state.get().engineTransactions.get('saved')).toMatchObject({author: 'user-b'})
+      expect(state.get().engineTransactions.has('other-tab')).toBe(false)
+      subscription.unsubscribe()
+      closeOther()
+    })
+
+    it('takes a new tab id when another open tab has this one (a duplicated tab)', async () => {
+      const tab = await inTab('tab-dup')
+      const closeOriginal = await openTab('tab-dup')
+      const {subscription, subscribe} = setup(true, {run: tab.run})
+      subscribe('drafts.a', 'a')
+      await vi.waitFor(() => expect(tab.session.get('sanity-sdk-tab-id')).not.toBe('tab-dup'))
+      const held = (await navigator.locks.query()).held?.map((lock) => lock.name)
+      expect(held).toContain(`document-sync-tab:${tab.session.get('sanity-sdk-tab-id')}`)
+      subscription.unsubscribe()
+      closeOriginal()
+    })
+
+    it("adopts a closed tab's log and leaves an open tab's", async () => {
+      const tab = await inTab('tab-3')
+      await tab.save('closed-tab', 'closed')
+      const closeOpen = await openTab('open-tab')
+      await tab.save('open-tab', 'open')
+      const {state, subscription, subscribe} = setup(true, {run: tab.run})
+      subscribe('drafts.a', 'a')
+      await vi.waitFor(() => expect(state.get().engineTransactions.has('closed')).toBe(true))
+      expect(state.get().engineTransactions.has('open')).toBe(false)
+      const keys = await tab.logs.keys('anonymous/p.d/a/')
+      expect(keys).toContain('anonymous/p.d/a/open-tab')
+      expect(keys).not.toContain('anonymous/p.d/a/closed-tab')
+      subscription.unsubscribe()
+      closeOpen()
+    })
   })
 
   it('runs no engines when the option is off', () => {
