@@ -205,22 +205,6 @@ export type {
   SetFavoriteInput,
 } from '../favorites/favorites'
 export {favorites, setFavorite} from '../favorites/favorites'
-export {
-  getDocumentHistoryErrorState,
-  getDocumentHistoryHasMoreState,
-  getDocumentHistoryState,
-  loadMoreDocumentHistory,
-  refetchDocumentHistory,
-  resolveDocumentHistory,
-} from '../history/historyStore'
-export {
-  type DocumentHistoryAction,
-  type DocumentHistoryAuthor,
-  type DocumentHistoryEvent,
-  type DocumentHistoryOptions,
-  type DocumentHistoryState,
-  type ResolveDocumentHistoryOptions,
-} from '../history/types'
 export {installation, installations} from '../installations/installations'
 export {
   type Installation,

@@ -1039,7 +1039,7 @@ function toBoundRequest(resolved: ResolvedDocumentHistoryRequest): BoundHistoryR
  * draft or version edit transactions from `/transactions` when an unpublished draft or version is
  * active, and resolves author profiles in batches.
  *
- * @public
+ * @internal
  */
 export function getDocumentHistoryState(
   instance: SanityInstance,
@@ -1055,7 +1055,7 @@ export function getDocumentHistoryState(
  * Reactive state source emitting `true` when older pages of history events can be fetched via
  * {@link loadMoreDocumentHistory}.
  *
- * @public
+ * @internal
  */
 export function getDocumentHistoryHasMoreState(
   instance: SanityInstance,
@@ -1071,7 +1071,7 @@ export function getDocumentHistoryHasMoreState(
  * Reactive state source emitting any non-fatal error encountered during pagination or live
  * reloads after the initial timeline has loaded.
  *
- * @public
+ * @internal
  */
 export function getDocumentHistoryErrorState(
   instance: SanityInstance,
@@ -1137,7 +1137,7 @@ const boundResolveHistory = bindActionByResource(
  * Resolves once the initial history timeline has loaded. Holds a temporary subscription while
  * resolving so suspended renders participate in normal cleanup.
  *
- * @public
+ * @internal
  */
 export function resolveDocumentHistory(
   instance: SanityInstance,
@@ -1215,7 +1215,7 @@ const boundLoadMoreHistory = bindActionByResource(
  * Fetches the next page of older history events using the stored `nextCursor`. Preserves
  * existing events and `nextCursor` if the request fails.
  *
- * @public
+ * @internal
  */
 export function loadMoreDocumentHistory(
   instance: SanityInstance,
@@ -1268,7 +1268,7 @@ const boundRefetchHistory = bindActionByResource(
  * Reloads the latest history events from Content Lake while preserving any pagination cursor
  * already loaded.
  *
- * @public
+ * @internal
  */
 export function refetchDocumentHistory(
   instance: SanityInstance,

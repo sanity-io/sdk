@@ -3,7 +3,7 @@ import {type DocumentHandle} from '../config/sanityConfig'
 /**
  * Action discriminant in a document history timeline.
  *
- * @public
+ * @internal
  */
 export type DocumentHistoryAction =
   | 'created'
@@ -16,14 +16,14 @@ export type DocumentHistoryAction =
 /**
  * Which copy within a document group a history event occurred on.
  *
- * @public
+ * @internal
  */
 export type DocumentHistoryState = 'draft' | 'published' | 'version'
 
 /**
  * Resolved author metadata for a document history event.
  *
- * @public
+ * @internal
  */
 export interface DocumentHistoryAuthor {
   /** User ID of the actor, or empty string when unknown or system-initiated. */
@@ -37,7 +37,7 @@ export interface DocumentHistoryAuthor {
 /**
  * An event in a document's history timeline.
  *
- * @public
+ * @internal
  */
 export interface DocumentHistoryEvent {
   /** Deterministic identifier for deduplication and UI keys. */
@@ -59,7 +59,7 @@ export interface DocumentHistoryEvent {
 /**
  * Options for reading the history timeline of a document.
  *
- * @public
+ * @internal
  */
 export interface DocumentHistoryOptions<
   TDataset extends string = string,
@@ -76,7 +76,7 @@ export interface DocumentHistoryOptions<
 /**
  * Options for resolving a document's history timeline as a one-shot promise.
  *
- * @public
+ * @internal
  */
 export interface ResolveDocumentHistoryOptions<
   TDataset extends string = string,
