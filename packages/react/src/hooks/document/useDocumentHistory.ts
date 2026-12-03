@@ -62,8 +62,8 @@ export interface UseDocumentHistoryOptions<
 export interface UseDocumentHistoryResult {
   /**
    * History events ordered newest first, combining published milestones with live open
-   * draft or release version edits. Each event includes `action` and `state`
-   * (`'draft' | 'published' | 'version'`).
+   * draft or release version edits. Copy-scoped events (`created`, `edited`, `discarded`)
+   * include `state` (`'draft' | 'published' | 'version'`).
    */
   data: DocumentHistoryEvent[]
   /** True when older pages are available via `loadMore`. */
@@ -248,8 +248,8 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
  *
  * Combines Content Lake `/events` milestones with open draft and release version edit events
  * fetched automatically from `/transactions`, updates them live as edits arrive, and resolves
- * author profiles in batches. Each {@link DocumentHistoryEvent} includes `action` and `state`
- * (`'draft' | 'published' | 'version'`).
+ * author profiles in batches. Copy-scoped events (`created`, `edited`, `discarded`) include
+ * `state` (`'draft' | 'published' | 'version'`).
  *
  * Suspends until the initial timeline has loaded. Changing the document, release perspective,
  * or `limit` runs inside a React transition so previously loaded events remain visible with
@@ -274,8 +274,9 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
  *       <ul>
  *         {events.map((event) => (
  *           <li key={event.id}>
- *             {event.action} ({event.state}) — {event.author.name ?? event.author.id} —{' '}
- *             {event.timestamp}
+ *             {event.action}
+ *             {'state' in event ? ` (${event.state})` : ''} — {event.author.name ?? event.author.id}{' '}
+ *             — {event.timestamp}
  *           </li>
  *         ))}
  *       </ul>

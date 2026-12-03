@@ -37,18 +37,45 @@ const BOOK_B = {documentId: 'book-b', documentType: 'book'}
 
 function makeEvent(
   id: string,
+  action?: 'published' | 'unpublished' | 'deleted',
+  overrides?: Partial<Pick<DocumentHistoryEvent, 'contributors'>>,
+): DocumentHistoryEvent
+function makeEvent(
+  id: string,
+  action: 'created' | 'edited',
+  state: DocumentHistoryState,
+  overrides?: Partial<Pick<DocumentHistoryEvent, 'contributors'>> & {releaseId?: string},
+): DocumentHistoryEvent
+function makeEvent(
+  id: string,
+  action: 'discarded',
+  state: 'draft' | 'version',
+  overrides?: Partial<Pick<DocumentHistoryEvent, 'contributors'>> & {releaseId?: string},
+): DocumentHistoryEvent
+function makeEvent(
+  id: string,
   action: DocumentHistoryEvent['action'] = 'published',
-  state: DocumentHistoryState = 'published',
-  overrides?: Partial<DocumentHistoryEvent>,
+  stateOrOverrides?:
+    | DocumentHistoryState
+    | (Partial<Pick<DocumentHistoryEvent, 'contributors'>> & {releaseId?: string}),
+  overrides?: Partial<Pick<DocumentHistoryEvent, 'contributors'>> & {releaseId?: string},
 ): DocumentHistoryEvent {
-  return {
+  const base = {
     id,
-    action,
-    state,
     timestamp: '2026-12-01T19:50:06Z',
     author: {id: 'p3q7gJsGh', name: 'Maya Lin', avatarUrl: 'https://cdn.example.com/maya.png'},
-    ...overrides,
   }
+  if (action === 'created' || action === 'edited') {
+    return {...base, action, state: stateOrOverrides as DocumentHistoryState, ...overrides}
+  }
+  if (action === 'discarded') {
+    return {...base, action, state: stateOrOverrides as 'draft' | 'version', ...overrides}
+  }
+  const extra = typeof stateOrOverrides === 'object' ? stateOrOverrides : overrides
+  if (action === 'deleted') {
+    return {...base, action, ...(extra?.contributors ? {contributors: extra.contributors} : {})}
+  }
+  return {...base, action, ...extra}
 }
 
 function setupMockSources({
@@ -111,7 +138,11 @@ function HistoryHarness({options}: {options: UseDocumentHistoryOptions}) {
   const {data, hasMore, isPending, error, loadMore, refetch} = useDocumentHistory(options)
   return (
     <div>
-      <span data-testid="ids">{data.map((e) => `${e.action}:${e.state}:${e.id}`).join(',')}</span>
+      <span data-testid="ids">
+        {data
+          .map((e) => ('state' in e ? `${e.action}:${e.state}:${e.id}` : `${e.action}:${e.id}`))
+          .join(',')}
+      </span>
       <span data-testid="authors">{data.map((e) => e.author.name ?? e.author.id).join(',')}</span>
       <span data-testid="contributors">
         {data.map((e) => (e.contributors ?? []).map((c) => c.name ?? c.id).join('+')).join(',')}
@@ -180,14 +211,14 @@ describe('useDocumentHistory', () => {
       loaded = [
         makeEvent('draft-edit-1', 'edited', 'draft', {contributors: [maya, alex]}),
         makeEvent('draft-create-1', 'created', 'draft'),
-        makeEvent('pub-1', 'published', 'published'),
+        makeEvent('pub-1', 'published'),
       ]
       changed$.next()
       resolveLoad(loaded)
     })
 
     expect(screen.getByTestId('ids')).toHaveTextContent(
-      'edited:draft:draft-edit-1,created:draft:draft-create-1,published:published:pub-1',
+      'edited:draft:draft-edit-1,created:draft:draft-create-1,published:pub-1',
     )
     expect(screen.getByTestId('authors')).toHaveTextContent('Maya Lin,Maya Lin,Maya Lin')
     expect(screen.getByTestId('contributors')).toHaveTextContent('Maya Lin+Alex Rivera,,')
@@ -215,7 +246,7 @@ describe('useDocumentHistory', () => {
   })
 
   it('does not transition when switching between drafts and published perspectives, but transitions for release perspectives', async () => {
-    const baseEvents = [makeEvent('pub-a', 'published', 'published')]
+    const baseEvents = [makeEvent('pub-a', 'published')]
     let releaseEvents: DocumentHistoryEvent[] | undefined
     const changed$ = new Subject<void>()
     let resolveRelease!: (events: DocumentHistoryEvent[]) => void
@@ -248,7 +279,7 @@ describe('useDocumentHistory', () => {
       </Wrapper>,
     )
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
     expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
     expect(resolveDocumentHistory).not.toHaveBeenCalled()
 
@@ -258,7 +289,7 @@ describe('useDocumentHistory', () => {
       </Wrapper>,
     )
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
     expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
     expect(resolveDocumentHistory).not.toHaveBeenCalled()
 
@@ -268,7 +299,7 @@ describe('useDocumentHistory', () => {
       </Wrapper>,
     )
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
     expect(screen.getByTestId('is-pending')).toHaveTextContent('true')
     expect(resolveDocumentHistory).toHaveBeenCalledTimes(1)
     expect(resolveDocumentHistory).toHaveBeenCalledWith(
@@ -314,7 +345,7 @@ describe('useDocumentHistory', () => {
       </Wrapper>,
     )
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
 
     rerender(
       <Wrapper>
@@ -322,7 +353,7 @@ describe('useDocumentHistory', () => {
       </Wrapper>,
     )
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
     expect(screen.getByTestId('is-pending')).toHaveTextContent('true')
 
     await act(async () => {
@@ -332,7 +363,7 @@ describe('useDocumentHistory', () => {
       resolveDocB(bEvents)
     })
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-b')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-b')
     expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
   })
 

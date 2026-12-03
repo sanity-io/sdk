@@ -29,10 +29,13 @@ describe('useDocumentHistory types', () => {
 
     type Result = ReturnType<typeof useDocumentHistory<'production', 'proj-1'>>
     type ReexportedDocumentHistoryState = import('../../_exports/_internal').DocumentHistoryState
+    type CreatedEvent = Extract<Result['data'][number], {action: 'created'}>
+    type DiscardedEvent = Extract<Result['data'][number], {action: 'discarded'}>
     expectTypeOf<Result>().toEqualTypeOf<UseDocumentHistoryResult>()
     expectTypeOf<Result['data']>().toEqualTypeOf<DocumentHistoryEvent[]>()
     expectTypeOf<ReexportedDocumentHistoryState>().toEqualTypeOf<DocumentHistoryState>()
-    expectTypeOf<Result['data'][number]['state']>().toEqualTypeOf<ReexportedDocumentHistoryState>()
+    expectTypeOf<CreatedEvent['state']>().toEqualTypeOf<ReexportedDocumentHistoryState>()
+    expectTypeOf<DiscardedEvent['state']>().toEqualTypeOf<'draft' | 'version'>()
     expectTypeOf<Result['loadMore']>().toEqualTypeOf<() => void>()
     expectTypeOf<Result['refetch']>().toEqualTypeOf<() => Promise<void>>()
   })
