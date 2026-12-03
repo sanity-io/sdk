@@ -86,8 +86,22 @@ describe('historyOptions', () => {
       expect(resolved.limit).toBe(20)
     })
 
-    it('uses published mode when perspective is published or liveEdit is true', () => {
-      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
+    it('unifies published and draft queries even when perspective is published or raw', () => {
+      const instance = makeInstance({
+        projectId: 'p1',
+        dataset: 'prod',
+        perspective: 'published',
+      })
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'book-1',
+          documentType: 'book',
+        }),
+      ).toMatchObject({
+        mode: 'drafts',
+        targetDocumentIds: ['book-1', 'drafts.book-1'],
+      })
 
       expect(
         resolveDocumentHistoryRequest(instance, {
@@ -96,9 +110,24 @@ describe('historyOptions', () => {
           perspective: 'published',
         }),
       ).toMatchObject({
-        mode: 'published',
-        targetDocumentIds: ['book-1'],
+        mode: 'drafts',
+        targetDocumentIds: ['book-1', 'drafts.book-1'],
       })
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'book-1',
+          documentType: 'book',
+          perspective: 'raw',
+        }),
+      ).toMatchObject({
+        mode: 'drafts',
+        targetDocumentIds: ['book-1', 'drafts.book-1'],
+      })
+    })
+
+    it('uses liveEdit mode querying only publishedId when liveEdit is true', () => {
+      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
 
       expect(
         resolveDocumentHistoryRequest(instance, {
@@ -107,7 +136,7 @@ describe('historyOptions', () => {
           liveEdit: true,
         }),
       ).toMatchObject({
-        mode: 'published',
+        mode: 'liveEdit',
         targetDocumentIds: ['book-1'],
       })
     })
@@ -132,11 +161,11 @@ describe('historyOptions', () => {
       })
     })
 
-    it('isolates standalone versions.* IDs (releases or content variants) when perspective is omitted', () => {
+    it('isolates standalone versions.* IDs when perspective and ambient release are omitted', () => {
       const instance = makeInstance({
         projectId: 'p1',
         dataset: 'prod',
-        perspective: {releaseName: 'ambient'},
+        perspective: 'published',
       })
       const resolved = resolveDocumentHistoryRequest(instance, {
         documentId: 'versions.6jcXGpLSqfVvqzVC.book-1',
@@ -149,6 +178,27 @@ describe('historyOptions', () => {
       expect(resolved.targetDocumentIds).toEqual(['versions.6jcXGpLSqfVvqzVC.book-1'])
     })
 
+    it('uses ambient release perspective over standalone version IDs when instance has a release perspective', () => {
+      const instance = makeInstance({
+        projectId: 'p1',
+        dataset: 'prod',
+        perspective: {releaseName: 'ambient'},
+      })
+      const resolved = resolveDocumentHistoryRequest(instance, {
+        documentId: 'versions.6jcXGpLSqfVvqzVC.book-1',
+        documentType: 'book',
+      })
+
+      expect(resolved.mode).toBe('release')
+      expect(resolved.releaseName).toBe('ambient')
+      expect(resolved.versionId).toBe('versions.ambient.book-1')
+      expect(resolved.targetDocumentIds).toEqual([
+        'versions.ambient.book-1',
+        'book-1',
+        'drafts.book-1',
+      ])
+    })
+
     it('honors explicit perspective overrides even when documentId is a version ID', () => {
       const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
 
@@ -159,8 +209,8 @@ describe('historyOptions', () => {
           perspective: 'published',
         }),
       ).toMatchObject({
-        mode: 'published',
-        targetDocumentIds: ['book-1'],
+        mode: 'drafts',
+        targetDocumentIds: ['book-1', 'drafts.book-1'],
       })
 
       expect(
@@ -188,7 +238,7 @@ describe('historyOptions', () => {
       })
     })
 
-    it('inherits instance perspective when handle omits perspective', () => {
+    it('inherits instance release perspective when handle omits perspective', () => {
       const instance = makeInstance({
         projectId: 'p1',
         dataset: 'prod',
@@ -203,7 +253,7 @@ describe('historyOptions', () => {
       expect(resolved.releaseName).toBe('summer')
     })
 
-    it('forces published mode for Canvas resources and drops release perspectives', () => {
+    it('forces liveEdit mode for Canvas resources and drops release perspectives', () => {
       const instance = makeInstance({resource: {canvasId: 'canvas-1'}})
       const resolved = resolveDocumentHistoryRequest(instance, {
         documentId: 'doc-1',
@@ -211,8 +261,33 @@ describe('historyOptions', () => {
         perspective: {releaseName: 'r1'},
       })
 
-      expect(resolved.mode).toBe('published')
+      expect(resolved.mode).toBe('liveEdit')
       expect(resolved.targetDocumentIds).toEqual(['doc-1'])
+    })
+
+    it('uses liveEdit mode for non-asset Media Library types and drafts mode for sanity.asset', () => {
+      const instance = makeInstance({resource: {mediaLibraryId: 'ml-1'}})
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'aspect-1',
+          documentType: 'sanity.asset.aspect',
+        }),
+      ).toMatchObject({
+        mode: 'liveEdit',
+        targetDocumentIds: ['aspect-1'],
+      })
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'asset-1',
+          documentType: 'sanity.asset',
+          perspective: {releaseName: 'r1'},
+        }),
+      ).toMatchObject({
+        mode: 'drafts',
+        targetDocumentIds: ['asset-1', 'drafts.asset-1'],
+      })
     })
   })
 })

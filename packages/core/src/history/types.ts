@@ -1,18 +1,24 @@
 import {type DocumentHandle} from '../config/sanityConfig'
 
 /**
- * Milestone action discriminant in a document history timeline.
+ * Action discriminant in a document history timeline.
  *
  * @public
  */
 export type DocumentHistoryAction =
-  | 'draft'
   | 'created'
   | 'edited'
   | 'published'
   | 'unpublished'
   | 'discarded'
   | 'deleted'
+
+/**
+ * Which copy within a document group a history event occurred on.
+ *
+ * @public
+ */
+export type DocumentHistoryState = 'draft' | 'published' | 'version'
 
 /**
  * Resolved author metadata for a document history event.
@@ -29,19 +35,23 @@ export interface DocumentHistoryAuthor {
 }
 
 /**
- * A milestone event in a document's history timeline.
+ * An event in a document's history timeline.
  *
  * @public
  */
 export interface DocumentHistoryEvent {
   /** Deterministic identifier for deduplication and UI keys. */
   id: string
-  /** Milestone action that occurred on the document. */
+  /** Action that occurred on the document. */
   action: DocumentHistoryAction
-  /** ISO-8601 timestamp when the milestone occurred. */
+  /** Copy within the document group where this event occurred. */
+  state: DocumentHistoryState
+  /** ISO-8601 timestamp when the event occurred. */
   timestamp: string
-  /** Resolved actor who performed the milestone. */
+  /** Resolved actor who performed the event (latest contributor for grouped edits). */
   author: DocumentHistoryAuthor
+  /** Distinct resolved contributors when multiple authors or transactions contributed. */
+  contributors?: DocumentHistoryAuthor[]
   /** Release name (`release.name`) when the event belongs to a content release. */
   releaseId?: string
 }

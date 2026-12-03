@@ -1,5 +1,10 @@
 import {type SanityClient} from '@sanity/client'
-import {map, type Observable} from 'rxjs'
+import {
+  type MendozaEffectPair,
+  type MendozaPatch,
+  type TransactionLogEventWithEffects,
+} from '@sanity/types'
+import {EMPTY, expand, map, type Observable, reduce} from 'rxjs'
 
 /**
  * API version used for Content Lake History API requests.
@@ -7,6 +12,8 @@ import {map, type Observable} from 'rxjs'
  * @internal
  */
 export const HISTORY_API_VERSION = 'v2025-05-06'
+
+const TRANSACTIONS_PAGE_SIZE = 50
 
 interface RawDocumentHistoryBaseEvent {
   author: string
@@ -64,6 +71,162 @@ export type RawDocumentHistoryEvent =
 interface HistoryEventsApiResponse {
   events?: Record<string, RawDocumentHistoryEvent[] | undefined>
   nextCursor?: string
+}
+
+interface TransactionPage {
+  entries: TransactionLogEventWithEffects[]
+  rawCount: number
+  lastRawId?: string
+  fromCursor?: string
+}
+
+function isMendozaNull(patch: MendozaPatch | undefined): boolean {
+  return Array.isArray(patch) && patch[0] === 0 && patch[1] === null
+}
+
+/**
+ * Classifies a Mendoza effect pair for a document within a transaction.
+ *
+ * @internal
+ */
+export function getEffectState(
+  effect?: MendozaEffectPair,
+): 'noop' | 'deleted' | 'modified' | 'created' {
+  if (!effect) return 'noop'
+  if (isMendozaNull(effect.apply)) return 'deleted'
+  if (isMendozaNull(effect.revert)) return 'created'
+  return 'modified'
+}
+
+function formatStreamError(errorValue: unknown): string {
+  if (typeof errorValue === 'string' && errorValue) return errorValue
+  if (typeof errorValue === 'object' && errorValue !== null) {
+    const {description, message} = errorValue as {description?: unknown; message?: unknown}
+    if (typeof description === 'string' && description) return description
+    if (typeof message === 'string' && message) return message
+  }
+  return 'History transactions request failed.'
+}
+
+function parseTransactionRecord(value: unknown): TransactionLogEventWithEffects {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('Unexpected history transaction log entry.')
+  }
+  if ('error' in value) {
+    throw new Error(formatStreamError((value as {error: unknown}).error))
+  }
+  return value as TransactionLogEventWithEffects
+}
+
+function parseTransactionsResponse(raw: unknown): TransactionLogEventWithEffects[] {
+  if (raw === null || raw === undefined || raw === '') return []
+  if (typeof raw === 'string') {
+    const entries: TransactionLogEventWithEffects[] = []
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      entries.push(parseTransactionRecord(JSON.parse(trimmed)))
+    }
+    return entries
+  }
+  return [parseTransactionRecord(raw)]
+}
+
+function fetchTransactionPage(
+  client: SanityClient,
+  {
+    targetDocumentId,
+    fromCursor,
+    toTransaction,
+    skipFrom,
+  }: {
+    targetDocumentId: string
+    fromCursor?: string
+    toTransaction?: string
+    skipFrom: boolean
+  },
+): Observable<TransactionPage> {
+  const query: Record<string, string> = {
+    excludeContent: 'true',
+    excludeMutations: 'true',
+    includeIdentifiedDocumentsOnly: 'true',
+    effectFormat: 'mendoza',
+    limit: String(TRANSACTIONS_PAGE_SIZE),
+    ...(fromCursor ? {fromTransaction: fromCursor} : {}),
+    ...(toTransaction ? {toTransaction} : {}),
+  }
+
+  return client.observable
+    .request<unknown>({
+      url: client.getDataUrl('history', `transactions/${encodeURIComponent(targetDocumentId)}`),
+      query,
+      tag: 'history.transactions',
+    })
+    .pipe(
+      map((response): TransactionPage => {
+        const rawEntries = parseTransactionsResponse(response)
+        const lastRawId = rawEntries.at(-1)?.id
+        const entries =
+          skipFrom && fromCursor
+            ? rawEntries.filter((entry) => entry.id !== fromCursor)
+            : rawEntries
+        return {
+          entries,
+          rawCount: rawEntries.length,
+          lastRawId,
+          fromCursor,
+        }
+      }),
+    )
+}
+
+/**
+ * Fetches forward-paginated Mendoza-effect transaction logs for a single document from Content Lake
+ * `/history/transactions/<id>`, stitching 50-item NDJSON pages into a single chronological list.
+ *
+ * @internal
+ */
+export function fetchDocumentTransactions(
+  client: SanityClient,
+  {
+    targetDocumentId,
+    fromTransaction,
+    toTransaction,
+    skipFromCursor = false,
+  }: {
+    targetDocumentId: string
+    fromTransaction?: string
+    toTransaction?: string
+    skipFromCursor?: boolean
+  },
+): Observable<TransactionLogEventWithEffects[]> {
+  return fetchTransactionPage(client, {
+    targetDocumentId,
+    fromCursor: fromTransaction,
+    toTransaction,
+    skipFrom: skipFromCursor,
+  }).pipe(
+    expand((page) => {
+      if (
+        page.rawCount < TRANSACTIONS_PAGE_SIZE ||
+        !page.lastRawId ||
+        page.lastRawId === page.fromCursor ||
+        (toTransaction && page.lastRawId === toTransaction)
+      ) {
+        return EMPTY
+      }
+      return fetchTransactionPage(client, {
+        targetDocumentId,
+        fromCursor: page.lastRawId,
+        toTransaction,
+        skipFrom: true,
+      })
+    }),
+    reduce(
+      (all, page) => (page.entries.length > 0 ? all.concat(page.entries) : all),
+      [] as TransactionLogEventWithEffects[],
+    ),
+  )
 }
 
 /**

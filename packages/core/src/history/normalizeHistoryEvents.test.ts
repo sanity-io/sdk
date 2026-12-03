@@ -1,3 +1,4 @@
+import {type TransactionLogEventWithEffects} from '@sanity/types'
 import {describe, expect, it} from 'vitest'
 
 import {type RawDocumentHistoryEvent} from './historyClient'
@@ -10,12 +11,35 @@ const MAYA: DocumentHistoryAuthor = {
   avatarUrl: 'https://cdn.example.com/maya.png',
 }
 
+const ALEX: DocumentHistoryAuthor = {
+  id: 'pAlex123',
+  name: 'Alex Rivera',
+}
+
 const AUTHORS: Record<string, DocumentHistoryAuthor> = {
   [MAYA.id]: MAYA,
+  [ALEX.id]: ALEX,
+}
+
+function makeModifiedTx(
+  id: string,
+  targetDocumentId: string,
+  timestamp: string,
+  author: string = MAYA.id,
+): TransactionLogEventWithEffects {
+  return {
+    id,
+    author,
+    timestamp,
+    documentIDs: [targetDocumentId],
+    effects: {
+      [targetDocumentId]: {apply: [1, 'title', 'New'], revert: [1, 'title', 'Old']},
+    },
+  }
 }
 
 describe('normalizeHistoryEvents', () => {
-  it('produces an open draft milestone and deduplicated published milestone in drafts mode without empty releaseId', () => {
+  it('preserves all createDocumentVersion events as created, deduplicates shared publish events, and synthesizes grouped open edits', () => {
     const rawByDocument: Record<string, RawDocumentHistoryEvent[]> = {
       'book-1': [
         {
@@ -28,6 +52,7 @@ describe('normalizeHistoryEvents', () => {
           versionId: 'drafts.book-1',
           versionRevisionId: 'c486',
           publishCause: 'document.publish',
+          contributors: [MAYA.id, ALEX.id],
         },
       ],
       'drafts.book-1': [
@@ -63,30 +88,74 @@ describe('normalizeHistoryEvents', () => {
       ],
     }
 
+    const openTransactions: Record<string, TransactionLogEventWithEffects[]> = {
+      'drafts.book-1': [
+        {
+          id: 'evt_draft_open',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:34:14Z',
+          documentIDs: ['drafts.book-1'],
+          effects: {
+            'drafts.book-1': {apply: [0, {_id: 'drafts.book-1'}], revert: [0, null]},
+          },
+        },
+        makeModifiedTx('tx-edit-1', 'drafts.book-1', '2026-12-01T20:35:00Z', ALEX.id),
+        makeModifiedTx('tx-edit-2', 'drafts.book-1', '2026-12-01T20:38:00Z', MAYA.id),
+        makeModifiedTx('tx-edit-3', 'drafts.book-1', '2026-12-01T20:50:00Z', ALEX.id),
+      ],
+    }
+
     const timeline = normalizeDocumentHistoryTimeline(rawByDocument, AUTHORS, {
       mode: 'drafts',
       publishedId: 'book-1',
       draftId: 'drafts.book-1',
+      openTransactions,
     })
 
     expect(timeline).toEqual([
       {
+        id: 'tx-edit-3',
+        action: 'edited',
+        state: 'draft',
+        timestamp: '2026-12-01T20:50:00Z',
+        author: ALEX,
+        contributors: [ALEX],
+      },
+      {
+        id: 'tx-edit-2',
+        action: 'edited',
+        state: 'draft',
+        timestamp: '2026-12-01T20:38:00Z',
+        author: MAYA,
+        contributors: [MAYA, ALEX],
+      },
+      {
         id: 'evt_draft_open',
-        action: 'draft',
+        action: 'created',
+        state: 'draft',
         timestamp: '2026-12-01T20:34:14Z',
         author: MAYA,
       },
       {
         id: 'evt_publish_1',
         action: 'published',
+        state: 'published',
         timestamp: '2026-12-01T19:50:06Z',
+        author: MAYA,
+        contributors: [MAYA, ALEX],
+      },
+      {
+        id: '7b3f',
+        action: 'created',
+        state: 'draft',
+        timestamp: '2026-12-01T19:41:12Z',
         author: MAYA,
       },
     ])
   })
 
-  it('returns release timeline with releaseId when version has events in release mode', () => {
-    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+  it('merges release version events and open edits with prior published history in release mode', () => {
+    const rawByDocument: Record<string, RawDocumentHistoryEvent[]> = {
       'versions.r5WVF9hmL.book-1': [
         {
           type: 'createDocumentVersion',
@@ -113,27 +182,49 @@ describe('normalizeHistoryEvents', () => {
       'drafts.book-1': [],
     }
 
-    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+    const timeline = normalizeDocumentHistoryTimeline(rawByDocument, AUTHORS, {
       mode: 'release',
       publishedId: 'book-1',
       draftId: 'drafts.book-1',
       versionId: 'versions.r5WVF9hmL.book-1',
       releaseName: 'r5WVF9hmL',
+      openTransactions: {
+        'versions.r5WVF9hmL.book-1': [
+          makeModifiedTx('tx-rel-edit', 'versions.r5WVF9hmL.book-1', '2026-12-01T20:40:00Z'),
+        ],
+      },
     })
 
     expect(timeline).toEqual([
       {
+        id: 'tx-rel-edit',
+        action: 'edited',
+        state: 'version',
+        releaseId: 'r5WVF9hmL',
+        timestamp: '2026-12-01T20:40:00Z',
+        author: MAYA,
+        contributors: [MAYA],
+      },
+      {
         id: 'evt_release_create',
         action: 'created',
+        state: 'version',
         releaseId: 'r5WVF9hmL',
         timestamp: '2026-12-01T20:35:08Z',
+        author: MAYA,
+      },
+      {
+        id: 'evt_publish_1',
+        action: 'published',
+        state: 'published',
+        timestamp: '2026-12-01T19:50:06Z',
         author: MAYA,
       },
     ])
   })
 
-  it('falls back to drafts timeline in release mode when version has no events', () => {
-    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+  it('falls back to drafts timeline (plus draft open edits) in release mode when version has no events', () => {
+    const rawByDocument: Record<string, RawDocumentHistoryEvent[]> = {
       'versions.r5WVF9hmL.book-1': [],
       'book-1': [
         {
@@ -146,29 +237,38 @@ describe('normalizeHistoryEvents', () => {
           publishCause: 'document.publish',
         },
       ],
-      'drafts.book-1': [],
+      'drafts.book-1': [
+        {
+          type: 'createDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:00:00Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'draft-1',
+        },
+      ],
     }
 
-    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+    const timeline = normalizeDocumentHistoryTimeline(rawByDocument, AUTHORS, {
       mode: 'release',
       publishedId: 'book-1',
       draftId: 'drafts.book-1',
       versionId: 'versions.r5WVF9hmL.book-1',
       releaseName: 'r5WVF9hmL',
+      openTransactions: {
+        'drafts.book-1': [makeModifiedTx('tx-draft-edit', 'drafts.book-1', '2026-12-01T20:02:00Z')],
+      },
     })
 
-    expect(timeline).toEqual([
-      {
-        id: 'evt_publish_1',
-        action: 'published',
-        timestamp: '2026-12-01T19:50:06Z',
-        author: MAYA,
-      },
+    expect(timeline.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
+      {id: 'tx-draft-edit', action: 'edited', state: 'draft'},
+      {id: 'draft-1', action: 'created', state: 'draft'},
+      {id: 'evt_publish_1', action: 'published', state: 'published'},
     ])
   })
 
-  it('folds createDocumentVersion into discarded and preserves unpublishDocument milestones', () => {
-    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+  it('preserves createDocumentVersion alongside discarded and deduplicates unpublishDocument', () => {
+    const rawByDocument: Record<string, RawDocumentHistoryEvent[]> = {
       'book-1': [
         {
           type: 'unpublishDocument',
@@ -207,20 +307,21 @@ describe('normalizeHistoryEvents', () => {
       ],
     }
 
-    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+    const timeline = normalizeDocumentHistoryTimeline(rawByDocument, AUTHORS, {
       mode: 'drafts',
       publishedId: 'book-1',
       draftId: 'drafts.book-1',
     })
 
-    expect(timeline.map((e) => ({id: e.id, action: e.action}))).toEqual([
-      {id: 'disc-1', action: 'discarded'},
-      {id: 'unpublish-unpub-1', action: 'unpublished'},
+    expect(timeline.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
+      {id: 'disc-1', action: 'discarded', state: 'draft'},
+      {id: 'create-2', action: 'created', state: 'draft'},
+      {id: 'unpublish-unpub-1', action: 'unpublished', state: 'published'},
     ])
   })
 
-  it('squashes consecutive same-author live-edit updates within 5 minutes in published mode', () => {
-    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+  it('squashes consecutive same-author live-edit updates within 5 minutes in liveEdit mode', () => {
+    const rawByDocument: Record<string, RawDocumentHistoryEvent[]> = {
       'book-1': [
         {
           type: 'updateLiveDocument',
@@ -246,20 +347,20 @@ describe('normalizeHistoryEvents', () => {
       ],
     }
 
-    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
-      mode: 'published',
+    const timeline = normalizeDocumentHistoryTimeline(rawByDocument, AUTHORS, {
+      mode: 'liveEdit',
       publishedId: 'book-1',
       draftId: 'drafts.book-1',
     })
 
-    expect(timeline.map((e) => ({id: e.id, action: e.action}))).toEqual([
-      {id: 'rev-3', action: 'edited'},
-      {id: 'rev-1', action: 'created'},
+    expect(timeline.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
+      {id: 'rev-3', action: 'edited', state: 'published'},
+      {id: 'rev-1', action: 'created', state: 'published'},
     ])
   })
 
-  it('does not show an open draft when a newer deleteDocumentGroup exists', () => {
-    const rawByVariant: Record<string, RawDocumentHistoryEvent[]> = {
+  it('preserves historical draft creations before a deleteDocumentGroup', () => {
+    const rawByDocument: Record<string, RawDocumentHistoryEvent[]> = {
       'book-1': [
         {
           type: 'deleteDocumentGroup',
@@ -280,17 +381,20 @@ describe('normalizeHistoryEvents', () => {
       ],
     }
 
-    const timeline = normalizeDocumentHistoryTimeline(rawByVariant, AUTHORS, {
+    const timeline = normalizeDocumentHistoryTimeline(rawByDocument, AUTHORS, {
       mode: 'drafts',
       publishedId: 'book-1',
       draftId: 'drafts.book-1',
     })
 
-    expect(timeline.map((e) => e.action)).toEqual(['deleted'])
+    expect(timeline.map((e) => ({action: e.action, state: e.state}))).toEqual([
+      {action: 'deleted', state: 'published'},
+      {action: 'created', state: 'draft'},
+    ])
   })
 
   it('handles standalone version mode for content variant drafts, published variants, and releases without base fallback', () => {
-    // 1. Open variant draft: empty releaseId -> action 'draft', no fabricated releaseId
+    // 1. Open content variant draft: documentId !== versionId and empty releaseId -> state 'draft'
     const variantDraftTimeline = normalizeDocumentHistoryTimeline(
       {
         'versions.6jcXGpLSqfVvqzVC.book-1': [
@@ -320,13 +424,31 @@ describe('normalizeHistoryEvents', () => {
         publishedId: 'book-1',
         draftId: 'drafts.book-1',
         versionId: 'versions.6jcXGpLSqfVvqzVC.book-1',
+        openTransactions: {
+          'versions.6jcXGpLSqfVvqzVC.book-1': [
+            makeModifiedTx(
+              'tx-var-edit',
+              'versions.6jcXGpLSqfVvqzVC.book-1',
+              '2026-12-03T02:38:00Z',
+            ),
+          ],
+        },
       },
     )
 
     expect(variantDraftTimeline).toEqual([
       {
+        id: 'tx-var-edit',
+        action: 'edited',
+        state: 'draft',
+        timestamp: '2026-12-03T02:38:00Z',
+        author: MAYA,
+        contributors: [MAYA],
+      },
+      {
         id: 'rVFR38',
-        action: 'draft',
+        action: 'created',
+        state: 'draft',
         timestamp: '2026-12-03T02:36:55Z',
         author: MAYA,
       },
@@ -356,7 +478,7 @@ describe('normalizeHistoryEvents', () => {
     )
     expect(emptyVariantTimeline).toEqual([])
 
-    // 3. Published variant with consecutive live edits squashes within 5 minutes and adds no fake releaseId
+    // 3. Published variant with consecutive live edits gets state 'published' and no fake releaseId
     const publishedVariantTimeline = normalizeDocumentHistoryTimeline(
       {
         'versions.zthJbPD6qUVgqGqk.book-1': [
@@ -388,12 +510,13 @@ describe('normalizeHistoryEvents', () => {
       {
         id: 'vpub-3',
         action: 'edited',
+        state: 'published',
         timestamp: '2026-12-03T03:04:00Z',
         author: MAYA,
       },
     ])
 
-    // 4. Real release version in version mode preserves server releaseId and action 'created'
+    // 4. Real release version in version mode preserves server releaseId and state 'version'
     const releaseVersionTimeline = normalizeDocumentHistoryTimeline(
       {
         'versions.r5WVF9hmL.book-1': [
@@ -414,12 +537,27 @@ describe('normalizeHistoryEvents', () => {
         publishedId: 'book-1',
         draftId: 'drafts.book-1',
         versionId: 'versions.r5WVF9hmL.book-1',
+        openTransactions: {
+          'versions.r5WVF9hmL.book-1': [
+            makeModifiedTx('tx-rel-1', 'versions.r5WVF9hmL.book-1', '2026-12-01T20:36:00Z'),
+          ],
+        },
       },
     )
     expect(releaseVersionTimeline).toEqual([
       {
+        id: 'tx-rel-1',
+        action: 'edited',
+        state: 'version',
+        releaseId: 'r5WVF9hmL',
+        timestamp: '2026-12-01T20:36:00Z',
+        author: MAYA,
+        contributors: [MAYA],
+      },
+      {
         id: 'rel-1',
         action: 'created',
+        state: 'version',
         releaseId: 'r5WVF9hmL',
         timestamp: '2026-12-01T20:35:08Z',
         author: MAYA,

@@ -1,22 +1,33 @@
+import {type TransactionLogEventWithEffects} from '@sanity/types'
+
 import {toResolvedAuthor} from './historyAuthors'
-import {type RawDocumentHistoryEvent} from './historyClient'
+import {getEffectState, type RawDocumentHistoryEvent} from './historyClient'
 import {type DocumentHistoryMode} from './historyOptions'
 import {
   type DocumentHistoryAction,
   type DocumentHistoryAuthor,
   type DocumentHistoryEvent,
+  type DocumentHistoryState,
 } from './types'
 
 const MERGE_WINDOW_MS = 5 * 60 * 1000
 
+type StreamRole = 'published' | 'draft' | 'version'
+
+interface StreamPosition {
+  stream: StreamRole
+  index: number
+}
+
+const streamPositionMap = new WeakMap<DocumentHistoryEvent, StreamPosition>()
+
 const ACTION_SORT_RANK: Record<DocumentHistoryAction, number> = {
-  draft: 0,
-  deleted: 1,
-  unpublished: 2,
-  published: 3,
-  discarded: 4,
-  edited: 5,
-  created: 6,
+  deleted: 0,
+  unpublished: 1,
+  published: 2,
+  discarded: 3,
+  edited: 4,
+  created: 5,
 }
 
 type RawEventFieldResolver<TType extends RawDocumentHistoryEvent['type']> = (
@@ -50,7 +61,7 @@ const CANONICAL_ID_RESOLVERS: {
   deleteDocumentGroup: (ev) => `deleted-${ev.timestamp || 'unknown'}`,
 }
 
-const RAW_TO_DEFAULT_ACTION: Record<RawDocumentHistoryEvent['type'], DocumentHistoryAction> = {
+const RAW_TO_ACTION: Record<RawDocumentHistoryEvent['type'], DocumentHistoryAction> = {
   publishDocumentVersion: 'published',
   deleteDocumentVersion: 'discarded',
   unpublishDocument: 'unpublished',
@@ -68,14 +79,7 @@ function isWithinMergeWindow(timestampA: string, timestampB: string): boolean {
   return Math.abs(Date.parse(timestampA) - Date.parse(timestampB)) < MERGE_WINDOW_MS
 }
 
-/**
- * Computes a deterministic deduplication key for a raw Content Lake history event.
- * Matches `publishDocumentVersion` on `revisionId` and `createDocumentVersion` on
- * `versionRevisionId`.
- *
- * @internal
- */
-export function getRawEventKey(event: RawDocumentHistoryEvent): string {
+function getRawEventKey(event: RawDocumentHistoryEvent): string {
   const resolver = RAW_EVENT_KEY_RESOLVERS[event.type] as (ev: RawDocumentHistoryEvent) => string
   return resolver(event)
 }
@@ -128,138 +132,60 @@ export function mergeRawDocumentEvents(
   )
 }
 
-function isLifecycleClose(event: RawDocumentHistoryEvent): boolean {
-  return event.type === 'publishDocumentVersion' || event.type === 'deleteDocumentVersion'
+function resolveVersionCopyState(
+  documentId: string,
+  versionId: string,
+  releaseId: string | undefined,
+): DocumentHistoryState {
+  if (nonEmpty(releaseId) !== undefined) return 'version'
+  return documentId !== versionId ? 'draft' : 'version'
 }
 
-function isLifecycleBoundary(event: RawDocumentHistoryEvent): boolean {
-  return (
-    isLifecycleClose(event) ||
-    event.type === 'unpublishDocument' ||
-    event.type === 'deleteDocumentGroup'
-  )
-}
-
-function findConsumedCreationIndices(rawEvents: readonly RawDocumentHistoryEvent[]): Set<number> {
-  const consumed = new Set<number>()
-  for (let i = 0; i < rawEvents.length; i++) {
-    if (!isLifecycleClose(rawEvents[i]!)) continue
-    for (let j = i + 1; j < rawEvents.length; j++) {
-      const older = rawEvents[j]!
-      if (older.type === 'createDocumentVersion') {
-        consumed.add(j)
-        break
-      }
-      if (isLifecycleBoundary(older)) {
-        break
-      }
-    }
-  }
-  return consumed
-}
-
-function toMilestone(
+function resolveEventState(
   event: RawDocumentHistoryEvent,
-  action: DocumentHistoryAction,
+  role: StreamRole,
+  releaseName?: string,
+): DocumentHistoryState {
+  if (event.type === 'createDocumentVersion' || event.type === 'deleteDocumentVersion') {
+    if (role === 'version') {
+      if (releaseName !== undefined) return 'version'
+      return resolveVersionCopyState(event.documentId, event.versionId, event.releaseId)
+    }
+    return nonEmpty(event.releaseId) !== undefined ? 'version' : 'draft'
+  }
+  return 'published'
+}
+
+function resolveContributors(
+  authorIds: readonly string[],
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+): DocumentHistoryAuthor[] | undefined {
+  const uniqueIds = Array.from(new Set(authorIds.filter(Boolean)))
+  return uniqueIds.length > 0 ? uniqueIds.map((id) => toResolvedAuthor(id, authors)) : undefined
+}
+
+function toHistoryEvent(
+  event: RawDocumentHistoryEvent,
+  role: StreamRole,
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
   fallbackReleaseId?: string,
 ): DocumentHistoryEvent {
   const rawReleaseId = 'releaseId' in event ? nonEmpty(event.releaseId) : undefined
   const releaseId = rawReleaseId ?? nonEmpty(fallbackReleaseId)
+  const contributors =
+    event.type === 'publishDocumentVersion' && event.contributors?.length
+      ? resolveContributors(event.contributors, authors)
+      : undefined
+
   return {
     id: getCanonicalEventId(event),
-    action,
+    action: RAW_TO_ACTION[event.type],
+    state: resolveEventState(event, role, fallbackReleaseId),
     timestamp: event.timestamp,
     author: toResolvedAuthor(event.author, authors),
+    ...(contributors !== undefined ? {contributors} : {}),
     ...(releaseId !== undefined ? {releaseId} : {}),
   }
-}
-
-function getLatestDeleteGroupMs(rawEvents: readonly RawDocumentHistoryEvent[]): number | undefined {
-  for (const ev of rawEvents) {
-    if (ev.type === 'deleteDocumentGroup') {
-      const parsed = Date.parse(ev.timestamp)
-      if (!Number.isNaN(parsed)) return parsed
-    }
-  }
-  return undefined
-}
-
-function isBeforeDeleteGroup(timestamp: string, deletedAtMs: number | undefined): boolean {
-  if (deletedAtMs === undefined) return false
-  const evMs = Date.parse(timestamp)
-  return !Number.isNaN(evMs) && evMs <= deletedAtMs
-}
-
-function mapCreateVersionEvent(
-  ev: Extract<RawDocumentHistoryEvent, {type: 'createDocumentVersion'}>,
-  {
-    isVersion,
-    releaseName,
-    deletedAtMs,
-    seenLifecycleClose,
-    authors,
-  }: {
-    isVersion: boolean
-    releaseName?: string
-    deletedAtMs?: number
-    seenLifecycleClose: boolean
-    authors: Readonly<Record<string, DocumentHistoryAuthor>>
-  },
-): DocumentHistoryEvent | undefined {
-  if (isVersion && (releaseName !== undefined || nonEmpty(ev.releaseId) !== undefined)) {
-    return toMilestone(ev, 'created', authors, releaseName)
-  }
-  if (isBeforeDeleteGroup(ev.timestamp, deletedAtMs)) {
-    return undefined
-  }
-  return toMilestone(ev, seenLifecycleClose ? 'created' : 'draft', authors)
-}
-
-function normalizeVersionStream(
-  rawEvents: readonly RawDocumentHistoryEvent[],
-  {
-    isVersion,
-    releaseName,
-    deletedAtMs,
-    authors,
-  }: {
-    isVersion: boolean
-    releaseName?: string
-    deletedAtMs?: number
-    authors: Readonly<Record<string, DocumentHistoryAuthor>>
-  },
-): DocumentHistoryEvent[] {
-  const consumed = findConsumedCreationIndices(rawEvents)
-  const result: DocumentHistoryEvent[] = []
-  let seenLifecycleClose = false
-
-  for (let i = 0; i < rawEvents.length; i++) {
-    const ev = rawEvents[i]!
-    const closedBefore = seenLifecycleClose
-    if (isLifecycleClose(ev)) seenLifecycleClose = true
-    if (consumed.has(i)) continue
-
-    const milestone =
-      ev.type === 'createDocumentVersion'
-        ? mapCreateVersionEvent(ev, {
-            isVersion,
-            releaseName,
-            deletedAtMs,
-            seenLifecycleClose: closedBefore,
-            authors,
-          })
-        : toMilestone(
-            ev,
-            RAW_TO_DEFAULT_ACTION[ev.type],
-            authors,
-            isVersion ? releaseName : undefined,
-          )
-
-    if (milestone) result.push(milestone)
-  }
-
-  return squashConsecutiveEdits(result)
 }
 
 function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
@@ -280,20 +206,126 @@ function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistory
   return result
 }
 
-function normalizePublishedStream(
+function normalizeStream(
   rawEvents: readonly RawDocumentHistoryEvent[],
+  role: StreamRole,
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+  fallbackReleaseId?: string,
 ): DocumentHistoryEvent[] {
-  const milestones = rawEvents.map((ev) => toMilestone(ev, RAW_TO_DEFAULT_ACTION[ev.type], authors))
-  return squashConsecutiveEdits(milestones)
+  const mapped = rawEvents.map((ev, index) => {
+    const event = toHistoryEvent(ev, role, authors, fallbackReleaseId)
+    streamPositionMap.set(event, {stream: role, index})
+    return event
+  })
+  return squashConsecutiveEdits(mapped)
+}
+
+function resolveOpenVersionEditState(
+  newestEvent: RawDocumentHistoryEvent | undefined,
+): DocumentHistoryState {
+  if (
+    newestEvent &&
+    (newestEvent.type === 'createDocumentVersion' || newestEvent.type === 'unpublishDocument')
+  ) {
+    return resolveVersionCopyState(
+      newestEvent.documentId,
+      newestEvent.versionId,
+      newestEvent.releaseId,
+    )
+  }
+  return 'version'
+}
+
+function resolveOpenVersionReleaseId(
+  newestEvent: RawDocumentHistoryEvent | undefined,
+): string | undefined {
+  if (newestEvent && 'releaseId' in newestEvent) {
+    return nonEmpty(newestEvent.releaseId)
+  }
+  return undefined
+}
+
+function synthesizeOpenEditEvents(
+  transactions: readonly TransactionLogEventWithEffects[] | undefined,
+  {
+    targetDocumentId,
+    state,
+    authors,
+    releaseId,
+  }: {
+    targetDocumentId: string
+    state: DocumentHistoryState
+    authors: Readonly<Record<string, DocumentHistoryAuthor>>
+    releaseId?: string
+  },
+): DocumentHistoryEvent[] {
+  if (!transactions?.length) return []
+
+  const modified = [...transactions]
+    .reverse()
+    .filter((tx) => getEffectState(tx.effects?.[targetDocumentId]) === 'modified')
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+
+  if (modified.length === 0) return []
+
+  const groups: TransactionLogEventWithEffects[][] = []
+  for (const tx of modified) {
+    const currentGroup = groups.at(-1)
+    if (currentGroup && isWithinMergeWindow(currentGroup[0]!.timestamp, tx.timestamp)) {
+      currentGroup.push(tx)
+    } else {
+      groups.push([tx])
+    }
+  }
+
+  return groups.map((group) => {
+    const newest = group[0]!
+    const contributors = resolveContributors(
+      group.map((tx) => tx.author),
+      authors,
+    )
+    return {
+      id: newest.id,
+      action: 'edited',
+      state,
+      timestamp: newest.timestamp,
+      author: toResolvedAuthor(newest.author, authors),
+      ...(contributors !== undefined ? {contributors} : {}),
+      ...(releaseId !== undefined ? {releaseId} : {}),
+    }
+  })
 }
 
 function compareMilestones(a: DocumentHistoryEvent, b: DocumentHistoryEvent): number {
   const timeDiff = Date.parse(b.timestamp) - Date.parse(a.timestamp)
   if (timeDiff !== 0) return timeDiff
+  const posA = streamPositionMap.get(a)
+  const posB = streamPositionMap.get(b)
+  if (posA && posB && posA.stream === posB.stream && posA.index !== posB.index) {
+    return posA.index - posB.index
+  }
   const rankDiff = ACTION_SORT_RANK[a.action] - ACTION_SORT_RANK[b.action]
   if (rankDiff !== 0) return rankDiff
   return a.id.localeCompare(b.id)
+}
+
+function mergeDuplicateEvent(
+  existing: DocumentHistoryEvent,
+  incoming: DocumentHistoryEvent,
+): DocumentHistoryEvent {
+  const releaseId = existing.releaseId ?? incoming.releaseId
+  const contributors = existing.contributors ?? incoming.contributors
+  if (releaseId === existing.releaseId && contributors === existing.contributors) {
+    return existing
+  }
+  const merged: DocumentHistoryEvent = {
+    ...existing,
+    ...(releaseId !== undefined ? {releaseId} : {}),
+    ...(contributors !== undefined ? {contributors} : {}),
+  }
+  const pos = streamPositionMap.get(existing)
+  if (pos) streamPositionMap.set(merged, pos)
+  return merged
 }
 
 function mergeMilestones(
@@ -306,23 +338,20 @@ function mergeMilestones(
   }
   for (const event of secondary) {
     const existing = byId.get(event.id)
-    if (!existing) {
-      byId.set(event.id, event)
-      continue
-    }
-    if (!existing.releaseId && event.releaseId) {
-      byId.set(event.id, {...existing, releaseId: event.releaseId})
-    }
+    byId.set(event.id, existing ? mergeDuplicateEvent(existing, event) : event)
   }
   return Array.from(byId.values()).sort(compareMilestones)
 }
 
 /**
- * Translates raw per-document `/events/documents` responses into a single clean milestone timeline
- * for a document, hiding storage IDs, folding completed draft/version creations into their
- * closing milestone, marking an active unpublished draft as `'draft'`, deduplicating shared
- * publish/unpublish/delete events, and applying release-to-drafts fallback when a document has
- * no version in the requested release.
+ * Translates raw per-document `/events/documents` responses and optional open-stream
+ * `/transactions` logs into a unified, non-destructive history timeline ordered newest first.
+ *
+ * Preserves all lifecycle events (`createDocumentVersion` stays `'created'`), annotates every
+ * event with its document copy `state` (`'draft' | 'published' | 'version'`), synthesizes
+ * grouped `'edited'` events from open transactions, deduplicates shared publish/unpublish/delete
+ * events across streams, and merges release timelines with published history (falling back to
+ * drafts when the document has no events in the requested release).
  *
  * @internal
  */
@@ -335,45 +364,55 @@ export function normalizeDocumentHistoryTimeline(
     draftId,
     versionId,
     releaseName,
+    openTransactions,
   }: {
     mode: DocumentHistoryMode
     publishedId: string
     draftId: string
     versionId?: string
     releaseName?: string
+    openTransactions?: Readonly<Record<string, readonly TransactionLogEventWithEffects[]>>
   },
 ): DocumentHistoryEvent[] {
-  if (mode === 'published') {
-    return normalizePublishedStream(rawByDocument[publishedId] ?? [], authors)
+  if (mode === 'liveEdit') {
+    return normalizeStream(rawByDocument[publishedId] ?? [], 'published', authors).sort(
+      compareMilestones,
+    )
   }
 
   if (mode === 'version' && versionId) {
-    return normalizeVersionStream(rawByDocument[versionId] ?? [], {
-      isVersion: true,
+    const versionRaw = rawByDocument[versionId] ?? []
+    const versionEvents = normalizeStream(versionRaw, 'version', authors)
+    const openEdits = synthesizeOpenEditEvents(openTransactions?.[versionId], {
+      targetDocumentId: versionId,
+      state: resolveOpenVersionEditState(versionRaw[0]),
       authors,
+      releaseId: resolveOpenVersionReleaseId(versionRaw[0]),
     })
+    return mergeMilestones(openEdits, versionEvents)
   }
+
+  const publishedEvents = normalizeStream(rawByDocument[publishedId] ?? [], 'published', authors)
 
   if (mode === 'release' && versionId) {
     const versionRaw = rawByDocument[versionId] ?? []
     if (versionRaw.length > 0) {
-      return normalizeVersionStream(versionRaw, {
-        isVersion: true,
-        releaseName,
+      const versionEvents = normalizeStream(versionRaw, 'version', authors, releaseName)
+      const openEdits = synthesizeOpenEditEvents(openTransactions?.[versionId], {
+        targetDocumentId: versionId,
+        state: 'version',
         authors,
+        releaseId: nonEmpty(releaseName),
       })
+      return mergeMilestones([...openEdits, ...versionEvents], publishedEvents)
     }
   }
 
-  const publishedRaw = rawByDocument[publishedId] ?? []
-  const draftRaw = rawByDocument[draftId] ?? []
-  const deletedAtMs = getLatestDeleteGroupMs(publishedRaw)
-  const draftMilestones = normalizeVersionStream(draftRaw, {
-    isVersion: false,
-    deletedAtMs,
+  const draftEvents = normalizeStream(rawByDocument[draftId] ?? [], 'draft', authors)
+  const openEdits = synthesizeOpenEditEvents(openTransactions?.[draftId], {
+    targetDocumentId: draftId,
+    state: 'draft',
     authors,
   })
-  const publishedMilestones = normalizePublishedStream(publishedRaw, authors)
-
-  return mergeMilestones(draftMilestones, publishedMilestones)
+  return mergeMilestones([...openEdits, ...draftEvents], publishedEvents)
 }

@@ -218,6 +218,7 @@ export {
   type DocumentHistoryAuthor,
   type DocumentHistoryEvent,
   type DocumentHistoryOptions,
+  type DocumentHistoryState,
   type ResolveDocumentHistoryOptions,
 } from '../history/types'
 export {installation, installations} from '../installations/installations'
