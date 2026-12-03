@@ -1,5 +1,5 @@
 import {type SanityInstance, type StateSource} from '@sanity/sdk'
-import {type Fetcher, type FetcherSnapshot, isDeepEqual} from '@sanity/sdk/_internal'
+import {type Fetcher, type FetcherSnapshot, getFetcherKey, isDeepEqual} from '@sanity/sdk/_internal'
 import {useRef, useSyncExternalStore} from 'react'
 
 import {useSanityInstance} from '../context/useSanityInstance'
@@ -39,17 +39,24 @@ export function createFetcherHook<TParams extends unknown[], TData>(
 ): (...params: TParams) => FetcherHookResult<TData> {
   return withSdkOrigin(function useFetcherHook(...params: TParams): FetcherHookResult<TData> {
     const instance = useSanityInstance()
-    // Keep one state source while the instance and params are unchanged. A new source on each
-    // render hands `useSyncExternalStore` a new `subscribe`, so React resubscribes on every
-    // render, and each resubscribe to a stale entry refetches. Params are compared by value, since
-    // callers often pass a new but equal options object on each render.
+    // Keep one state source while the instance, params and cache entry are unchanged. A new source
+    // on each render hands `useSyncExternalStore` a new `subscribe`, so React resubscribes on
+    // every render, and each resubscribe to a stale entry refetches. Params are compared by value,
+    // since callers often pass a new but equal options object on each render. The entry is checked
+    // too, as a key can follow more than the params, like the Dashboard's organization.
+    const key = getFetcherKey(fetcher, instance, params)
     const kept = useRef<{
       instance: SanityInstance
+      key: string | undefined
       params: TParams
       source: StateSource<FetcherSnapshot<TData>>
     } | null>(null)
-    if (kept.current?.instance !== instance || !isDeepEqual(kept.current.params, params)) {
-      kept.current = {instance, params, source: fetcher.getState(instance, ...params)}
+    if (
+      kept.current?.instance !== instance ||
+      kept.current.key !== key ||
+      !isDeepEqual(kept.current.params, params)
+    ) {
+      kept.current = {instance, key, params, source: fetcher.getState(instance, ...params)}
     }
     const source = kept.current.source
 
