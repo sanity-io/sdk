@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.19.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.18.0...sdk-v3.19.0)
+
+_2026-12-03_
+
+### Features
+
+- **react:** `urlFor.installations(slug)` builds the Dashboard URL of an installed application, and `encodedPath()` on application and installation URLs appends a path that is already encoded, such as a favorite's `metadata.path`, without encoding it again. ([#1677](https://github.com/sanity-io/sdk/pull/1677)) ([b1ccff6](https://github.com/sanity-io/sdk/commit/b1ccff6affcbee57e3357084165044f54a3a616c)) by [@joshuaellis](https://github.com/joshuaellis)
+- **users:** `useUsers` and the core `users` fetcher now accept a `userIds` option to resolve a specific list of users instead of paginating the full directory. Unknown or inaccessible IDs are omitted rather than throwing an error. ([#1629](https://github.com/sanity-io/sdk/pull/1629)) ([a100afe](https://github.com/sanity-io/sdk/commit/a100afec6679736b8ab1d678ef5830792eeaeae5)) by [@binoy14](https://github.com/binoy14)
+- **react:** `useAllReleases` now accepts an optional `state` option to return only releases in a given lifecycle state, or in any of a list of states, for example `useAllReleases({state: ['published', 'archived']})`. Without it, the hook still returns every release. ([#1685](https://github.com/sanity-io/sdk/pull/1685)) ([fa2cc8a](https://github.com/sanity-io/sdk/commit/fa2cc8a72d497baeb4e4733eab4f5f354e1e732b)) by [@claude](https://github.com/apps/claude)
+
+### Bug Fixes
+
+- **dashboard:** Views and web workers carry their application-qualified `moduleId` again, so hosts can load them. ([#1678](https://github.com/sanity-io/sdk/pull/1678)) ([4ec24f9](https://github.com/sanity-io/sdk/commit/4ec24f97d774bdbf170911ff7d8325b31af58969)) by [@gu-stav](https://github.com/gu-stav)
+- **deps:** Update dependencies: `groq@6.27.0`, `sanity@6.27.0` ([#1680](https://github.com/sanity-io/sdk/pull/1680)) ([aada9b6](https://github.com/sanity-io/sdk/commit/aada9b6225d1ab93c1b49f7d14c451fa2a57e9ec)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.19.0
+
 ## 3.18.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.17.0...sdk-v3.18.0)

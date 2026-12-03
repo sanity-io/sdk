@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.19.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.18.0...sdk-v3.19.0)
+
+_2026-12-03_
+
+### Features
+
+- **core:** Export `retryRead`, `retryWithCredential` and `getClientAuthState` from `@sanity/sdk/_internal`, so Dashboard can retry a refused read the same way the SDK does. ([#1690](https://github.com/sanity-io/sdk/pull/1690)) ([be6e7c7](https://github.com/sanity-io/sdk/commit/be6e7c7973cb8172be752f1c82b5589a567b0a21)) by [@joshuaellis](https://github.com/joshuaellis)
+- **users:** `useUsers` and the core `users` fetcher now accept a `userIds` option to resolve a specific list of users instead of paginating the full directory. Unknown or inaccessible IDs are omitted rather than throwing an error. ([#1629](https://github.com/sanity-io/sdk/pull/1629)) ([a100afe](https://github.com/sanity-io/sdk/commit/a100afec6679736b8ab1d678ef5830792eeaeae5)) by [@binoy14](https://github.com/binoy14)
+- **react:** `useAllReleases` now accepts an optional `state` option to return only releases in a given lifecycle state, or in any of a list of states, for example `useAllReleases({state: ['published', 'archived']})`. Without it, the hook still returns every release. ([#1685](https://github.com/sanity-io/sdk/pull/1685)) ([fa2cc8a](https://github.com/sanity-io/sdk/commit/fa2cc8a72d497baeb4e4733eab4f5f354e1e732b)) by [@claude](https://github.com/apps/claude)
+
+### Bug Fixes
+
+- **dashboard:** Views and web workers carry their application-qualified `moduleId` again, so hosts can load them. ([#1678](https://github.com/sanity-io/sdk/pull/1678)) ([4ec24f9](https://github.com/sanity-io/sdk/commit/4ec24f97d774bdbf170911ff7d8325b31af58969)) by [@gu-stav](https://github.com/gu-stav)
+- **core:** The projection store now validates a document ID and hashes its projection once per state source instead of on every read. Validating an ID throws and catches two errors internally, so with many projections mounted this used to take most of the CPU time on each store update. ([#1687](https://github.com/sanity-io/sdk/pull/1687)) ([52bd211](https://github.com/sanity-io/sdk/commit/52bd211f807c1cae3918fd2154e3f01eff6f327c)) by [@claude](https://github.com/apps/claude)
+- **deps:** Update dependencies: `groq@6.27.0`, `sanity@6.27.0` ([#1680](https://github.com/sanity-io/sdk/pull/1680)) ([aada9b6](https://github.com/sanity-io/sdk/commit/aada9b6225d1ab93c1b49f7d14c451fa2a57e9ec)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+
 ## 3.18.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.17.0...sdk-v3.18.0)
