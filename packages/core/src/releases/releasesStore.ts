@@ -71,26 +71,69 @@ export const getActiveReleasesState = (
   _getActiveReleasesState(instance, options ?? {})
 
 /**
+ * Options for {@link getAllReleasesState}.
+ * @internal
+ */
+interface AllReleasesStateOptions {
+  resource?: DocumentResource
+  /**
+   * Only return releases in this state, or in any of these states. Omit it to
+   * return every release.
+   */
+  state?: ReleaseState | ReleaseState[]
+}
+
+// Filtered lists are cached per `allReleases` array and requested states, so a
+// selector run against unchanged releases returns the same array. React's
+// `useSyncExternalStore` needs that stable reference, and `distinctUntilChanged`
+// relies on it to skip emissions.
+const filteredReleasesCache = new WeakMap<ReleaseDocument[], Map<string, ReleaseDocument[]>>()
+
+function filterReleasesByState(
+  releases: ReleaseDocument[],
+  state: ReleaseState | ReleaseState[],
+): ReleaseDocument[] {
+  const states = new Set(Array.isArray(state) ? state : [state])
+  const cacheKey = [...states].sort().join(',')
+
+  let byStates = filteredReleasesCache.get(releases)
+  if (!byStates) {
+    byStates = new Map()
+    filteredReleasesCache.set(releases, byStates)
+  }
+
+  let filtered = byStates.get(cacheKey)
+  if (!filtered) {
+    filtered = releases.filter((release) => states.has(release.state))
+    byStates.set(cacheKey, filtered)
+  }
+  return filtered
+}
+
+/**
  * Get every release in the store, including archived and published.
  * @internal
  */
 const _getAllReleasesState = bindActionByResource(
   releasesStore,
   createStateSourceAction({
-    selector: ({state}) => {
+    selector: ({state}, options: AllReleasesStateOptions) => {
       if (state.error ?? state.fetchError) throw state.error ?? state.fetchError
-      return state.allReleases
+      if (!state.allReleases || options.state === undefined) return state.allReleases
+      return filterReleasesByState(state.allReleases, options.state)
     },
   }),
 )
 
 /**
- * Get every release in the store, including archived and published.
+ * Get every release in the store, including archived and published. Pass
+ * `state` to keep only the releases in that state, or in any of a list of
+ * states.
  * @internal
  */
 export const getAllReleasesState = (
   instance: SanityInstance,
-  options?: {resource?: DocumentResource},
+  options?: AllReleasesStateOptions,
 ): StateSource<ReleaseDocument[] | undefined> => _getAllReleasesState(instance, options ?? {})
 
 const subscribeToReleases = ({
