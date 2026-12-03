@@ -5,6 +5,7 @@ import {
   defer,
   distinctUntilChanged,
   EMPTY,
+  filter,
   first,
   firstValueFrom,
   groupBy,
@@ -20,6 +21,9 @@ import {
   Subject,
   switchMap,
   tap,
+  throttle,
+  throttleTime,
+  timer,
 } from 'rxjs'
 
 import {getClientAuthState} from '../auth/authStore'
@@ -61,6 +65,8 @@ import {
 
 const HISTORY_STATE_CLEAR_DELAY = 5000
 const RELOAD_HISTORY_LIMIT = 10
+const LIVE_EDIT_THROTTLE_MS = 2000
+const LIVE_RELOAD_THROTTLE_MS = 500
 
 interface HistoryEntryContent {
   rawByDocument: Record<string, RawDocumentHistoryEvent[]>
@@ -451,11 +457,35 @@ function collectAuthorIds(
   return ids
 }
 
+function resolveOpenTransactionsQuery(
+  baseline: OpenStreamBaseline,
+  existingOpen: OpenTransactionsSnapshot | undefined,
+): {targetDocumentId: string; fromTransaction: string; skipFromCursor?: boolean} {
+  const sameBaseline =
+    existingOpen?.openBaselineByDoc[baseline.targetDocumentId] === baseline.baselineRevisionId
+  const lastKnownTxId = sameBaseline
+    ? existingOpen?.openTransactions[baseline.targetDocumentId]?.at(-1)?.id
+    : undefined
+
+  if (lastKnownTxId) {
+    return {
+      targetDocumentId: baseline.targetDocumentId,
+      fromTransaction: lastKnownTxId,
+      skipFromCursor: true,
+    }
+  }
+  return {
+    targetDocumentId: baseline.targetDocumentId,
+    fromTransaction: baseline.baselineRevisionId,
+  }
+}
+
 function fetchOpenTransactionsSnapshot(
   client: SanityClient,
   rawByDocument: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
   request: EntryRequestMeta,
   includeOpenTransactions: boolean,
+  existingOpen?: OpenTransactionsSnapshot,
 ): Observable<OpenTransactionsSnapshot> {
   if (!includeOpenTransactions) {
     return of({openTransactions: {}, openBaselineByDoc: {}})
@@ -464,10 +494,10 @@ function fetchOpenTransactionsSnapshot(
   if (!baseline) {
     return of({openTransactions: {}, openBaselineByDoc: {}})
   }
-  return fetchDocumentTransactions(client, {
-    targetDocumentId: baseline.targetDocumentId,
-    fromTransaction: baseline.baselineRevisionId,
-  }).pipe(
+  return fetchDocumentTransactions(
+    client,
+    resolveOpenTransactionsQuery(baseline, existingOpen),
+  ).pipe(
     map((transactions) => ({
       openTransactions: {[baseline.targetDocumentId]: transactions},
       openBaselineByDoc: {[baseline.targetDocumentId]: baseline.baselineRevisionId},
@@ -483,12 +513,14 @@ function finalizeHistoryBatch(
   {
     eventsByDocument,
     existingRawByDocument,
+    existingOpen,
     nextCursor,
     paginationDocumentIds,
     includeOpenTransactions,
   }: {
     eventsByDocument: Record<string, RawDocumentHistoryEvent[]>
     existingRawByDocument?: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>
+    existingOpen?: OpenTransactionsSnapshot
     nextCursor: string
     paginationDocumentIds: string[]
     includeOpenTransactions: boolean
@@ -503,6 +535,7 @@ function finalizeHistoryBatch(
     baselineSource,
     request,
     includeOpenTransactions,
+    existingOpen,
   ).pipe(
     switchMap(({openTransactions, openBaselineByDoc}) => {
       const authorIds = collectAuthorIds(eventsByDocument, openTransactions)
@@ -539,12 +572,14 @@ function fetchHistoryBatch(
     nextCursor,
     probeRelease = false,
     existingRawByDocument,
+    existingOpen,
   }: {
     documentIds?: readonly string[]
     limit?: number
     nextCursor?: string
     probeRelease?: boolean
     existingRawByDocument?: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>
+    existingOpen?: OpenTransactionsSnapshot
   } = {},
 ): Observable<FetchedHistoryBatch> {
   const includeOpenTransactions = !nextCursor
@@ -562,6 +597,7 @@ function fetchHistoryBatch(
         return finalizeHistoryBatch(client, instance, resource, request, {
           eventsByDocument,
           existingRawByDocument,
+          existingOpen,
           nextCursor: next,
           paginationDocumentIds: Array.from(documentIds),
           includeOpenTransactions,
@@ -581,6 +617,7 @@ function fetchHistoryBatch(
                 [versionId]: probe.eventsByDocument[versionId]!,
               },
               existingRawByDocument,
+              existingOpen,
               nextCursor: probe.nextCursor,
               paginationDocumentIds: [versionId],
               includeOpenTransactions,
@@ -589,6 +626,7 @@ function fetchHistoryBatch(
           return finalizeHistoryBatch(client, instance, resource, request, {
             eventsByDocument,
             existingRawByDocument,
+            existingOpen,
             nextCursor: next,
             paginationDocumentIds: Array.from(documentIds),
             includeOpenTransactions,
@@ -598,6 +636,7 @@ function fetchHistoryBatch(
           finalizeHistoryBatch(client, instance, resource, request, {
             eventsByDocument,
             existingRawByDocument,
+            existingOpen,
             nextCursor: next,
             paginationDocumentIds: Array.from(documentIds),
             includeOpenTransactions,
@@ -608,11 +647,39 @@ function fetchHistoryBatch(
   )
 }
 
-type ReloadTrigger = {kind: 'resync'} | {kind: 'mutation'; id: string}
+type ReloadTrigger =
+  | {kind: 'resync'}
+  | {kind: 'lifecycle'; id: string}
+  | {kind: 'liveUpdate'; id: string}
 type TailTrigger = {targetDocumentId: string; id: string}
 type ClassifiedLiveEvent =
   | {channel: 'reload'; trigger: ReloadTrigger}
   | {channel: 'tail'; trigger: TailTrigger}
+
+function classifyPublishedMutation(
+  event: Extract<DocumentChangeEvent, {type: 'mutation'}>,
+  request: EntryRequestMeta,
+): ClassifiedLiveEvent {
+  const kind =
+    request.mode === 'liveEdit' && event.transition === 'update' ? 'liveUpdate' : 'lifecycle'
+  return {channel: 'reload', trigger: {kind, id: event.transactionId}}
+}
+
+function classifyVersionMutation(
+  event: Extract<DocumentChangeEvent, {type: 'mutation'}>,
+  entry: HistoryEntryState | undefined,
+): ClassifiedLiveEvent {
+  if (
+    event.transition === 'update' &&
+    Boolean(entry?.content?.openBaselineByDoc[event.documentId])
+  ) {
+    return {
+      channel: 'tail',
+      trigger: {targetDocumentId: event.documentId, id: event.transactionId},
+    }
+  }
+  return {channel: 'reload', trigger: {kind: 'lifecycle', id: event.transactionId}}
+}
 
 function classifyLiveEvent(
   event: DocumentChangeEvent,
@@ -623,22 +690,11 @@ function classifyLiveEvent(
   if (event.type !== 'mutation') return undefined
 
   if (event.documentId === request.publishedId) {
-    return {channel: 'reload', trigger: {kind: 'mutation', id: event.transactionId}}
+    return classifyPublishedMutation(event, request)
   }
-
   if (event.documentId === request.draftId || event.documentId === request.versionId) {
-    if (
-      event.transition === 'update' &&
-      Boolean(entry?.content?.openBaselineByDoc[event.documentId])
-    ) {
-      return {
-        channel: 'tail',
-        trigger: {targetDocumentId: event.documentId, id: event.transactionId},
-      }
-    }
-    return {channel: 'reload', trigger: {kind: 'mutation', id: event.transactionId}}
+    return classifyVersionMutation(event, entry)
   }
-
   return undefined
 }
 
@@ -713,6 +769,7 @@ function runReloadOnce({
           limit: reloadLimit,
           probeRelease: request.mode === 'release' && !hasLoadedReleaseEvents,
           existingRawByDocument: currentContent?.rawByDocument,
+          existingOpen: currentContent,
         }).pipe(retryRead(credential, onError)),
       ),
       tap((batch) => state.set('applyReloadHistory', applyReloadBatch(entryKey, batch))),
@@ -854,7 +911,12 @@ function observeHistoryEntry(
 
     const reloads$ = reloadTriggers$.pipe(
       distinctUntilChanged(
-        (prev, next) => prev.kind === 'mutation' && next.kind === 'mutation' && prev.id === next.id,
+        (prev, next) => prev.kind !== 'resync' && next.kind !== 'resync' && prev.id === next.id,
+      ),
+      throttle(
+        (trigger) =>
+          timer(trigger.kind === 'liveUpdate' ? LIVE_EDIT_THROTTLE_MS : LIVE_RELOAD_THROTTLE_MS),
+        {leading: true, trailing: true},
       ),
       switchMap(() =>
         runReloadOnce({
@@ -873,6 +935,11 @@ function observeHistoryEntry(
     const tailFetches$ = tailTriggers$.pipe(
       distinctUntilChanged(
         (prev, next) => prev.targetDocumentId === next.targetDocumentId && prev.id === next.id,
+      ),
+      throttleTime(LIVE_EDIT_THROTTLE_MS, undefined, {leading: true, trailing: true}),
+      filter(
+        (trigger) =>
+          !hasKnownTransaction(state.get().entries[entryKey], trigger.targetDocumentId, trigger.id),
       ),
       switchMap((trigger) =>
         runTailFetchOnce({

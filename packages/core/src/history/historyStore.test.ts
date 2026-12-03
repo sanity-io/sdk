@@ -883,4 +883,261 @@ describe('historyStore', () => {
     ])
     unsub()
   })
+
+  it('throttles bursts of live draft updates into leading and trailing incremental tail fetches', async () => {
+    vi.useFakeTimers()
+
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
+      emitEventsResponse({
+        'book-1': [],
+        'drafts.book-1': [
+          {
+            type: 'createDocumentVersion',
+            author: 'p1',
+            timestamp: '2026-12-01T20:34:14Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-open',
+          },
+        ],
+      }),
+    )
+
+    vi.mocked(fetchDocumentTransactions)
+      .mockReturnValueOnce(
+        of([makeTx('draft-open', 'drafts.book-1', '2026-12-01T20:34:14Z', 'p1', 'created')]),
+      )
+      .mockReturnValueOnce(
+        of([makeTx('tx-1', 'drafts.book-1', '2026-12-01T20:35:01Z', 'p1', 'modified')]),
+      )
+      .mockReturnValueOnce(
+        of([
+          makeTx('tx-2', 'drafts.book-1', '2026-12-01T20:35:02Z', 'p1', 'modified'),
+          makeTx('tx-3', 'drafts.book-1', '2026-12-01T20:35:03Z', 'p1', 'modified'),
+          makeTx('tx-4', 'drafts.book-1', '2026-12-01T20:35:04Z', 'p1', 'modified'),
+        ]),
+      )
+
+    const source = getDocumentHistoryState(instance, BOOK)
+    const unsub = source.subscribe()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(1)
+
+    // First edit fires immediately (leading edge)
+    changes$.next({
+      type: 'mutation',
+      documentId: 'drafts.book-1',
+      transactionId: 'tx-1',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:35:01Z',
+      mutations: [],
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
+    expect(source.getCurrent()?.[0]?.id).toBe('tx-1')
+
+    // Rapid burst during the 2000ms throttle window does not fire extra requests
+    for (const id of ['tx-2', 'tx-3', 'tx-4']) {
+      changes$.next({
+        type: 'mutation',
+        documentId: 'drafts.book-1',
+        transactionId: id,
+        transition: 'update',
+        identity: 'p1',
+        timestamp: '2026-12-01T20:35:04Z',
+        mutations: [],
+      })
+    }
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
+
+    // Trailing edge catches up all 3 buffered edits in a single request from tx-1
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(3)
+    expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(expect.anything(), {
+      targetDocumentId: 'drafts.book-1',
+      fromTransaction: 'tx-1',
+      skipFromCursor: true,
+    })
+    expect(source.getCurrent()?.[0]?.id).toBe('tx-4')
+    unsub()
+  })
+
+  it('throttles bursts of liveEdit document updates into leading and trailing head reloads', async () => {
+    vi.useFakeTimers()
+    const liveBook = {...BOOK, liveEdit: true}
+
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'createLiveDocument',
+              author: 'p1',
+              timestamp: '2026-12-01T20:00:00Z',
+              documentId: 'book-1',
+              revisionId: 'rev-0',
+            },
+          ],
+        }),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'updateLiveDocument',
+              author: 'p1',
+              timestamp: '2026-12-01T20:01:00Z',
+              documentId: 'book-1',
+              revisionId: 'rev-1',
+            },
+          ],
+        }),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'updateLiveDocument',
+              author: 'p1',
+              timestamp: '2026-12-01T20:01:03Z',
+              documentId: 'book-1',
+              revisionId: 'rev-3',
+            },
+          ],
+        }),
+      )
+
+    const source = getDocumentHistoryState(instance, liveBook)
+    const unsub = source.subscribe()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
+
+    // Leading liveEdit update reloads immediately
+    changes$.next({
+      type: 'mutation',
+      documentId: 'book-1',
+      transactionId: 'rev-1',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:01:00Z',
+      mutations: [],
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
+
+    // Rapid liveEdit updates within the throttle window coalesce into one trailing reload
+    changes$.next({
+      type: 'mutation',
+      documentId: 'book-1',
+      transactionId: 'rev-2',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:01:01Z',
+      mutations: [],
+    })
+    changes$.next({
+      type: 'mutation',
+      documentId: 'book-1',
+      transactionId: 'rev-3',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:01:03Z',
+      mutations: [],
+    })
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
+    expect(source.getCurrent()?.[0]?.id).toBe('rev-3')
+    unsub()
+  })
+
+  it('resumes open transactions incrementally from lastKnownTxId during live reloads on the same baseline', async () => {
+    vi.useFakeTimers()
+
+    const draftCreateEvent: RawDocumentHistoryEvent = {
+      type: 'createDocumentVersion',
+      author: 'p1',
+      timestamp: '2026-12-01T20:34:14Z',
+      documentId: 'book-1',
+      versionId: 'drafts.book-1',
+      versionRevisionId: 'draft-open',
+    }
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(emitEventsResponse({'book-1': [], 'drafts.book-1': [draftCreateEvent]}))
+      .mockReturnValueOnce(emitEventsResponse({'book-1': [], 'drafts.book-1': [draftCreateEvent]}))
+      .mockReturnValueOnce(emitEventsResponse({'book-1': [], 'drafts.book-1': [draftCreateEvent]}))
+
+    vi.mocked(fetchDocumentTransactions)
+      // Initial load: draft-open + tx-1
+      .mockReturnValueOnce(
+        of([
+          makeTx('draft-open', 'drafts.book-1', '2026-12-01T20:34:14Z', 'p1', 'created'),
+          makeTx('tx-1', 'drafts.book-1', '2026-12-01T20:35:00Z', 'p1', 'modified'),
+        ]),
+      )
+      // Resync reload: incremental from tx-1 returns tx-2
+      .mockReturnValueOnce(
+        of([makeTx('tx-2', 'drafts.book-1', '2026-12-01T20:35:10Z', 'p1', 'modified')]),
+      )
+      // Manual refetchDocumentHistory: full fetch from draft-open
+      .mockReturnValueOnce(
+        of([
+          makeTx('draft-open', 'drafts.book-1', '2026-12-01T20:34:14Z', 'p1', 'created'),
+          makeTx('tx-1', 'drafts.book-1', '2026-12-01T20:35:00Z', 'p1', 'modified'),
+          makeTx('tx-2', 'drafts.book-1', '2026-12-01T20:35:10Z', 'p1', 'modified'),
+        ]),
+      )
+
+    const source = getDocumentHistoryState(instance, BOOK)
+    const unsub = source.subscribe()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(source.getCurrent()?.map((e) => e.id)).toEqual(['tx-1', 'draft-open'])
+
+    // Queue a throttled tail trigger for tx-2, then trigger resync which already fetches tx-2
+    changes$.next({
+      type: 'mutation',
+      documentId: 'drafts.book-1',
+      transactionId: 'tx-1',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:35:00Z',
+      mutations: [],
+    })
+    changes$.next({
+      type: 'mutation',
+      documentId: 'drafts.book-1',
+      transactionId: 'tx-2',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T20:35:10Z',
+      mutations: [],
+    })
+    changes$.next({type: 'resync'})
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
+    expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(expect.anything(), {
+      targetDocumentId: 'drafts.book-1',
+      fromTransaction: 'tx-1',
+      skipFromCursor: true,
+    })
+    expect(source.getCurrent()?.map((e) => e.id)).toEqual(['tx-2', 'draft-open'])
+
+    // When the trailing tail trigger for tx-2 fires, tx-2 is already known so no extra fetch occurs
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
+
+    // Manual refetchDocumentHistory still performs a full fetch from baselineRevisionId
+    await refetchDocumentHistory(instance, BOOK)
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(3)
+    expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(expect.anything(), {
+      targetDocumentId: 'drafts.book-1',
+      fromTransaction: 'draft-open',
+    })
+    unsub()
+  })
 })
