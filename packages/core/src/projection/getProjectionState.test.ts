@@ -1,3 +1,4 @@
+import {DocumentId} from '@sanity/id-utils'
 import {NEVER} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
@@ -27,6 +28,12 @@ vi.mock('../utils/ids', async (importOriginal) => {
 })
 
 vi.mock('./subscribeToStateAndFetchBatches.ts')
+
+// Call through, but count how often ids are validated
+vi.mock('@sanity/id-utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@sanity/id-utils')>()
+  return {...actual, DocumentId: vi.fn(actual.DocumentId)}
+})
 
 describe('getProjectionState', () => {
   let instance: SanityInstance
@@ -237,5 +244,30 @@ describe('getProjectionState', () => {
     })
     expect(state.get().subscriptions[docHandle.documentId]?.[hash]).toBeUndefined()
     expect(state.get().documentProjections[docHandle.documentId]?.[hash]).toBeUndefined()
+  })
+
+  it('validates the document id once per state source, not on every read', () => {
+    const projectionState = getProjectionState(instance, {projection: projection1, ...docHandle})
+    const unsubscribe = projectionState.subscribe(vi.fn())
+    vi.mocked(DocumentId).mockClear()
+
+    for (let i = 0; i < 10; i++) {
+      state.set('unrelatedEmit', {extra: i})
+      projectionState.getCurrent()
+    }
+
+    // `DocumentId` runs three validators and throws and catches an Error for each that fails,
+    // so calling it from the selector on every emit is expensive
+    expect(vi.mocked(DocumentId).mock.calls.length).toBeLessThanOrEqual(1)
+    unsubscribe()
+  })
+
+  it('still throws for an invalid document id', () => {
+    const projectionState = getProjectionState(instance, {
+      ...docHandle,
+      documentId: 'not a valid id',
+      projection: projection1,
+    })
+    expect(() => projectionState.getCurrent()).toThrow(/Not a valid document ID/)
   })
 })
