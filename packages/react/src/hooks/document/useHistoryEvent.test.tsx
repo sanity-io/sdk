@@ -37,7 +37,6 @@ const MAYA = {
 const PUBLISH_EVENT: DocumentHistoryEvent = {
   id: 'evt_publish_1',
   action: 'published',
-  state: 'published',
   timestamp: '2026-12-01T19:50:06Z',
   author: MAYA,
   hasChanges: true,

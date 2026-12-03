@@ -168,10 +168,16 @@ describe('historyEvent', () => {
       targetDocumentId: 'drafts.book-1',
       fromTransaction: '041c',
     })
-    expect(events.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
+    expect(
+      events.map((e) => ({
+        id: e.id,
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([
       {id: 'edit-2', action: 'edited', state: 'draft'},
       {id: '041c', action: 'created', state: 'draft'},
-      {id: 'evt_publish_1', action: 'published', state: 'published'},
+      {id: 'evt_publish_1', action: 'published'},
       {id: '7b3f', action: 'created', state: 'draft'},
     ])
 
@@ -181,9 +187,11 @@ describe('historyEvent', () => {
     const draftEditDetail = await historyEvent.resolveState(instance, events[0]!)
     expect(fetchDocumentTransactions).toHaveBeenCalledTimes(1)
     expect(userRequest).toHaveBeenCalledTimes(1)
-    expect(draftEditDetail.action).toBe('edited')
-    expect(draftEditDetail.state).toBe('draft')
-    expect(draftEditDetail.timestamp).toBe('2026-12-01T20:34:16.313728Z')
+    expect(draftEditDetail).toMatchObject({
+      action: 'edited',
+      state: 'draft',
+      timestamp: '2026-12-01T20:34:16.313728Z',
+    })
     expect(draftEditDetail.changes).toHaveLength(1)
     expect(draftEditDetail.changes[0]?.action).toBe('edited')
     expect(draftEditDetail.changes[0]?.effects).toHaveLength(2)
@@ -351,7 +359,6 @@ describe('historyEvent', () => {
     const plainEvent: DocumentHistoryEvent = {
       id: 'deleted-2026-12-01T21:00:00Z',
       action: 'deleted',
-      state: 'published',
       timestamp: '2026-12-01T21:00:00Z',
       author: {id: 'p3q7gJsGh', name: 'Maya Lin'},
       hasChanges: false,
@@ -561,7 +568,7 @@ describe('historyEvent', () => {
     })
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({id: 'vpub-3', action: 'edited', state: 'published'})
-    expect(events[0]?.releaseId).toBeUndefined()
+    expect('releaseId' in events[0]! ? events[0].releaseId : undefined).toBeUndefined()
 
     vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(
       of([

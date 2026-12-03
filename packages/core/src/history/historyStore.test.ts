@@ -1223,6 +1223,7 @@ describe('historyStore', () => {
         action: 'unpublished',
         timestamp: '2026-12-03T03:00:00Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+        hasChanges: false,
       },
     ])
   })
