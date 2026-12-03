@@ -41,6 +41,11 @@ interface DocumentHistoryEventBase {
   timestamp: string
   /** Resolved actor who performed the event (latest contributor for grouped edits). */
   author: DocumentHistoryAuthor
+  /**
+   * Whether this event summarizes a closed draft or release version lifecycle whose nested
+   * changes can be hydrated on demand via `historyEvent` or `useHistoryEvent`.
+   */
+  hasChanges: boolean
   /** Distinct resolved contributors when multiple authors or transactions contributed. */
   contributors?: DocumentHistoryAuthor[]
 }

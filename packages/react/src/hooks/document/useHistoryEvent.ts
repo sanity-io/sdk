@@ -55,9 +55,11 @@ function useHistoryEventImpl(
  *   return (
  *     <li>
  *       <span>{event.action}</span>
- *       <button onClick={() => setExpanded((prev) => !prev)} type="button">
- *         {expanded ? 'Hide' : 'Details'}
- *       </button>
+ *       {event.hasChanges && (
+ *         <button onClick={() => setExpanded((prev) => !prev)} type="button">
+ *           {expanded ? 'Hide' : 'Details'}
+ *         </button>
+ *       )}
  *       {expanded && (
  *         <Suspense fallback={<span>Loading…</span>}>
  *           <EventDetails event={event} />

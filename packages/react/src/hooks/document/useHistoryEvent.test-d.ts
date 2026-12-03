@@ -14,6 +14,7 @@ describe('useHistoryEvent types', () => {
 
     type Result = ReturnType<typeof useHistoryEvent>
     expectTypeOf<Result>().toEqualTypeOf<FetcherHookResult<DocumentHistoryEventDetail>>()
+    expectTypeOf<DocumentHistoryEvent['hasChanges']>().toEqualTypeOf<boolean>()
     expectTypeOf<Result['data']['changes']>().toEqualTypeOf<DocumentHistoryChange[]>()
   })
 })

@@ -64,6 +64,7 @@ function makeEvent(
     id,
     timestamp: '2026-12-01T19:50:06Z',
     author: {id: 'p3q7gJsGh', name: 'Maya Lin', avatarUrl: 'https://cdn.example.com/maya.png'},
+    hasChanges: action === 'published' || action === 'discarded',
   }
   if (action === 'created' || action === 'edited') {
     return {...base, action, state: stateOrOverrides as DocumentHistoryState, ...overrides}

@@ -40,6 +40,7 @@ const PUBLISH_EVENT: DocumentHistoryEvent = {
   state: 'published',
   timestamp: '2026-12-01T19:50:06Z',
   author: MAYA,
+  hasChanges: true,
 }
 
 const HYDRATED_PUBLISH: DocumentHistoryEventDetail = {

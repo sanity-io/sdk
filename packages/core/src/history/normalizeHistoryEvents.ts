@@ -158,11 +158,19 @@ function resolveContributors(
   return uniqueIds.length > 0 ? uniqueIds.map((id) => toResolvedAuthor(id, authors)) : undefined
 }
 
+function hasCollapsibleChanges(event: RawDocumentHistoryEvent): boolean {
+  return (
+    (event.type === 'publishDocumentVersion' || event.type === 'deleteDocumentVersion') &&
+    Boolean(event.versionId && nonEmpty(event.versionRevisionId))
+  )
+}
+
 interface HistoryEventBuildContext {
   base: {
     id: string
     timestamp: string
     author: DocumentHistoryAuthor
+    hasChanges: boolean
   }
   authors: Readonly<Record<string, DocumentHistoryAuthor>>
   releaseField: {releaseId?: string}
@@ -227,6 +235,7 @@ function toHistoryEvent(
       id: getCanonicalEventId(event, fallbackReleaseId),
       timestamp: event.timestamp,
       author: toResolvedAuthor(event.author, authors),
+      hasChanges: hasCollapsibleChanges(event),
     },
     authors,
     releaseField: releaseId !== undefined ? {releaseId} : {},
@@ -536,6 +545,7 @@ function synthesizeOpenEditEvents(
       state,
       timestamp: newest.timestamp,
       author: toResolvedAuthor(newest.author, authors),
+      hasChanges: false,
       ...(contributors !== undefined ? {contributors} : {}),
       ...(releaseId !== undefined ? {releaseId} : {}),
     }
@@ -577,15 +587,23 @@ function getEventReleaseId(event: DocumentHistoryEvent): string | undefined {
 
 function withMergedFields(
   existing: DocumentHistoryEvent,
-  releaseId: string | undefined,
-  contributors: DocumentHistoryAuthor[] | undefined,
+  {
+    hasChanges,
+    releaseId,
+    contributors,
+  }: {
+    hasChanges: boolean
+    releaseId: string | undefined
+    contributors: DocumentHistoryAuthor[] | undefined
+  },
 ): DocumentHistoryEvent {
   const contributorsField = contributors !== undefined ? {contributors} : {}
   if (existing.action === 'deleted') {
-    return {...existing, ...contributorsField}
+    return {...existing, hasChanges, ...contributorsField}
   }
   return {
     ...existing,
+    hasChanges,
     ...(releaseId !== undefined ? {releaseId} : {}),
     ...contributorsField,
   }
@@ -598,10 +616,15 @@ function mergeEventFields(
   const existingReleaseId = getEventReleaseId(existing)
   const releaseId = existingReleaseId ?? getEventReleaseId(incoming)
   const contributors = existing.contributors ?? incoming.contributors
-  if (releaseId === existingReleaseId && contributors === existing.contributors) {
+  const hasChanges = existing.hasChanges || incoming.hasChanges
+  if (
+    releaseId === existingReleaseId &&
+    contributors === existing.contributors &&
+    hasChanges === existing.hasChanges
+  ) {
     return existing
   }
-  return withMergedFields(existing, releaseId, contributors)
+  return withMergedFields(existing, {hasChanges, releaseId, contributors})
 }
 
 function mergeDuplicateEvent(

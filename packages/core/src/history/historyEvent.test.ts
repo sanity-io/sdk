@@ -354,6 +354,7 @@ describe('historyEvent', () => {
       state: 'published',
       timestamp: '2026-12-01T21:00:00Z',
       author: {id: 'p3q7gJsGh', name: 'Maya Lin'},
+      hasChanges: false,
     }
 
     const source = historyEvent.getState(instance, plainEvent)
