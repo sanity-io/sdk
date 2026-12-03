@@ -1,3 +1,4 @@
+import {type TransactionLogEventWithEffects} from '@sanity/types'
 import {map, Observable, of, type Subscription} from 'rxjs'
 
 import {type DocumentResource} from '../config/sanityConfig'
@@ -17,35 +18,41 @@ import {
   type PreloadedHistoryTransactions,
 } from './historyEventMeta'
 import {getHistoryResourceKey} from './historyOptions'
-import {type DocumentHistoryEvent, type DocumentHistoryEventDetail} from './types'
+import {
+  type DocumentHistoryAuthor,
+  type DocumentHistoryEvent,
+  type DocumentHistoryEventDetail,
+} from './types'
 
 const derivedDetailCache = new WeakMap<
   PreloadedHistoryTransactions,
   Map<string, DocumentHistoryEventDetail>
 >()
 
-interface PreloadedBypassRegistry {
+type OpenSyncListener = (payload: PreloadedHistoryTransactions) => void
+
+interface PreloadedEventRegistry {
   bypassed: Set<string>
-  openKeysByDoc: Map<string, Set<string>>
-  listeners: Map<string, Set<() => void>>
+  bypassListeners: Map<string, Set<() => void>>
+  openSyncListeners: Map<string, Set<OpenSyncListener>>
 }
 
-const bypassRegistryByInstance = new WeakMap<SanityInstance, PreloadedBypassRegistry>()
+const preloadedRegistryByInstance = new WeakMap<SanityInstance, PreloadedEventRegistry>()
 
-function getBypassRegistry(instance: SanityInstance): PreloadedBypassRegistry {
-  let registry = bypassRegistryByInstance.get(instance)
+function getPreloadedRegistry(instance: SanityInstance): PreloadedEventRegistry {
+  let registry = preloadedRegistryByInstance.get(instance)
   if (!registry) {
     registry = {
       bypassed: new Set(),
-      openKeysByDoc: new Map(),
-      listeners: new Map(),
+      bypassListeners: new Map(),
+      openSyncListeners: new Map(),
     }
-    bypassRegistryByInstance.set(instance, registry)
+    preloadedRegistryByInstance.set(instance, registry)
   }
   return registry
 }
 
-function toDocBypassScopeKey(resource: DocumentResource, targetDocumentId: string): string {
+function toDocScopeKey(resource: DocumentResource, targetDocumentId: string): string {
   return `${getHistoryResourceKey(resource)}:${targetDocumentId}`
 }
 
@@ -59,35 +66,19 @@ function getBypassKey(event: DocumentHistoryEvent, meta: HistoryEventRangeMeta):
   ])
 }
 
-function trackOpenBypassKey(
-  registry: PreloadedBypassRegistry,
-  meta: HistoryEventRangeMeta,
-  bypassKey: string,
-): void {
-  if (!meta.open) return
-  const docKey = toDocBypassScopeKey(meta.resource, meta.targetDocumentId)
-  let keys = registry.openKeysByDoc.get(docKey)
-  if (!keys) {
-    keys = new Set()
-    registry.openKeysByDoc.set(docKey, keys)
-  }
-  keys.add(bypassKey)
-}
-
 function isPreloadedBypassed(
   instance: SanityInstance,
   event: DocumentHistoryEvent,
   meta: HistoryEventRangeMeta,
 ): boolean {
-  const registry = getBypassRegistry(instance)
-  const key = getBypassKey(event, meta)
-  trackOpenBypassKey(registry, meta, key)
-  return registry.bypassed.has(key)
+  const registry = preloadedRegistryByInstance.get(instance)
+  if (!registry) return false
+  return registry.bypassed.has(getBypassKey(event, meta))
 }
 
-function notifyBypassKey(registry: PreloadedBypassRegistry, key: string): void {
+function notifyBypassKey(registry: PreloadedEventRegistry, key: string): void {
   registry.bypassed.add(key)
-  const listeners = registry.listeners.get(key)
+  const listeners = registry.bypassListeners.get(key)
   if (!listeners) return
   for (const notify of Array.from(listeners)) {
     notify()
@@ -99,26 +90,29 @@ function bypassPreloadedEvent(
   event: DocumentHistoryEvent,
   meta: HistoryEventRangeMeta,
 ): void {
-  notifyBypassKey(getBypassRegistry(instance), getBypassKey(event, meta))
+  notifyBypassKey(getPreloadedRegistry(instance), getBypassKey(event, meta))
 }
 
 /**
- * Transitions any active preloaded open-event subscribers on `targetDocumentId` to live range
- * fetching when a live update mutation arrives on that open document.
+ * Pushes updated open-stream transactions fetched by `historyStore` into any active preloaded
+ * open-event subscribers on `targetDocumentId` without triggering a parallel `/transactions` fetch.
  *
  * @internal
  */
-export function bypassOpenPreloadedEventsForDocument(
+export function syncOpenPreloadedEventsForDocument(
   instance: SanityInstance,
   resource: DocumentResource,
   targetDocumentId: string,
+  transactions: readonly TransactionLogEventWithEffects[],
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
 ): void {
-  const registry = bypassRegistryByInstance.get(instance)
+  const registry = preloadedRegistryByInstance.get(instance)
   if (!registry) return
-  const keys = registry.openKeysByDoc.get(toDocBypassScopeKey(resource, targetDocumentId))
-  if (!keys) return
-  for (const key of Array.from(keys)) {
-    notifyBypassKey(registry, key)
+  const listeners = registry.openSyncListeners.get(toDocScopeKey(resource, targetDocumentId))
+  if (!listeners) return
+  const payload: PreloadedHistoryTransactions = {transactions, authors}
+  for (const listener of Array.from(listeners)) {
+    listener(payload)
   }
 }
 
@@ -128,21 +122,52 @@ function onPreloadedBypass(
   meta: HistoryEventRangeMeta,
   listener: () => void,
 ): () => void {
-  const registry = getBypassRegistry(instance)
+  const registry = getPreloadedRegistry(instance)
   const key = getBypassKey(event, meta)
-  trackOpenBypassKey(registry, meta, key)
-  let listeners = registry.listeners.get(key)
+  let listeners = registry.bypassListeners.get(key)
   if (!listeners) {
     listeners = new Set()
-    registry.listeners.set(key, listeners)
+    registry.bypassListeners.set(key, listeners)
   }
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
     if (listeners.size === 0) {
-      registry.listeners.delete(key)
+      registry.bypassListeners.delete(key)
     }
   }
+}
+
+function onOpenSync(
+  instance: SanityInstance,
+  meta: HistoryEventRangeMeta,
+  listener: OpenSyncListener,
+): () => void {
+  if (!meta.open) return () => {}
+  const registry = getPreloadedRegistry(instance)
+  const docKey = toDocScopeKey(meta.resource, meta.targetDocumentId)
+  let listeners = registry.openSyncListeners.get(docKey)
+  if (!listeners) {
+    listeners = new Set()
+    registry.openSyncListeners.set(docKey, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) {
+      registry.openSyncListeners.delete(docKey)
+    }
+  }
+}
+
+function sliceTransactionsFrom(
+  transactions: readonly TransactionLogEventWithEffects[],
+  fromTransaction: string | undefined,
+): readonly TransactionLogEventWithEffects[] | undefined {
+  if (!fromTransaction) return transactions
+  const startIndex = transactions.findIndex((tx) => tx.id === fromTransaction)
+  if (startIndex === -1) return undefined
+  return transactions.slice(startIndex)
 }
 
 function toRangeOptions(meta: HistoryEventRangeMeta): HistoryTransactionRangeOptions {
@@ -261,7 +286,9 @@ function createPreloadedDetailSource(
   meta: HistoryEventRangeMeta,
   preloaded: PreloadedHistoryTransactions,
 ): StateSource<FetcherSnapshot<DocumentHistoryEventDetail>> {
-  const preloadedSnapshot: FetcherSnapshot<DocumentHistoryEventDetail> = {
+  let lastSyncedTxs = preloaded.transactions
+  let lastSyncedAuthors = preloaded.authors
+  let preloadedSnapshot: FetcherSnapshot<DocumentHistoryEventDetail> = {
     status: 'success',
     data: buildEventDetail(event, meta, preloaded),
     error: undefined,
@@ -273,6 +300,27 @@ function createPreloadedDetailSource(
   const getRangeSource = () => {
     rangeSource ??= createRangeDetailSource(instance, event, meta)
     return rangeSource
+  }
+
+  const applySyncedPayload = (payload: PreloadedHistoryTransactions): void => {
+    const sliced = sliceTransactionsFrom(payload.transactions, meta.fromTransaction)
+    if (!sliced) return
+    if (
+      sliced.length === lastSyncedTxs.length &&
+      sliced.at(-1)?.id === lastSyncedTxs.at(-1)?.id &&
+      payload.authors === lastSyncedAuthors
+    ) {
+      return
+    }
+    lastSyncedTxs = sliced
+    lastSyncedAuthors = payload.authors
+    preloadedSnapshot = {
+      status: 'success',
+      data: buildEventDetail(event, meta, {transactions: sliced, authors: payload.authors}),
+      error: undefined,
+      isFetching: false,
+      dataUpdatedAt: 0,
+    }
   }
 
   const getCurrent = (): FetcherSnapshot<DocumentHistoryEventDetail> => {
@@ -289,32 +337,52 @@ function createPreloadedDetailSource(
       return getRangeSource().subscribe(onStoreChange)
     }
     let unsubRange: (() => void) | undefined
+    let lastNotified = preloadedSnapshot
+    const unsubSync = onOpenSync(instance, meta, (payload) => {
+      applySyncedPayload(payload)
+      if (preloadedSnapshot !== lastNotified) {
+        lastNotified = preloadedSnapshot
+        onStoreChange?.()
+      }
+    })
     const unsubBypass = onPreloadedBypass(instance, event, meta, () => {
       unsubBypass()
+      unsubSync()
       unsubRange = getRangeSource().subscribe(onStoreChange)
       onStoreChange?.()
     })
     return () => {
       unsubBypass()
+      unsubSync()
       unsubRange?.()
     }
   }
 
   const observable = new Observable<FetcherSnapshot<DocumentHistoryEventDetail>>((subscriber) => {
+    let lastNotified = preloadedSnapshot
     subscriber.next(getCurrent())
     if (isPreloadedBypassed(instance, event, meta)) {
       const sub = getRangeSource().observable.subscribe(subscriber)
       return () => sub.unsubscribe()
     }
     let rangeSub: Subscription | undefined
+    const unsubSync = onOpenSync(instance, meta, (payload) => {
+      applySyncedPayload(payload)
+      if (preloadedSnapshot !== lastNotified) {
+        lastNotified = preloadedSnapshot
+        subscriber.next(getCurrent())
+      }
+    })
     const unsubBypass = onPreloadedBypass(instance, event, meta, () => {
       unsubBypass()
+      unsubSync()
       rangeSub = getRangeSource()
         .observable.pipe(map(() => getCurrent()))
         .subscribe(subscriber)
     })
     return () => {
       unsubBypass()
+      unsubSync()
       rangeSub?.unsubscribe()
     }
   })

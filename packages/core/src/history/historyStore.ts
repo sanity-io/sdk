@@ -50,7 +50,7 @@ import {
   HISTORY_API_VERSION,
   type RawDocumentHistoryEvent,
 } from './historyClient'
-import {bypassOpenPreloadedEventsForDocument} from './historyEvent'
+import {syncOpenPreloadedEventsForDocument} from './historyEvent'
 import {
   DEFAULT_HISTORY_LIMIT,
   type DocumentHistoryMode,
@@ -712,6 +712,29 @@ function classifyLiveEvent(
   return undefined
 }
 
+function syncOpenEventsForUpdatedDocs(
+  instance: SanityInstance,
+  resource: DocumentResource,
+  content: HistoryEntryContent | undefined,
+  updatedDocIds: Iterable<string>,
+): void {
+  if (!content) return
+  for (const docId of updatedDocIds) {
+    const txs = content.openTransactions[docId]
+    if (!txs) continue
+    syncOpenPreloadedEventsForDocument(instance, resource, docId, txs, content.authors)
+    invalidateOpenHistoryTransactions(instance, resource, docId)
+  }
+}
+
+function getBatchUpdatedOpenDocIds(batch: FetchedHistoryBatch): string[] {
+  const updated: string[] = []
+  for (const [docId, txs] of Object.entries(batch.openTransactions)) {
+    if (txs.length > 0) updated.push(docId)
+  }
+  return updated
+}
+
 function hasKnownTransaction(
   entry: HistoryEntryState | undefined,
   targetDocumentId: string,
@@ -786,7 +809,15 @@ function runReloadOnce({
           existingOpen: currentContent,
         }).pipe(retryRead(credential, onError)),
       ),
-      tap((batch) => state.set('applyReloadHistory', applyReloadBatch(entryKey, resource, batch))),
+      tap((batch) => {
+        state.set('applyReloadHistory', applyReloadBatch(entryKey, resource, batch))
+        syncOpenEventsForUpdatedDocs(
+          instance,
+          resource,
+          state.get().entries[entryKey]?.content,
+          getBatchUpdatedOpenDocIds(batch),
+        )
+      }),
       catchError((error: unknown) => {
         onError(error)
         return EMPTY
@@ -840,12 +871,15 @@ function runTailFetchOnce({
           map((authors) => ({txs, authors})),
         )
       }),
-      tap(({txs, authors}) =>
+      tap(({txs, authors}) => {
         state.set(
           'appendOpenTailTransactions',
           applyOpenTailTransactions(entryKey, targetDocumentId, baselineRevisionId, txs, authors),
-        ),
-      ),
+        )
+        syncOpenEventsForUpdatedDocs(instance, resource, state.get().entries[entryKey]?.content, [
+          targetDocumentId,
+        ])
+      }),
       catchError((error: unknown) => {
         onError(error)
         return EMPTY
@@ -955,14 +989,6 @@ function observeHistoryEntry(
         (trigger) =>
           !hasKnownTransaction(state.get().entries[entryKey], trigger.targetDocumentId, trigger.id),
       ),
-      tap((trigger) => {
-        const openBaselineRev =
-          state.get().entries[entryKey]?.content?.openBaselineByDoc[trigger.targetDocumentId]
-        if (openBaselineRev) {
-          invalidateOpenHistoryTransactions(instance, key.resource, trigger.targetDocumentId)
-          bypassOpenPreloadedEventsForDocument(instance, key.resource, trigger.targetDocumentId)
-        }
-      }),
       switchMap((trigger) =>
         runTailFetchOnce({
           state,
@@ -1346,6 +1372,12 @@ const boundRefetchHistory = bindActionByResource(
     )
       .then((batch) => {
         state.set('refetchHistory', applyReloadBatch(entryKey, key.resource, batch))
+        syncOpenEventsForUpdatedDocs(
+          instance,
+          key.resource,
+          state.get().entries[entryKey]?.content,
+          getBatchUpdatedOpenDocIds(batch),
+        )
       })
       .catch((error: unknown) => {
         state.set('setHistoryError', setEntryError(entryKey, error))

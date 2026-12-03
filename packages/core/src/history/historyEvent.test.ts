@@ -591,4 +591,111 @@ describe('historyEvent', () => {
     expect(detail.changes).toHaveLength(1)
     expect(detail.changes[0]?.effects).toHaveLength(2)
   })
+
+  it('syncs subscribed preloaded open events on live tail updates without a parallel /transactions fetch', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
+      emitEventsResponse({
+        'book-1': [],
+        'drafts.book-1': [
+          {
+            type: 'createDocumentVersion',
+            author: 'p3q7gJsGh',
+            timestamp: '2026-12-01T20:34:14Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: '041c',
+          },
+        ],
+      }),
+    )
+
+    const edit1Tx: TransactionLogEventWithEffects = {
+      id: 'edit-1',
+      author: 'p3q7gJsGh',
+      timestamp: '2026-12-01T20:34:15Z',
+      documentIDs: ['drafts.book-1'],
+      effects: {'drafts.book-1': {apply: [1], revert: [0]}},
+    }
+    const edit2Tx: TransactionLogEventWithEffects = {
+      id: 'edit-2',
+      author: 'p3q7gJsGh',
+      timestamp: '2026-12-01T20:34:16Z',
+      documentIDs: ['drafts.book-1'],
+      effects: {'drafts.book-1': {apply: [2], revert: [1]}},
+    }
+
+    vi.mocked(fetchDocumentTransactions)
+      .mockReturnValueOnce(
+        of([
+          {
+            id: '041c',
+            author: 'p3q7gJsGh',
+            timestamp: '2026-12-01T20:34:14Z',
+            documentIDs: ['drafts.book-1'],
+            effects: {
+              'drafts.book-1': {
+                apply: [0, {_id: 'drafts.book-1', _system: {base: {id: 'book-1', rev: 'pub-1'}}}],
+                revert: [0, null],
+              },
+            },
+          },
+          edit1Tx,
+        ]),
+      )
+      .mockReturnValueOnce(of([edit2Tx]))
+
+    const historySource = getDocumentHistoryState(instance, BOOK)
+    const unsubHistory = historySource.subscribe()
+    await vi.waitFor(() => {
+      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['edit-1', '041c'])
+    })
+
+    // Subscribe two consumers to the initial preloaded open edit event BEFORE the live mutation
+    const initialEdit = historySource.getCurrent()![0]!
+    const detailSource = historyEvent.getState(instance, initialEdit)
+    const onChangeA = vi.fn()
+    const onChangeB = vi.fn()
+    const unsubDetailA = detailSource.subscribe(onChangeA)
+    const unsubDetailB = detailSource.subscribe(onChangeB)
+
+    const beforeSnap = detailSource.getCurrent()
+    expect(beforeSnap.status).toBe('success')
+    if (beforeSnap.status === 'success') {
+      expect(beforeSnap.data.changes[0]?.effects).toHaveLength(1)
+    }
+
+    // Emit live update mutation — only historyStore's incremental tail fetch should run (no parallel openHistoryTransactions fetch)
+    changes$.next({
+      type: 'mutation',
+      documentId: 'drafts.book-1',
+      transactionId: 'edit-2',
+      transition: 'update',
+      identity: 'p3q7gJsGh',
+      timestamp: '2026-12-01T20:34:16Z',
+      mutations: [],
+    })
+
+    await vi.waitFor(() => {
+      expect(onChangeA).toHaveBeenCalledTimes(1)
+      expect(onChangeB).toHaveBeenCalledTimes(1)
+    })
+
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
+    expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(expect.anything(), {
+      targetDocumentId: 'drafts.book-1',
+      fromTransaction: 'edit-1',
+      skipFromCursor: true,
+    })
+
+    const afterSnap = detailSource.getCurrent()
+    expect(afterSnap.status).toBe('success')
+    if (afterSnap.status === 'success') {
+      expect(afterSnap.data.timestamp).toBe('2026-12-01T20:34:16Z')
+      expect(afterSnap.data.changes[0]?.effects).toHaveLength(2)
+    }
+
+    unsubDetailA()
+    unsubDetailB()
+    unsubHistory()
+  })
 })
