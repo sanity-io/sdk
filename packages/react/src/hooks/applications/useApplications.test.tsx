@@ -91,7 +91,8 @@ it('keeps the applications shown when the next page fails to load, and can load 
 })
 
 it('does not read the list again when it re-renders with new but equal options after 30 seconds', async () => {
-  vi.useFakeTimers({toFake: ['Date']})
+  // React's scheduler runs on setImmediate, so it stays real
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']})
   onTestFinished(() => void vi.useRealTimers())
   read.mockImplementation(() => page(['a1'], null))
   const {result, rerender} = renderHook(() =>
@@ -103,7 +104,8 @@ it('does not read the list again when it re-renders with new but equal options a
   for (let i = 0; i < 3; i++) {
     vi.setSystemTime(Date.now() + 31_000)
     rerender()
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    // Fires every pending timer, so a read that is only delayed shows up too
+    await act(() => vi.runAllTimersAsync())
   }
 
   expect(read).toHaveBeenCalledTimes(1)

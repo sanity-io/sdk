@@ -11,7 +11,10 @@ import {createFetcherHook} from './createFetcherHook'
 vi.mock('../context/useSanityInstance', () => ({useSanityInstance: vi.fn()}))
 
 const STALE_TIME = 30_000 // the fetcher store's default
-const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+// Fires every pending timer, so a read that is only delayed shows up before a "not read" check.
+// Not for an entry with a polling interval, which never runs out of timers.
+const settle = () => act(() => vi.runAllTimersAsync())
+const POLL_MS = 50
 const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
 
 interface Options {
@@ -46,8 +49,10 @@ describe('createFetcherHook subscription', () => {
   let instance: SanityInstance
 
   beforeEach(() => {
-    // Only the clock: the store's own timers and microtasks still run
-    vi.useFakeTimers({toFake: ['Date']})
+    // React's scheduler runs on setImmediate, so it stays real
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
     instance = createSanityInstance({projectId: 'p', dataset: 'd'})
     vi.mocked(useSanityInstance).mockReturnValue(instance)
   })
@@ -80,10 +85,9 @@ describe('createFetcherHook subscription', () => {
 
     await act(() => fetcher.resolveState(instance, {id: 'b'}))
     rerender({id: 'b'})
-    await settle()
 
     expect(read).toHaveBeenLastCalledWith('p', {id: 'b'})
-    expect(result.current.data).toEqual([{id: 'b', projectId: 'p'}])
+    await vi.waitFor(() => expect(result.current.data).toEqual([{id: 'b', projectId: 'p'}]))
   })
 
   it('follows a new instance', async () => {
@@ -98,8 +102,7 @@ describe('createFetcherHook subscription', () => {
       await act(() => fetcher.resolveState(other, {id: 'a'}))
       vi.mocked(useSanityInstance).mockReturnValue(other)
       rerender()
-      await settle()
-      expect(result.current.data).toEqual([{id: 'a', projectId: 'p2'}])
+      await vi.waitFor(() => expect(result.current.data).toEqual([{id: 'a', projectId: 'p2'}]))
     } finally {
       other.dispose()
     }
@@ -112,7 +115,7 @@ describe('createFetcherHook subscription', () => {
       ({refetchInterval}: {refetchInterval: number | false}) => useList({id: 'a', refetchInterval}),
       {initialProps: {refetchInterval: false}},
     )
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
+    await settle()
     expect(read).toHaveBeenCalledTimes(1)
 
     rerender({refetchInterval: 20})
@@ -130,9 +133,8 @@ describe('createFetcherHook subscription', () => {
 
     later(STALE_TIME)
     renderHook(() => useList({id: 'a'}))
-    await settle()
 
-    expect(read).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
   })
 
   it('still refetches when the entry is invalidated', async () => {
@@ -142,9 +144,8 @@ describe('createFetcherHook subscription', () => {
     await settle()
 
     act(() => fetcher.invalidate(instance, {id: 'a'}))
-    await settle()
 
-    expect(read).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
   })
 
   it('still refetches stale data when the tab becomes visible again', async () => {
@@ -155,9 +156,8 @@ describe('createFetcherHook subscription', () => {
 
     later(STALE_TIME)
     act(() => void document.dispatchEvent(new Event('visibilitychange')))
-    await settle()
 
-    expect(read).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
   })
 
   it('still retries a failed refetch while mounted', async () => {
@@ -173,8 +173,7 @@ describe('createFetcherHook subscription', () => {
     act(() => fetcher.invalidate(instance, {id: 'a'}))
 
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3), {timeout: 5000})
-    await settle()
-    expect(result.current.error).toBeUndefined()
+    await vi.waitFor(() => expect(result.current.error).toBeUndefined())
   })
 
   describe('a change on the server still reaches a mounted consumer', () => {
@@ -204,9 +203,8 @@ describe('createFetcherHook subscription', () => {
 
     it('on its polling interval, with no re-render', async () => {
       const {read, fetcher, useList} = setup()
-      await fetcher.resolveState(instance, {id: 'a', refetchInterval: 50})
-      const {result} = renderHook(() => useList({id: 'a', refetchInterval: 50}))
-      await settle()
+      await fetcher.resolveState(instance, {id: 'a', refetchInterval: POLL_MS})
+      const {result} = renderHook(() => useList({id: 'a', refetchInterval: POLL_MS}))
 
       changeOnServer(read)
       const started = performance.now()
@@ -216,9 +214,8 @@ describe('createFetcherHook subscription', () => {
 
     it('on its polling interval while it re-renders with new but equal params', async () => {
       const {read, fetcher, useList} = setup()
-      await fetcher.resolveState(instance, {id: 'a', refetchInterval: 50})
-      const {result, rerender} = renderHook(() => useList({id: 'a', refetchInterval: 50}))
-      await settle()
+      await fetcher.resolveState(instance, {id: 'a', refetchInterval: POLL_MS})
+      const {result, rerender} = renderHook(() => useList({id: 'a', refetchInterval: POLL_MS}))
 
       changeOnServer(read)
       const started = performance.now()

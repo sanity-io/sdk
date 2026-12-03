@@ -75,28 +75,27 @@ it("follows the Dashboard's organization, so a change there reaches the mounted 
 
   // A change to organization b's value alone
   version = 3
-  await act(async () => {
-    userPreference.invalidate(instance, 'viewer', KEY, {...OPTIONS, organizationId: 'b'})
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  })
+  act(() => userPreference.invalidate(instance, 'viewer', KEY, {...OPTIONS, organizationId: 'b'}))
 
+  await vi.waitFor(() => expect(result.current.data.value).toEqual({version: 3}))
   expect(reads.at(-1)).toContain('/organizations/b/')
-  expect(result.current.data.value).toEqual({version: 3})
 })
 
 it('reads once while the organization stays the same and the options are new but equal', async () => {
   publish('a')
   await userPreference.resolveState(instance, 'viewer', KEY, OPTIONS)
-  const {rerender} = renderHook(() => useUserPreference(KEY, {refetchInterval: false}))
-  // Let the subscription settle while the value is still fresh
-  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
-  expect(reads).toHaveLength(1)
-  vi.useFakeTimers({toFake: ['Date']})
+  // Reads are batched on an rxjs debounce, which runs on setInterval. React's scheduler runs on
+  // setImmediate, so it stays real
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']})
   try {
+    const {rerender} = renderHook(() => useUserPreference(KEY, {refetchInterval: false}))
+    // Fires every pending timer, so a read that is only delayed shows up too
+    await act(() => vi.runAllTimersAsync())
+    expect(reads).toHaveLength(1)
     for (let i = 0; i < 3; i++) {
       vi.setSystemTime(Date.now() + 31_000)
       rerender()
-      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+      await act(() => vi.runAllTimersAsync())
     }
   } finally {
     vi.useRealTimers()
