@@ -51,6 +51,20 @@ export const SDKSessionEnded = defineEvent<
 })
 
 /** @internal */
+export type HookPerformanceOperation = 'suspend' | 'fetch' | 'refetch' | 'mutation'
+
+/** @internal */
+export interface PerformanceMetrics {
+  count: number
+  errorCount: number
+  minDurationMs: number
+  maxDurationMs: number
+  avgDurationMs: number
+  p50DurationMs: number
+  p95DurationMs: number
+}
+
+/** @internal */
 export const SDKError = defineEvent<{
   errorType: string
   hookName: string
@@ -58,4 +72,31 @@ export const SDKError = defineEvent<{
   name: 'SDK Error',
   version: 1,
   description: 'Runtime error caught in the SDK',
+})
+
+/** @internal */
+export const SDKApiPerformance = defineEvent<
+  TelemetryAttribution &
+    PerformanceMetrics & {
+      tag: string
+      method: string
+      useCdn: boolean
+    }
+>({
+  name: 'SDK API Performance',
+  version: 1,
+  description: 'Aggregated API request latency and error counts by request tag',
+})
+
+/** @internal */
+export const SDKHookPerformance = defineEvent<
+  TelemetryAttribution &
+    PerformanceMetrics & {
+      hookName: string
+      operation: HookPerformanceOperation
+    }
+>({
+  name: 'SDK Hook Performance',
+  version: 1,
+  description: 'Aggregated hook and store operation latency and error counts',
 })

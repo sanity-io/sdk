@@ -4,6 +4,8 @@ import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {getAuthMethodState, getClientAuthState, getTokenState} from '../auth/authStore'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
+import {isTelemetryEnabled} from '../telemetry/environment'
+import {drainPerformanceSummaries} from '../telemetry/performance'
 import {getClient, getClientState} from './clientStore'
 
 // Mock dependencies
@@ -11,10 +13,15 @@ vi.mock('@sanity/client')
 
 vi.mock('../auth/authStore')
 
+vi.mock('../telemetry/environment', () => ({
+  isTelemetryEnabled: vi.fn(() => false),
+}))
+
 let instance: SanityInstance
 let authMethod$: Subject<'cookie' | 'localstorage' | undefined>
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(isTelemetryEnabled).mockReturnValue(false)
 
   // Initialize Subjects ONCE per test run before mocks use them
   authMethod$ = new Subject<'cookie' | 'localstorage' | undefined>()
@@ -445,6 +452,45 @@ describe('clientStore', () => {
       const [config] = vi.mocked(createClient).mock.calls[0]
       expect(config).toMatchObject({token: 'caller-token'})
       expect(config).not.toHaveProperty('auth')
+    })
+  })
+
+  describe('telemetry requestHandler', () => {
+    it('attaches a telemetry requestHandler when telemetry is enabled', async () => {
+      vi.mocked(isTelemetryEnabled).mockReturnValue(true)
+
+      getClient(instance, {apiVersion: '2024-11-12'})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(typeof config.requestHandler).toBe('function')
+
+      await config.requestHandler!(
+        {
+          url: 'https://test-project.api.sanity.io/v2024-11-12/data/query/test-dataset',
+          method: 'GET',
+          tag: 'query',
+        } as never,
+        async () => ({result: []}),
+      )
+
+      expect(drainPerformanceSummaries(instance).api).toEqual([
+        expect.objectContaining({
+          tag: 'query',
+          method: 'GET',
+          useCdn: false,
+          count: 1,
+          errorCount: 0,
+        }),
+      ])
+    })
+
+    it('omits requestHandler when telemetry is disabled', () => {
+      vi.mocked(isTelemetryEnabled).mockReturnValue(false)
+
+      getClient(instance, {apiVersion: '2024-11-12'})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(config).not.toHaveProperty('requestHandler')
     })
   })
 })

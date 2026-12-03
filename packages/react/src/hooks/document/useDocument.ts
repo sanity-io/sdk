@@ -5,6 +5,7 @@ import {
   type ResolveDocument,
   resolveDocument,
 } from '@sanity/sdk'
+import {traceOperation} from '@sanity/sdk/_internal'
 import {identity} from 'rxjs'
 
 import {type DocumentHandle} from '../../config/handles'
@@ -26,7 +27,7 @@ const useDocumentValue = createStateSourceHook({
     getDocumentState(instance, options).getCurrent() === undefined,
   // Extract handle part for resolveDocument
   suspender: (instance, options: DocumentOptions<string | undefined>) =>
-    resolveDocument(instance, options),
+    traceOperation(instance, 'useDocument', 'suspend', resolveDocument(instance, options)),
   getConfig: identity as (
     options: DocumentOptions<string | undefined>,
   ) => DocumentOptions<string | undefined>,

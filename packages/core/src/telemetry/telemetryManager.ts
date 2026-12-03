@@ -9,15 +9,19 @@ import {
 } from '@sanity/telemetry'
 
 import {createLogger} from '../utils/logger'
+import {setCleanupInterval} from '../utils/setCleanupTimeout'
 import {CORE_SDK_VERSION} from '../version'
 import {type TelemetryEnvironment} from './environment'
 import {
+  SDKApiPerformance,
   SDKError,
   SDKHookMounted,
+  SDKHookPerformance,
   SDKSessionEnded,
   SDKSessionStarted,
   type TelemetryRuntimeContext,
 } from './events'
+import {type PerformanceSummaries} from './performance'
 
 const FLUSH_INTERVAL_MS = 30_000
 const CONSENT_TAG = 'telemetry-consent.sdk'
@@ -54,6 +58,9 @@ export interface TelemetryManager {
   /** Log a "SDK Error" event */
   logError(errorType: string, hookName: string): void
 
+  /** Drain and log any buffered API and hook performance summaries */
+  flushPerformance(): void
+
   /** Log a "SDK Session Ended" event and tear down the store */
   endSession(): void
 
@@ -71,6 +78,7 @@ interface TelemetryManagerOptions {
   environment: TelemetryEnvironment
   authMethod: string
   runtimeContext: TelemetryRuntimeContext
+  drainPerformance?: () => PerformanceSummaries
 }
 
 /**
@@ -83,7 +91,15 @@ interface TelemetryManagerOptions {
  * @internal
  */
 export function createTelemetryManager(options: TelemetryManagerOptions): TelemetryManager {
-  const {sessionId, getClient, projectId, environment, authMethod, runtimeContext} = options
+  const {
+    sessionId,
+    getClient,
+    projectId,
+    environment,
+    authMethod,
+    runtimeContext,
+    drainPerformance,
+  } = options
   const startedAt = Date.now()
   const emittedHooks = new Set<string>()
 
@@ -146,6 +162,29 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
 
   const logger: TelemetryLogger<Record<string, unknown>> = store.logger
 
+  const flushPerformance = (): void => {
+    if (!drainPerformance) return
+    const {api, hooks} = drainPerformance()
+    for (const summary of api) {
+      log.debug('event: SDK API Performance', {...summary, authMethod, runtimeContext})
+      logger.log(SDKApiPerformance, {...summary, authMethod, runtimeContext})
+    }
+    for (const summary of hooks) {
+      log.debug('event: SDK Hook Performance', {...summary, authMethod, runtimeContext})
+      logger.log(SDKHookPerformance, {...summary, authMethod, runtimeContext})
+    }
+  }
+
+  let perfInterval: ReturnType<typeof setInterval> | undefined = drainPerformance
+    ? setCleanupInterval(flushPerformance, FLUSH_INTERVAL_MS)
+    : undefined
+
+  const stopPerfInterval = (): void => {
+    if (perfInterval === undefined) return
+    clearInterval(perfInterval)
+    perfInterval = undefined
+  }
+
   return {
     async checkConsent() {
       const {status} = await resolveConsent()
@@ -181,7 +220,11 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
       logger.log(SDKError, {errorType, hookName})
     },
 
+    flushPerformance,
+
     endSession() {
+      stopPerfInterval()
+      flushPerformance()
       const durationSeconds = Math.round((Date.now() - startedAt) / 1000)
       log.debug('event: SDK Session Ended', {
         durationSeconds,
@@ -204,6 +247,7 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
     },
 
     dispose() {
+      stopPerfInterval()
       store.end()
     },
 

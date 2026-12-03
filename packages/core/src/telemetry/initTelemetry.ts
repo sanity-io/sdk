@@ -1,6 +1,7 @@
 import {type SanityInstance} from '../store/createSanityInstance'
 import {createLogger} from '../utils/logger'
 import {getTelemetryEnvironment} from './environment'
+import {drainPerformanceSummaries, markPerformanceDenied} from './performance'
 import {type TelemetryManager} from './telemetryManager'
 
 const DEFAULT_TELEMETRY_API_VERSION = '2024-11-12'
@@ -70,51 +71,17 @@ export function initTelemetry(instance: SanityInstance, projectId: string): void
     .then(async ([{createTelemetryManager}, {getClient}, {getTokenState}, {isStudioConfig}]) => {
       if (instance.isDisposed()) {
         initInFlight.delete(instance)
+        markPerformanceDenied(instance)
         logger.debug('telemetry skipped: instance disposed before imports resolved')
         return
       }
 
-      // Wait for the auth store to resolve a token. The client needs a
-      // Bearer token for the consent check and batch POSTs. If the token
-      // is already available (e.g. static token config), this resolves
-      // immediately. For OAuth/localStorage discovery it waits for the
-      // first emission. For unauthenticated apps the promise never
-      // resolves, which is fine since telemetry requires auth anyway.
-      const token = getTokenState(instance).getCurrent()
-      logger.trace('auth token check', {tokenPresent: !!token, internal: true})
-
-      if (!token) {
-        logger.debug('waiting for auth token')
-        const hasToken = await new Promise<boolean>((resolve) => {
-          if (instance.isDisposed()) return resolve(false)
-          const cleanup = {unsubscribe: () => {}}
-          const unsub = instance.onDispose(() => {
-            cleanup.unsubscribe()
-            resolve(false)
-          })
-          // The token observable is a `shareReplay({bufferSize: 1, refCount: true})`
-          // (see `createStateSourceAction`), so it can deliver a buffered value
-          // synchronously while we're still inside `.subscribe(cb)`. At that
-          // moment `sub` is in the TDZ, so the callback can't reach it. We
-          // gate on a `received` flag and let the post-subscribe block do the
-          // unsubscribe in the sync-emission case.
-          let received = false
-          const sub = getTokenState(instance).observable.subscribe((t) => {
-            if (received || !t) return
-            received = true
-            logger.debug('auth token received')
-            unsub()
-            resolve(true)
-            cleanup.unsubscribe()
-          })
-          cleanup.unsubscribe = () => sub.unsubscribe()
-          if (received) cleanup.unsubscribe()
-        })
-        if (!hasToken || instance.isDisposed()) {
-          initInFlight.delete(instance)
-          logger.debug('telemetry skipped: no token resolved or instance disposed')
-          return
-        }
+      const hasToken = await waitForAuthToken(instance, getTokenState)
+      if (!hasToken || instance.isDisposed()) {
+        initInFlight.delete(instance)
+        markPerformanceDenied(instance)
+        logger.debug('telemetry skipped: no token resolved or instance disposed')
+        return
       }
 
       const config = instance.config
@@ -134,12 +101,14 @@ export function initTelemetry(instance: SanityInstance, projectId: string): void
         environment,
         authMethod,
         runtimeContext,
+        drainPerformance: () => drainPerformanceSummaries(instance),
       })
 
       const consented = await manager.checkConsent()
       logger.debug('consent check complete', {consented})
       if (!consented || instance.isDisposed()) {
         initInFlight.delete(instance)
+        markPerformanceDenied(instance)
         manager.dispose()
         return
       }
@@ -167,10 +136,12 @@ export function initTelemetry(instance: SanityInstance, projectId: string): void
         projectId,
         perspective,
       })
+      manager.flushPerformance()
 
       instance.onDispose(() => {
         manager.endSession()
         telemetryManagers.delete(instance)
+        markPerformanceDenied(instance)
         logger.debug('telemetry session ended')
       })
     })
@@ -225,4 +196,47 @@ function findManager(instance: SanityInstance): TelemetryManager | undefined {
 
 function getRootInstance(instance: SanityInstance): SanityInstance {
   return instance
+}
+
+type GetTokenState = typeof import('../auth/authStore').getTokenState
+
+/**
+ * Waits for the auth store to resolve a Bearer token for consent checks and
+ * batch POSTs. Resolves immediately when a token is already present; returns
+ * false if the instance is disposed before a token arrives.
+ */
+async function waitForAuthToken(
+  instance: SanityInstance,
+  getTokenState: GetTokenState,
+): Promise<boolean> {
+  const token = getTokenState(instance).getCurrent()
+  logger.trace('auth token check', {tokenPresent: !!token, internal: true})
+  if (token) return true
+
+  logger.debug('waiting for auth token')
+  return new Promise<boolean>((resolve) => {
+    if (instance.isDisposed()) return resolve(false)
+    const cleanup = {unsubscribe: () => {}}
+    const unsub = instance.onDispose(() => {
+      cleanup.unsubscribe()
+      resolve(false)
+    })
+    // The token observable is a `shareReplay({bufferSize: 1, refCount: true})`
+    // (see `createStateSourceAction`), so it can deliver a buffered value
+    // synchronously while we're still inside `.subscribe(cb)`. At that
+    // moment `sub` is in the TDZ, so the callback can't reach it. We
+    // gate on a `received` flag and let the post-subscribe block do the
+    // unsubscribe in the sync-emission case.
+    let received = false
+    const sub = getTokenState(instance).observable.subscribe((t) => {
+      if (received || !t) return
+      received = true
+      logger.debug('auth token received')
+      unsub()
+      resolve(true)
+      cleanup.unsubscribe()
+    })
+    cleanup.unsubscribe = () => sub.unsubscribe()
+    if (received) cleanup.unsubscribe()
+  })
 }

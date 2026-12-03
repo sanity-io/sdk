@@ -1,5 +1,11 @@
-import {getQueryState, type QueryOptions, resolveQuery, type ResolveQueryResult} from '@sanity/sdk'
-import {getQueryKey, parseQueryKey} from '@sanity/sdk/_internal'
+import {
+  getQueryState,
+  type QueryOptions,
+  resolveQuery,
+  type ResolveQueryResult,
+  type SanityInstance,
+} from '@sanity/sdk'
+import {getQueryKey, parseQueryKey, traceOperation} from '@sanity/sdk/_internal'
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition} from 'react'
 
 import {useSanityInstance} from '../context/useSanityInstance'
@@ -8,6 +14,20 @@ import {
   type WithResourceNameSupport,
 } from '../helpers/useNormalizedResourceOptions'
 import {trackHookUsage} from '../helpers/useTrackHookUsage'
+
+function resolveTrackedQuery(
+  instance: SanityInstance,
+  options: QueryOptions & {signal: AbortSignal},
+): Promise<unknown> {
+  return traceOperation(
+    instance,
+    'useQuery',
+    'suspend',
+    resolveQuery(instance, options),
+    options.signal,
+  )
+}
+
 /**
  * Hook options for useQuery, supporting both direct resource and resourceName.
  * @beta
@@ -214,7 +234,7 @@ export function useQuery(options: WithResourceNameSupport<QueryOptions>): {
     const deferred = parseQueryKey(deferredQueryKey)
 
     // eslint-disable-next-line react-hooks/refs -- intentional during suspended render; see comment above.
-    throw resolveQuery(instance, {...deferred, signal: currentSignal})
+    throw resolveTrackedQuery(instance, {...deferred, signal: currentSignal})
   }
 
   // Subscribe to updates and get the current data

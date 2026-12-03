@@ -6,6 +6,7 @@ import {
   resolveProjection,
   type ResolveProjectionResult,
 } from '@sanity/sdk'
+import {traceOperation} from '@sanity/sdk/_internal'
 import {useCallback, useMemo, useSyncExternalStore} from 'react'
 import {distinctUntilChanged, EMPTY, Observable, startWith, switchMap} from 'rxjs'
 
@@ -228,7 +229,12 @@ export function useDocumentProjection<TData extends object>({
   )
 
   if (stateSource.getCurrent()?.data === null) {
-    throw resolveProjection(instance, projectionOptions)
+    throw traceOperation(
+      instance,
+      'useDocumentProjection',
+      'suspend',
+      resolveProjection(instance, projectionOptions),
+    )
   }
 
   // Create subscribe function for useSyncExternalStore

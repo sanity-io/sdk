@@ -3,13 +3,15 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {getTokenState} from '../auth/authStore'
 import {type SanityConfig} from '../config/sanityConfig'
 import {createSanityInstance} from '../store/createSanityInstance'
-import {getTelemetryEnvironment} from './environment'
+import {getTelemetryEnvironment, isTelemetryEnabled} from './environment'
 import {type TelemetryRuntimeContext} from './events'
 import {getTelemetryManager, initTelemetry, trackHookMounted} from './initTelemetry'
+import {drainPerformanceSummaries, recordApiPerformance} from './performance'
 import {createTelemetryManager} from './telemetryManager'
 
 vi.mock('./environment', () => ({
   getTelemetryEnvironment: vi.fn(() => null),
+  isTelemetryEnabled: vi.fn(() => false),
 }))
 
 vi.mock('./telemetryManager', () => ({
@@ -18,6 +20,7 @@ vi.mock('./telemetryManager', () => ({
     logSessionStarted: vi.fn(),
     logHookFirstUsed: vi.fn(),
     logError: vi.fn(),
+    flushPerformance: vi.fn(),
     endSession: vi.fn(),
     dispose: vi.fn(),
     hooksUsed: new Set(),
@@ -220,6 +223,7 @@ describe('initTelemetry', () => {
       logSessionStarted: vi.fn(),
       logHookFirstUsed: vi.fn(),
       logError: vi.fn(),
+      flushPerformance: vi.fn(),
       endSession: vi.fn(),
       dispose: vi.fn(),
       hooksUsed: new Set(),
@@ -479,6 +483,76 @@ describe('initTelemetry', () => {
         expect.objectContaining({projectId: 'abc123'}),
       )
       expect(handle.subscriberCount()).toBe(0)
+
+      instance.dispose()
+    })
+  })
+
+  describe('performance buffer lifecycle', () => {
+    it('wires drainPerformance and flushes cold-start metrics when consent is granted', async () => {
+      vi.mocked(getTelemetryEnvironment).mockReturnValue('development')
+      vi.mocked(isTelemetryEnabled).mockReturnValue(true)
+
+      const instance = createSanityInstance()
+      recordApiPerformance(instance, {
+        tag: 'query',
+        method: 'GET',
+        useCdn: true,
+        durationMs: 30,
+        isError: false,
+      })
+
+      initTelemetry(instance, 'abc123')
+      await flushPromises()
+
+      const manager = vi.mocked(createTelemetryManager).mock.results[0].value
+      expect(manager.flushPerformance).toHaveBeenCalledTimes(1)
+
+      const passedOptions = vi.mocked(createTelemetryManager).mock.calls[0][0]
+      expect(passedOptions.drainPerformance?.().api).toEqual([
+        expect.objectContaining({tag: 'query', count: 1}),
+      ])
+
+      instance.dispose()
+    })
+
+    it('discards buffered metrics and stops collecting when consent is denied', async () => {
+      vi.mocked(getTelemetryEnvironment).mockReturnValue('development')
+      vi.mocked(isTelemetryEnabled).mockReturnValue(true)
+
+      const instance = createSanityInstance()
+      recordApiPerformance(instance, {
+        tag: 'query',
+        method: 'GET',
+        useCdn: true,
+        durationMs: 30,
+        isError: false,
+      })
+
+      vi.mocked(createTelemetryManager).mockReturnValueOnce({
+        checkConsent: vi.fn(() => Promise.resolve(false)),
+        logSessionStarted: vi.fn(),
+        logHookFirstUsed: vi.fn(),
+        logError: vi.fn(),
+        flushPerformance: vi.fn(),
+        endSession: vi.fn(),
+        dispose: vi.fn(),
+        hooksUsed: new Set(),
+      })
+
+      initTelemetry(instance, 'abc123')
+      await flushPromises()
+
+      expect(drainPerformanceSummaries(instance)).toEqual({api: [], hooks: []})
+
+      recordApiPerformance(instance, {
+        tag: 'after-deny',
+        method: 'GET',
+        useCdn: false,
+        durationMs: 10,
+        isError: false,
+      })
+      expect(drainPerformanceSummaries(instance)).toEqual({api: [], hooks: []})
 
       instance.dispose()
     })
