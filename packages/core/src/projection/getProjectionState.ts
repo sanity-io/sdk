@@ -18,15 +18,15 @@ import {
 } from './types'
 import {
   getProjectionKey,
-  isProjectionSettled,
   PROJECTION_STATE_CLEAR_DELAY,
   STABLE_PENDING_PROJECTION,
   validateProjection,
 } from './util'
 
 /**
- * Keeps a fetched value as cache once nothing subscribes to it. A value that was never fetched
- * is dropped instead, so it isn't read back later as "not found".
+ * Keeps found data as cache once nothing subscribes to it. A value with no data, whether never
+ * fetched or not found, is dropped instead, so the next reader waits for a fresh fetch rather
+ * than reading a stale "not found".
  */
 function releaseProjectionValue<TValue extends object>(
   values: DocumentProjectionValues<TValue>,
@@ -34,9 +34,9 @@ function releaseProjectionValue<TValue extends object>(
 ): DocumentProjectionValues<TValue> {
   const value = values[projectionHash]
   if (!value) return values
-  return isProjectionSettled(value)
-    ? {...values, [projectionHash]: {data: value.data, isPending: false}}
-    : omitProperty(values, projectionHash)
+  return value.data === null
+    ? omitProperty(values, projectionHash)
+    : {...values, [projectionHash]: {data: value.data, isPending: false}}
 }
 
 /**

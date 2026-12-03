@@ -464,4 +464,39 @@ describe('useDocumentProjection', () => {
     expect(screen.getByText('Not found')).toBeInTheDocument()
     expect(resolveProjection).not.toHaveBeenCalled()
   })
+
+  test('it does not suspend again when a settled projection refetches', async () => {
+    getCurrent.mockReturnValue({data: null, isPending: false})
+    let notify: () => void = () => {}
+    subscribe.mockImplementation((onStoreChanged: () => void) => {
+      notify = onStoreChanged
+      return () => {}
+    })
+    vi.mocked(resolveProjection)
+      .mockClear()
+      .mockReturnValue(new Promise(() => {}))
+
+    function MissingComponent() {
+      const {data, isPending} = useDocumentProjection<ProjectionResult>({
+        ...mockDocument,
+        projection: '{title}',
+      })
+      return <div>{data === null ? (isPending ? 'Refreshing' : 'Not found') : 'Found'}</div>
+    }
+
+    render(
+      <ResourceProvider fallback={<div>Loading...</div>}>
+        <MissingComponent />
+      </ResourceProvider>,
+    )
+    expect(screen.getByText('Not found')).toBeInTheDocument()
+
+    // The released value is gone, so a re-subscribe reads it as pending again
+    getCurrent.mockReturnValue({data: null, isPending: true})
+    await act(async () => notify())
+
+    expect(screen.getByText('Refreshing')).toBeInTheDocument()
+    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    expect(resolveProjection).not.toHaveBeenCalled()
+  })
 })

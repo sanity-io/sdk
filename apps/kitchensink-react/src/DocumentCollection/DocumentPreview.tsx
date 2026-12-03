@@ -24,9 +24,9 @@ export function DocumentPreview(documentPreviewProps: DocumentPreviewProps): Rea
 
 function DocumentPreviewResolved({onClick, ...docHandle}: DocumentPreviewProps): React.ReactNode {
   const ref = useRef(null)
-  const {
-    data: {title, subtitle, media, _status},
-  } = useDocumentPreview({...docHandle, ref})
+  const {data} = useDocumentPreview({...docHandle, ref})
+  // `data` is null when the document doesn't exist or can't be read
+  const {title = 'Not found', subtitle, media, _status}: Partial<typeof data> = data ?? {}
 
   let statusLabel
   if (_status?.lastEditedPublishedAt && _status?.lastEditedDraftAt) {

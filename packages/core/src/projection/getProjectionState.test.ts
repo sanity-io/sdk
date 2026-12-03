@@ -340,7 +340,29 @@ describe('getProjectionState', () => {
       // and a later call starts over
       const next = resolveProjection(instance, {...docHandle, projection: projection1})
       expect(next).not.toBe(first)
+      setValue({data: {name: 'Found'}, isPending: false})
       await next
+    })
+
+    it('fetches again instead of reusing a released "not found"', async () => {
+      const missing = resolveProjection(instance, {...docHandle, projection: projection1})
+      setValue({data: null, isPending: false})
+      await expect(missing).resolves.toEqual({data: null, isPending: false})
+
+      // Nothing subscribes any more, so the value is released
+      await vi.advanceTimersByTimeAsync(PROJECTION_STATE_CLEAR_DELAY)
+      expect(state.get().values[docHandle.documentId]?.[hash1]).toBeUndefined()
+
+      // The document has been created since: a new read waits for the fetch
+      const settled = vi.fn()
+      void resolveProjection(instance, {...docHandle, projection: projection1}).then(settled)
+      await vi.advanceTimersByTimeAsync(PROJECTION_STATE_CLEAR_DELAY)
+      expect(settled).not.toHaveBeenCalled()
+
+      setValue({data: {name: 'Created'}, isPending: false})
+      await vi.waitFor(() =>
+        expect(settled).toHaveBeenCalledWith({data: {name: 'Created'}, isPending: false}),
+      )
     })
   })
 })

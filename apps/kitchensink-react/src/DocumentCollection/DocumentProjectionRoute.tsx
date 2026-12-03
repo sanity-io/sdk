@@ -63,30 +63,30 @@ function ProjectionData({
   return (
     <>
       <TD ref={ref} padding={2} data-testid={`projection-name-${docHandle.documentId}`}>
-        {data.name || 'Untitled'}
+        {data?.name || 'Untitled'}
       </TD>
       {projectionType === 'favoriteBooks' ? (
         <>
           <TD padding={2} data-testid={`projection-favorite-books-${docHandle.documentId}`}>
-            {data.favoriteBookTitles?.filter(Boolean).join(', ') || 'No favorite books'}
+            {data?.favoriteBookTitles?.filter(Boolean).join(', ') || 'No favorite books'}
           </TD>
         </>
       ) : projectionType === 'bestFriend' ? (
         <>
           <TD padding={2} data-testid={`projection-best-friend-${docHandle.documentId}`}>
-            {data.bestFriend?.name || 'No best friend'}
+            {data?.bestFriend?.name || 'No best friend'}
           </TD>
           <TD padding={2} data-testid={`projection-role-${docHandle.documentId}`}>
-            {data.role || 'No role'}
+            {data?.role || 'No role'}
           </TD>
         </>
       ) : (
         <>
           <TD padding={2} data-testid={`projection-book-count-${docHandle.documentId}`}>
-            {data.bookCount ?? 0} books
+            {data?.bookCount ?? 0} books
           </TD>
           <TD padding={2} data-testid={`projection-has-books-${docHandle.documentId}`}>
-            {data.hasBooks ? 'Yes' : 'No'}
+            {data?.hasBooks ? 'Yes' : 'No'}
           </TD>
         </>
       )}
