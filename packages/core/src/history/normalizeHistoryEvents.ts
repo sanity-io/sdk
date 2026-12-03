@@ -60,6 +60,10 @@ const RAW_TO_DEFAULT_ACTION: Record<RawDocumentHistoryEvent['type'], DocumentHis
   createDocumentVersion: 'created',
 }
 
+function nonEmpty(value: string | undefined): string | undefined {
+  return value ? value : undefined
+}
+
 function isWithinMergeWindow(timestampA: string, timestampB: string): boolean {
   return Math.abs(Date.parse(timestampA) - Date.parse(timestampB)) < MERGE_WINDOW_MS
 }
@@ -86,11 +90,14 @@ function mergeTwoRawEvents(
   secondary: RawDocumentHistoryEvent,
 ): RawDocumentHistoryEvent {
   if (primary.type === 'publishDocumentVersion' && secondary.type === 'publishDocumentVersion') {
+    const versionRevisionId =
+      nonEmpty(primary.versionRevisionId) ?? nonEmpty(secondary.versionRevisionId)
+    const releaseId = nonEmpty(primary.releaseId) ?? nonEmpty(secondary.releaseId)
     return {
       ...secondary,
       ...primary,
-      versionRevisionId: primary.versionRevisionId ?? secondary.versionRevisionId,
-      releaseId: primary.releaseId ?? secondary.releaseId,
+      ...(versionRevisionId !== undefined ? {versionRevisionId} : {}),
+      ...(releaseId !== undefined ? {releaseId} : {}),
       contributors: primary.contributors ?? secondary.contributors,
     }
   }
@@ -98,12 +105,12 @@ function mergeTwoRawEvents(
 }
 
 /**
- * Merges two raw event lists for a single variant, deduplicating by canonical event key and
- * ordering newest first while preserving relative server order on equal timestamps.
+ * Merges two raw event lists for a single document stream, deduplicating by canonical event key
+ * and ordering newest first while preserving relative server order on equal timestamps.
  *
  * @internal
  */
-export function mergeRawVariantEvents(
+export function mergeRawDocumentEvents(
   primary: readonly RawDocumentHistoryEvent[],
   secondary: readonly RawDocumentHistoryEvent[],
 ): RawDocumentHistoryEvent[] {
@@ -157,7 +164,8 @@ function toMilestone(
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
   fallbackReleaseId?: string,
 ): DocumentHistoryEvent {
-  const releaseId = ('releaseId' in event ? event.releaseId : undefined) ?? fallbackReleaseId
+  const rawReleaseId = 'releaseId' in event ? nonEmpty(event.releaseId) : undefined
+  const releaseId = rawReleaseId ?? nonEmpty(fallbackReleaseId)
   return {
     id: getCanonicalEventId(event),
     action,
@@ -199,7 +207,7 @@ function mapCreateVersionEvent(
     authors: Readonly<Record<string, DocumentHistoryAuthor>>
   },
 ): DocumentHistoryEvent | undefined {
-  if (isVersion) {
+  if (isVersion && (releaseName !== undefined || nonEmpty(ev.releaseId) !== undefined)) {
     return toMilestone(ev, 'created', authors, releaseName)
   }
   if (isBeforeDeleteGroup(ev.timestamp, deletedAtMs)) {
@@ -208,7 +216,7 @@ function mapCreateVersionEvent(
   return toMilestone(ev, seenLifecycleClose ? 'created' : 'draft', authors)
 }
 
-function normalizeVariantStream(
+function normalizeVersionStream(
   rawEvents: readonly RawDocumentHistoryEvent[],
   {
     isVersion,
@@ -228,6 +236,7 @@ function normalizeVariantStream(
 
   for (let i = 0; i < rawEvents.length; i++) {
     const ev = rawEvents[i]!
+    const closedBefore = seenLifecycleClose
     if (isLifecycleClose(ev)) seenLifecycleClose = true
     if (consumed.has(i)) continue
 
@@ -237,7 +246,7 @@ function normalizeVariantStream(
             isVersion,
             releaseName,
             deletedAtMs,
-            seenLifecycleClose,
+            seenLifecycleClose: closedBefore,
             authors,
           })
         : toMilestone(
@@ -250,7 +259,7 @@ function normalizeVariantStream(
     if (milestone) result.push(milestone)
   }
 
-  return result
+  return squashConsecutiveEdits(result)
 }
 
 function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
@@ -301,7 +310,7 @@ function mergeMilestones(
       byId.set(event.id, event)
       continue
     }
-    if (existing.releaseId === undefined && event.releaseId !== undefined) {
+    if (!existing.releaseId && event.releaseId) {
       byId.set(event.id, {...existing, releaseId: event.releaseId})
     }
   }
@@ -309,8 +318,8 @@ function mergeMilestones(
 }
 
 /**
- * Translates raw per-variant `/events/documents` responses into a single clean milestone timeline
- * for a document, hiding variant IDs, folding completed draft/version creations into their
+ * Translates raw per-document `/events/documents` responses into a single clean milestone timeline
+ * for a document, hiding storage IDs, folding completed draft/version creations into their
  * closing milestone, marking an active unpublished draft as `'draft'`, deduplicating shared
  * publish/unpublish/delete events, and applying release-to-drafts fallback when a document has
  * no version in the requested release.
@@ -318,7 +327,7 @@ function mergeMilestones(
  * @internal
  */
 export function normalizeDocumentHistoryTimeline(
-  rawByVariant: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
+  rawByDocument: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
   {
     mode,
@@ -335,13 +344,20 @@ export function normalizeDocumentHistoryTimeline(
   },
 ): DocumentHistoryEvent[] {
   if (mode === 'published') {
-    return normalizePublishedStream(rawByVariant[publishedId] ?? [], authors)
+    return normalizePublishedStream(rawByDocument[publishedId] ?? [], authors)
+  }
+
+  if (mode === 'version' && versionId) {
+    return normalizeVersionStream(rawByDocument[versionId] ?? [], {
+      isVersion: true,
+      authors,
+    })
   }
 
   if (mode === 'release' && versionId) {
-    const versionRaw = rawByVariant[versionId] ?? []
+    const versionRaw = rawByDocument[versionId] ?? []
     if (versionRaw.length > 0) {
-      return normalizeVariantStream(versionRaw, {
+      return normalizeVersionStream(versionRaw, {
         isVersion: true,
         releaseName,
         authors,
@@ -349,10 +365,10 @@ export function normalizeDocumentHistoryTimeline(
     }
   }
 
-  const publishedRaw = rawByVariant[publishedId] ?? []
-  const draftRaw = rawByVariant[draftId] ?? []
+  const publishedRaw = rawByDocument[publishedId] ?? []
+  const draftRaw = rawByDocument[draftId] ?? []
   const deletedAtMs = getLatestDeleteGroupMs(publishedRaw)
-  const draftMilestones = normalizeVariantStream(draftRaw, {
+  const draftMilestones = normalizeVersionStream(draftRaw, {
     isVersion: false,
     deletedAtMs,
     authors,

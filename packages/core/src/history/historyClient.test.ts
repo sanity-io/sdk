@@ -34,7 +34,7 @@ describe('historyClient', () => {
 
       const result = await firstValueFrom(
         fetchDocumentsHistoryEvents(client, {
-          variantIds: ['book-1', 'drafts.book-1'],
+          documentIds: ['book-1', 'drafts.book-1'],
           limit: 20,
           nextCursor: 'cursor-1',
         }),
@@ -46,7 +46,7 @@ describe('historyClient', () => {
         tag: 'history.events',
       })
       expect(result).toEqual({
-        eventsByVariant: {'book-1': [rawEvent], 'drafts.book-1': []},
+        eventsByDocument: {'book-1': [rawEvent], 'drafts.book-1': []},
         nextCursor: 'cursor-2',
       })
     })
@@ -55,7 +55,7 @@ describe('historyClient', () => {
       const {client, request} = createMockClient({})
 
       const result = await firstValueFrom(
-        fetchDocumentsHistoryEvents(client, {variantIds: ['book-1']}),
+        fetchDocumentsHistoryEvents(client, {documentIds: ['book-1']}),
       )
 
       expect(request).toHaveBeenCalledWith({
@@ -63,7 +63,7 @@ describe('historyClient', () => {
         query: {},
         tag: 'history.events',
       })
-      expect(result).toEqual({eventsByVariant: {}, nextCursor: ''})
+      expect(result).toEqual({eventsByDocument: {}, nextCursor: ''})
     })
   })
 })

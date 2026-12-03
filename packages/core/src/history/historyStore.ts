@@ -48,7 +48,7 @@ import {
   type ResolvedDocumentHistoryRequest,
   resolveDocumentHistoryRequest,
 } from './historyOptions'
-import {mergeRawVariantEvents, normalizeDocumentHistoryTimeline} from './normalizeHistoryEvents'
+import {mergeRawDocumentEvents, normalizeDocumentHistoryTimeline} from './normalizeHistoryEvents'
 import {
   type DocumentHistoryAuthor,
   type DocumentHistoryEvent,
@@ -60,14 +60,14 @@ const HISTORY_STATE_CLEAR_DELAY = 5000
 const RELOAD_HISTORY_LIMIT = 10
 
 interface HistoryEntryContent {
-  rawByVariant: Record<string, RawDocumentHistoryEvent[]>
+  rawByDocument: Record<string, RawDocumentHistoryEvent[]>
   authors: Record<string, DocumentHistoryAuthor>
   mode: DocumentHistoryMode
   publishedId: string
   draftId: string
   versionId?: string
   releaseName?: string
-  paginationVariantIds: string[]
+  paginationDocumentIds: string[]
 }
 
 interface HistoryEntryState {
@@ -83,7 +83,7 @@ interface EntryRequestMeta {
   draftId: string
   versionId?: string
   releaseName?: string
-  variantIds: string[]
+  targetDocumentIds: string[]
   mode: DocumentHistoryMode
   limit: number
 }
@@ -95,10 +95,10 @@ interface HistoryStoreState {
 }
 
 interface FetchedHistoryBatch {
-  rawByVariant: Record<string, RawDocumentHistoryEvent[]>
+  rawByDocument: Record<string, RawDocumentHistoryEvent[]>
   authors: Record<string, DocumentHistoryAuthor>
   nextCursor: string
-  paginationVariantIds: string[]
+  paginationDocumentIds: string[]
 }
 
 interface BoundHistoryRequest extends EntryRequestMeta {
@@ -179,14 +179,14 @@ function setEntryError(entryKey: string, error: unknown) {
   }
 }
 
-function mergeRawByVariant(
+function mergeRawByDocument(
   primary: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
   secondary: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
-  variantIds: readonly string[],
+  targetDocumentIds: readonly string[],
 ): Record<string, RawDocumentHistoryEvent[]> {
   const merged: Record<string, RawDocumentHistoryEvent[]> = {}
-  for (const variantId of variantIds) {
-    merged[variantId] = mergeRawVariantEvents(primary[variantId] ?? [], secondary[variantId] ?? [])
+  for (const docId of targetDocumentIds) {
+    merged[docId] = mergeRawDocumentEvents(primary[docId] ?? [], secondary[docId] ?? [])
   }
   return merged
 }
@@ -203,14 +203,14 @@ function applyInitialBatch(entryKey: string, batch: FetchedHistoryBatch) {
         [entryKey]: {
           ...existing,
           content: {
-            rawByVariant: mergeRawByVariant(batch.rawByVariant, {}, request.variantIds),
+            rawByDocument: mergeRawByDocument(batch.rawByDocument, {}, request.targetDocumentIds),
             authors: batch.authors,
             mode: request.mode,
             publishedId: request.publishedId,
             draftId: request.draftId,
             versionId: request.versionId,
             releaseName: request.releaseName,
-            paginationVariantIds: batch.paginationVariantIds,
+            paginationDocumentIds: batch.paginationDocumentIds,
           },
           nextCursor: batch.nextCursor,
           error: undefined,
@@ -236,13 +236,12 @@ function applyReloadBatch(entryKey: string, batch: FetchedHistoryBatch) {
           ...existing,
           content: {
             ...existing.content,
-            rawByVariant: mergeRawByVariant(
-              batch.rawByVariant,
-              existing.content.rawByVariant,
-              existing.request.variantIds,
+            rawByDocument: mergeRawByDocument(
+              batch.rawByDocument,
+              existing.content.rawByDocument,
+              existing.request.targetDocumentIds,
             ),
             authors: {...existing.content.authors, ...batch.authors},
-            paginationVariantIds: batch.paginationVariantIds,
           },
           error: undefined,
         },
@@ -263,10 +262,10 @@ function applyLoadMorePage(entryKey: string, batch: FetchedHistoryBatch) {
           ...existing,
           content: {
             ...existing.content,
-            rawByVariant: mergeRawByVariant(
-              existing.content.rawByVariant,
-              batch.rawByVariant,
-              existing.request.variantIds,
+            rawByDocument: mergeRawByDocument(
+              existing.content.rawByDocument,
+              batch.rawByDocument,
+              existing.request.targetDocumentIds,
             ),
             authors: {...existing.content.authors, ...batch.authors},
           },
@@ -279,10 +278,10 @@ function applyLoadMorePage(entryKey: string, batch: FetchedHistoryBatch) {
 }
 
 function collectAuthorIds(
-  eventsByVariant: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
+  eventsByDocument: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
 ): Set<string> {
   const ids = new Set<string>()
-  for (const events of Object.values(eventsByVariant)) {
+  for (const events of Object.values(eventsByDocument)) {
     for (const ev of events) {
       if (ev.author) ids.add(ev.author)
     }
@@ -293,17 +292,17 @@ function collectAuthorIds(
 function resolveBatchAuthors(
   instance: SanityInstance,
   resource: DocumentResource,
-  eventsByVariant: Record<string, RawDocumentHistoryEvent[]>,
+  eventsByDocument: Record<string, RawDocumentHistoryEvent[]>,
   nextCursor: string,
-  paginationVariantIds: string[],
+  paginationDocumentIds: string[],
 ): Observable<FetchedHistoryBatch> {
-  const authorIds = collectAuthorIds(eventsByVariant)
+  const authorIds = collectAuthorIds(eventsByDocument)
   return resolveHistoryAuthors(instance, resource, authorIds).pipe(
     map((authors) => ({
-      rawByVariant: eventsByVariant,
+      rawByDocument: eventsByDocument,
       authors,
       nextCursor,
-      paginationVariantIds,
+      paginationDocumentIds,
     })),
   )
 }
@@ -321,47 +320,47 @@ function fetchHistoryBatch(
   resource: DocumentResource,
   request: EntryRequestMeta,
   {
-    variantIds = request.variantIds,
+    documentIds = request.targetDocumentIds,
     limit = request.limit,
     nextCursor,
     probeRelease = false,
   }: {
-    variantIds?: readonly string[]
+    documentIds?: readonly string[]
     limit?: number
     nextCursor?: string
     probeRelease?: boolean
   } = {},
 ): Observable<FetchedHistoryBatch> {
-  return fetchDocumentsHistoryEvents(client, {variantIds, limit, nextCursor}).pipe(
-    switchMap(({eventsByVariant, nextCursor: next}) => {
+  return fetchDocumentsHistoryEvents(client, {documentIds, limit, nextCursor}).pipe(
+    switchMap(({eventsByDocument, nextCursor: next}) => {
       const shouldProbeRelease =
         probeRelease &&
         request.mode === 'release' &&
         request.versionId !== undefined &&
-        (eventsByVariant[request.versionId]?.length ?? 0) === 0 &&
+        (eventsByDocument[request.versionId]?.length ?? 0) === 0 &&
         Boolean(next)
 
       if (!shouldProbeRelease || !request.versionId) {
         return resolveBatchAuthors(
           instance,
           resource,
-          eventsByVariant,
+          eventsByDocument,
           next,
-          Array.from(variantIds),
+          Array.from(documentIds),
         )
       }
 
       const versionId = request.versionId
       return fetchDocumentsHistoryEvents(client, {
-        variantIds: [versionId],
+        documentIds: [versionId],
         limit,
       }).pipe(
         switchMap((probe) => {
-          if ((probe.eventsByVariant[versionId]?.length ?? 0) > 0) {
+          if ((probe.eventsByDocument[versionId]?.length ?? 0) > 0) {
             return resolveBatchAuthors(
               instance,
               resource,
-              {...eventsByVariant, [versionId]: probe.eventsByVariant[versionId]!},
+              {...eventsByDocument, [versionId]: probe.eventsByDocument[versionId]!},
               probe.nextCursor,
               [versionId],
             )
@@ -369,13 +368,13 @@ function fetchHistoryBatch(
           return resolveBatchAuthors(
             instance,
             resource,
-            eventsByVariant,
+            eventsByDocument,
             next,
-            Array.from(variantIds),
+            Array.from(documentIds),
           )
         }),
         catchError(() =>
-          resolveBatchAuthors(instance, resource, eventsByVariant, next, Array.from(variantIds)),
+          resolveBatchAuthors(instance, resource, eventsByDocument, next, Array.from(documentIds)),
         ),
       )
     }),
@@ -384,8 +383,11 @@ function fetchHistoryBatch(
 
 type ReloadTrigger = {kind: 'resync'} | {kind: 'mutation'; id: string}
 
-function isVariantAlreadyOpen(entry: HistoryEntryState | undefined, variantId: string): boolean {
-  const newest = entry?.content?.rawByVariant[variantId]?.[0]
+function isDocumentAlreadyOpen(
+  entry: HistoryEntryState | undefined,
+  targetDocumentId: string,
+): boolean {
+  const newest = entry?.content?.rawByDocument[targetDocumentId]?.[0]
   return Boolean(
     newest && (newest.type === 'createDocumentVersion' || newest.type === 'unpublishDocument'),
   )
@@ -404,7 +406,7 @@ function classifyReloadTrigger(
   }
 
   if (event.documentId === request.draftId || event.documentId === request.versionId) {
-    if (event.transition === 'update' && isVariantAlreadyOpen(entry, event.documentId)) {
+    if (event.transition === 'update' && isDocumentAlreadyOpen(entry, event.documentId)) {
       return undefined
     }
     return {kind: 'mutation', id: event.transactionId}
@@ -449,12 +451,16 @@ function runReloadOnce({
 }): Observable<unknown> {
   return defer(() => {
     const onError = (error: unknown) => state.set('setHistoryError', setEntryError(entryKey, error))
+    const hasLoadedReleaseEvents = Boolean(
+      request.versionId &&
+      state.get().entries[entryKey]?.content?.rawByDocument[request.versionId]?.length,
+    )
     return clients$.pipe(
       first(),
       switchMap((client) =>
         fetchHistoryBatch(client, instance, resource, request, {
           limit: reloadLimit,
-          probeRelease: request.mode === 'release',
+          probeRelease: request.mode === 'release' && !hasLoadedReleaseEvents,
         }).pipe(retryRead(credential, onError)),
       ),
       tap((batch) => state.set('applyReloadHistory', applyReloadBatch(entryKey, batch))),
@@ -476,7 +482,7 @@ function observeHistoryEntry(
   const {request} = initialEntry
   const reloadLimit = Math.min(
     DEFAULT_HISTORY_LIMIT,
-    Math.max(RELOAD_HISTORY_LIMIT, request.variantIds.length * 4),
+    Math.max(RELOAD_HISTORY_LIMIT, request.targetDocumentIds.length * 4),
   )
   const clients$ = getClientState(instance, {
     apiVersion: HISTORY_API_VERSION,
@@ -492,7 +498,7 @@ function observeHistoryEntry(
 
     const liveChanges$ = observeDocumentChanges(instance, {
       resource: key.resource,
-      documentIds: request.variantIds,
+      documentIds: request.targetDocumentIds,
     }).pipe(
       retryRead(credential, onError),
       tap((event) => {
@@ -607,7 +613,7 @@ function selectCachedTimeline(content: HistoryEntryContent): DocumentHistoryEven
   const cached = timelineCache.get(content)
   if (cached) return cached
 
-  const timeline = normalizeDocumentHistoryTimeline(content.rawByVariant, content.authors, {
+  const timeline = normalizeDocumentHistoryTimeline(content.rawByDocument, content.authors, {
     mode: content.mode,
     publishedId: content.publishedId,
     draftId: content.draftId,
@@ -688,7 +694,7 @@ function toBoundRequest(resolved: ResolvedDocumentHistoryRequest): BoundHistoryR
     draftId: resolved.draftId,
     versionId: resolved.versionId,
     releaseName: resolved.releaseName,
-    variantIds: resolved.variantIds,
+    targetDocumentIds: resolved.targetDocumentIds,
     mode: resolved.mode,
     limit: resolved.limit,
   }
@@ -848,7 +854,7 @@ const boundLoadMoreHistory = bindActionByResource(
         first(),
         switchMap((client) =>
           fetchHistoryBatch(client, instance, key.resource, entry.request, {
-            variantIds: entry.content.paginationVariantIds,
+            documentIds: entry.content.paginationDocumentIds,
             limit: entry.request.limit,
             nextCursor: cursor,
           }),

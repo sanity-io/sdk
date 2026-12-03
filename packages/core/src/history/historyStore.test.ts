@@ -34,14 +34,14 @@ vi.mock('./historyClient', async (importOriginal) => ({
 const BOOK = {documentId: 'book-1', documentType: 'book'}
 
 function emitEventsResponse(
-  eventsByVariant: Record<string, RawDocumentHistoryEvent[]>,
+  eventsByDocument: Record<string, RawDocumentHistoryEvent[]>,
   nextCursor = '',
 ) {
   return new Observable<{
-    eventsByVariant: Record<string, RawDocumentHistoryEvent[]>
+    eventsByDocument: Record<string, RawDocumentHistoryEvent[]>
     nextCursor: string
   }>((sub) => {
-    sub.next({eventsByVariant, nextCursor})
+    sub.next({eventsByDocument, nextCursor})
     sub.complete()
   })
 }
@@ -136,7 +136,7 @@ describe('historyStore', () => {
 
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledWith(expect.anything(), {
-      variantIds: ['book-1', 'drafts.book-1'],
+      documentIds: ['book-1', 'drafts.book-1'],
       limit: 100,
       nextCursor: undefined,
     })
@@ -188,7 +188,7 @@ describe('historyStore', () => {
 
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledWith(expect.anything(), {
-      variantIds: ['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'],
+      documentIds: ['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'],
       limit: 100,
       nextCursor: undefined,
     })
@@ -482,5 +482,119 @@ describe('historyStore', () => {
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({name: 'AbortError'})
+  })
+
+  it('preserves paginationDocumentIds across live reloads so loadMore continues with the original stream', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents)
+      // Initial load: truncated page with no release events
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {
+            'versions.archived1.book-1': [],
+            'book-1': [
+              {
+                type: 'publishDocumentVersion',
+                author: 'p1',
+                timestamp: '2026-12-01T20:00:00Z',
+                documentId: 'book-1',
+                revisionId: 'pub-recent',
+                versionId: 'drafts.book-1',
+                publishCause: 'document.publish',
+              },
+            ],
+            'drafts.book-1': [],
+          },
+          'cursor-all',
+        ),
+      )
+      // Release probe finds archived release events with its own cursor
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {
+            'versions.archived1.book-1': [
+              {
+                type: 'createDocumentVersion',
+                author: 'p1',
+                timestamp: '2026-06-01T10:00:00Z',
+                documentId: 'book-1',
+                releaseId: 'archived1',
+                versionId: 'versions.archived1.book-1',
+                versionRevisionId: 'arch-2',
+              },
+            ],
+          },
+          'cursor-release-page-2',
+        ),
+      )
+      // Live reload from base doc mutation returns truncated 12-item page without release events
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {
+            'versions.archived1.book-1': [],
+            'book-1': [
+              {
+                type: 'publishDocumentVersion',
+                author: 'p1',
+                timestamp: '2026-12-01T21:00:00Z',
+                documentId: 'book-1',
+                revisionId: 'pub-newer',
+                versionId: 'drafts.book-1',
+                publishCause: 'document.publish',
+              },
+            ],
+            'drafts.book-1': [],
+          },
+          'cursor-reload',
+        ),
+      )
+      // loadMore must still paginate ['versions.archived1.book-1'] with 'cursor-release-page-2'
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'versions.archived1.book-1': [
+            {
+              type: 'deleteDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-05-01T10:00:00Z',
+              documentId: 'book-1',
+              releaseId: 'archived1',
+              versionId: 'versions.archived1.book-1',
+              versionRevisionId: 'arch-1',
+            },
+          ],
+        }),
+      )
+
+    const releaseOpts = {...BOOK, perspective: {releaseName: 'archived1'}}
+    const source = getDocumentHistoryState(instance, releaseOpts)
+    const unsub = source.subscribe()
+
+    await vi.waitFor(() => {
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['arch-2'])
+    })
+
+    // Trigger live reload on published doc
+    changes$.next({
+      type: 'mutation',
+      documentId: 'book-1',
+      transactionId: 'tx-pub-newer',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T21:00:00Z',
+      mutations: [],
+    })
+
+    await vi.waitFor(() => {
+      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
+    })
+
+    await loadMoreDocumentHistory(instance, releaseOpts)
+
+    expect(fetchDocumentsHistoryEvents).toHaveBeenLastCalledWith(expect.anything(), {
+      documentIds: ['versions.archived1.book-1'],
+      limit: 100,
+      nextCursor: 'cursor-release-page-2',
+    })
+    expect(source.getCurrent()?.map((e) => e.id)).toEqual(['arch-2', 'arch-1'])
+    unsub()
   })
 })

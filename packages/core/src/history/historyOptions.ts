@@ -1,11 +1,4 @@
-import {
-  DocumentId,
-  getDraftId,
-  getPublishedId,
-  getVersionId,
-  getVersionNameFromId,
-  isVersionId,
-} from '@sanity/id-utils'
+import {DocumentId, getDraftId, getPublishedId, getVersionId, isVersionId} from '@sanity/id-utils'
 
 import {type DatasetHandle, type DocumentResource} from '../config/sanityConfig'
 import {getEffectiveDocumentModel} from '../document/resourceRules'
@@ -28,10 +21,12 @@ export const DEFAULT_HISTORY_LIMIT = 100
  * - `'drafts'` — reads `<id>` and `drafts.<id>` in one request and presents a unified timeline.
  * - `'release'` — reads `versions.<release>.<id>`, `<id>`, and `drafts.<id>` in one request,
  *   showing the release version's timeline when present and falling back to `'drafts'` otherwise.
+ * - `'version'` — reads an explicit `versions.<scope>.<id>` document alone (release version or
+ *   Content Variant) without assuming `<scope>` is a release name or falling back to base drafts.
  *
  * @internal
  */
-export type DocumentHistoryMode = 'drafts' | 'published' | 'release'
+export type DocumentHistoryMode = 'drafts' | 'published' | 'release' | 'version'
 
 /**
  * Normalized request parameters for reading a single document's history timeline.
@@ -44,7 +39,7 @@ export interface ResolvedDocumentHistoryRequest {
   draftId: string
   versionId?: string
   releaseName?: string
-  variantIds: string[]
+  targetDocumentIds: string[]
   mode: DocumentHistoryMode
   limit: number
 }
@@ -70,23 +65,63 @@ export function resolveHistoryResource(
   throw new Error('This API requires a project ID and dataset configured.')
 }
 
-function resolveReleaseName(
-  docId: ReturnType<typeof DocumentId>,
+function resolveRequestForPerspective(
   perspective: DocumentHistoryOptions['perspective'],
-  supportsReleases: boolean,
-): string | undefined {
-  if (isVersionId(docId)) {
-    return getVersionNameFromId(docId)
-  }
+  {
+    resource,
+    docId,
+    publishedId,
+    draftId,
+    supportsReleases,
+    limit,
+  }: {
+    resource: DocumentResource
+    docId: ReturnType<typeof DocumentId>
+    publishedId: string
+    draftId: string
+    supportsReleases: boolean
+    limit: number
+  },
+): ResolvedDocumentHistoryRequest {
   if (supportsReleases && isReleasePerspective(perspective)) {
-    return perspective.releaseName
+    const {releaseName} = perspective
+    const versionId = getVersionId(docId, releaseName)
+    return {
+      resource,
+      publishedId,
+      draftId,
+      versionId,
+      releaseName,
+      targetDocumentIds: [versionId, publishedId, draftId],
+      mode: 'release',
+      limit,
+    }
   }
-  return undefined
+
+  if (perspective === 'published') {
+    return {
+      resource,
+      publishedId,
+      draftId,
+      targetDocumentIds: [publishedId],
+      mode: 'published',
+      limit,
+    }
+  }
+
+  return {
+    resource,
+    publishedId,
+    draftId,
+    targetDocumentIds: [publishedId, draftId],
+    mode: 'drafts',
+    limit,
+  }
 }
 
 /**
  * Resolves {@link DocumentHistoryOptions} into its resource, timeline mode, and the exact
- * Content Lake variant IDs to request from `/history/events/documents/<ids>`.
+ * Content Lake document IDs to request from `/history/events/documents/<ids>`.
  *
  * @internal
  */
@@ -99,7 +134,6 @@ export function resolveDocumentHistoryRequest(
   const publishedId = getPublishedId(docId)
   const draftId = getDraftId(docId)
   const limit = options.limit ?? DEFAULT_HISTORY_LIMIT
-  const effectivePerspective = options.perspective ?? instance.config.perspective
   const model = getEffectiveDocumentModel(resource, options.documentType)
 
   if ((model.liveEdit ?? options.liveEdit) === true) {
@@ -107,44 +141,39 @@ export function resolveDocumentHistoryRequest(
       resource,
       publishedId,
       draftId,
-      variantIds: [publishedId],
+      targetDocumentIds: [publishedId],
       mode: 'published',
       limit,
     }
   }
 
-  const releaseName = resolveReleaseName(docId, effectivePerspective, model.supportsReleases)
-  if (releaseName) {
-    const versionId = getVersionId(docId, releaseName)
-    return {
-      resource,
-      publishedId,
-      draftId,
-      versionId,
-      releaseName,
-      variantIds: [versionId, publishedId, draftId],
-      mode: 'release',
-      limit,
-    }
-  }
-
-  if (effectivePerspective === 'published') {
-    return {
-      resource,
-      publishedId,
-      draftId,
-      variantIds: [publishedId],
-      mode: 'published',
-      limit,
-    }
-  }
-
-  return {
+  const base = {
     resource,
+    docId,
     publishedId,
     draftId,
-    variantIds: [publishedId, draftId],
-    mode: 'drafts',
+    supportsReleases: model.supportsReleases,
     limit,
   }
+
+  if (options.perspective !== undefined) {
+    return resolveRequestForPerspective(options.perspective, base)
+  }
+
+  // A standalone `versions.<scope>.<id>` without an explicit perspective may be a
+  // release version or a Content Variant (draft, published, or release). Query it
+  // in isolation instead of fabricating a releaseName or falling back to base drafts.
+  if (isVersionId(docId)) {
+    return {
+      resource,
+      publishedId,
+      draftId,
+      versionId: docId,
+      targetDocumentIds: [docId],
+      mode: 'version',
+      limit,
+    }
+  }
+
+  return resolveRequestForPerspective(instance.config.perspective, base)
 }

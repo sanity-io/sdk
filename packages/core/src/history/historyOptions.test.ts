@@ -54,7 +54,7 @@ describe('historyOptions', () => {
   })
 
   describe('resolveDocumentHistoryRequest', () => {
-    it('defaults to drafts mode querying both published and draft variants', () => {
+    it('defaults to drafts mode querying both published and draft documents', () => {
       const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
       const resolved = resolveDocumentHistoryRequest(instance, {
         documentId: 'book-1',
@@ -65,7 +65,7 @@ describe('historyOptions', () => {
         resource: {projectId: 'p1', dataset: 'prod'},
         publishedId: 'book-1',
         draftId: 'drafts.book-1',
-        variantIds: ['book-1', 'drafts.book-1'],
+        targetDocumentIds: ['book-1', 'drafts.book-1'],
         mode: 'drafts',
         limit: DEFAULT_HISTORY_LIMIT,
       })
@@ -81,7 +81,7 @@ describe('historyOptions', () => {
 
       expect(resolved.publishedId).toBe('book-1')
       expect(resolved.draftId).toBe('drafts.book-1')
-      expect(resolved.variantIds).toEqual(['book-1', 'drafts.book-1'])
+      expect(resolved.targetDocumentIds).toEqual(['book-1', 'drafts.book-1'])
       expect(resolved.mode).toBe('drafts')
       expect(resolved.limit).toBe(20)
     })
@@ -97,7 +97,7 @@ describe('historyOptions', () => {
         }),
       ).toMatchObject({
         mode: 'published',
-        variantIds: ['book-1'],
+        targetDocumentIds: ['book-1'],
       })
 
       expect(
@@ -108,11 +108,11 @@ describe('historyOptions', () => {
         }),
       ).toMatchObject({
         mode: 'published',
-        variantIds: ['book-1'],
+        targetDocumentIds: ['book-1'],
       })
     })
 
-    it('uses release mode with fallback variants for release perspectives', () => {
+    it('uses release mode with fallback documents for release perspectives', () => {
       const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
       const resolved = resolveDocumentHistoryRequest(instance, {
         documentId: 'book-1',
@@ -126,23 +126,66 @@ describe('historyOptions', () => {
         draftId: 'drafts.book-1',
         versionId: 'versions.r5WVF9hmL.book-1',
         releaseName: 'r5WVF9hmL',
-        variantIds: ['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'],
+        targetDocumentIds: ['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'],
         mode: 'release',
         limit: DEFAULT_HISTORY_LIMIT,
       })
     })
 
-    it('infers release mode when documentId is already a version ID', () => {
-      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
+    it('isolates standalone versions.* IDs (releases or content variants) when perspective is omitted', () => {
+      const instance = makeInstance({
+        projectId: 'p1',
+        dataset: 'prod',
+        perspective: {releaseName: 'ambient'},
+      })
       const resolved = resolveDocumentHistoryRequest(instance, {
-        documentId: 'versions.r5WVF9hmL.book-1',
+        documentId: 'versions.6jcXGpLSqfVvqzVC.book-1',
         documentType: 'book',
       })
 
-      expect(resolved.mode).toBe('release')
-      expect(resolved.releaseName).toBe('r5WVF9hmL')
-      expect(resolved.versionId).toBe('versions.r5WVF9hmL.book-1')
-      expect(resolved.variantIds).toEqual(['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'])
+      expect(resolved.mode).toBe('version')
+      expect(resolved.releaseName).toBeUndefined()
+      expect(resolved.versionId).toBe('versions.6jcXGpLSqfVvqzVC.book-1')
+      expect(resolved.targetDocumentIds).toEqual(['versions.6jcXGpLSqfVvqzVC.book-1'])
+    })
+
+    it('honors explicit perspective overrides even when documentId is a version ID', () => {
+      const instance = makeInstance({projectId: 'p1', dataset: 'prod'})
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'versions.r1.book-1',
+          documentType: 'book',
+          perspective: 'published',
+        }),
+      ).toMatchObject({
+        mode: 'published',
+        targetDocumentIds: ['book-1'],
+      })
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'versions.r1.book-1',
+          documentType: 'book',
+          perspective: 'drafts',
+        }),
+      ).toMatchObject({
+        mode: 'drafts',
+        targetDocumentIds: ['book-1', 'drafts.book-1'],
+      })
+
+      expect(
+        resolveDocumentHistoryRequest(instance, {
+          documentId: 'versions.r1.book-1',
+          documentType: 'book',
+          perspective: {releaseName: 'r2'},
+        }),
+      ).toMatchObject({
+        mode: 'release',
+        releaseName: 'r2',
+        versionId: 'versions.r2.book-1',
+        targetDocumentIds: ['versions.r2.book-1', 'book-1', 'drafts.book-1'],
+      })
     })
 
     it('inherits instance perspective when handle omits perspective', () => {
@@ -169,7 +212,7 @@ describe('historyOptions', () => {
       })
 
       expect(resolved.mode).toBe('published')
-      expect(resolved.variantIds).toEqual(['doc-1'])
+      expect(resolved.targetDocumentIds).toEqual(['doc-1'])
     })
   })
 })

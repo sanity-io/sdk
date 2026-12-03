@@ -67,27 +67,27 @@ interface HistoryEventsApiResponse {
 }
 
 /**
- * Fetches one page of semantic lifecycle events for one or more `variantIds` from Content Lake.
+ * Fetches one page of semantic lifecycle events for one or more `documentIds` from Content Lake.
  *
  * @internal
  */
 export function fetchDocumentsHistoryEvents(
   client: SanityClient,
   {
-    variantIds,
+    documentIds,
     limit,
     nextCursor,
   }: {
-    variantIds: readonly string[]
+    documentIds: readonly string[]
     limit?: number
     nextCursor?: string
   },
-): Observable<{eventsByVariant: Record<string, RawDocumentHistoryEvent[]>; nextCursor: string}> {
+): Observable<{eventsByDocument: Record<string, RawDocumentHistoryEvent[]>; nextCursor: string}> {
   const query: Record<string, string> = {
     ...(limit !== undefined ? {limit: String(limit)} : {}),
     ...(nextCursor ? {nextCursor} : {}),
   }
-  const encodedIds = variantIds.map((id) => encodeURIComponent(id)).join(',')
+  const encodedIds = documentIds.map((id) => encodeURIComponent(id)).join(',')
 
   return client.observable
     .request<HistoryEventsApiResponse>({
@@ -97,14 +97,14 @@ export function fetchDocumentsHistoryEvents(
     })
     .pipe(
       map((response) => {
-        const eventsByVariant: Record<string, RawDocumentHistoryEvent[]> = {}
-        for (const [variantId, events] of Object.entries(response.events ?? {})) {
+        const eventsByDocument: Record<string, RawDocumentHistoryEvent[]> = {}
+        for (const [docId, events] of Object.entries(response.events ?? {})) {
           if (events) {
-            eventsByVariant[variantId] = events
+            eventsByDocument[docId] = events
           }
         }
         return {
-          eventsByVariant,
+          eventsByDocument,
           nextCursor: response.nextCursor ?? '',
         }
       }),
