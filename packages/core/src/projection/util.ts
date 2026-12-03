@@ -1,7 +1,7 @@
 import {DocumentId, getPublishedId} from '@sanity/id-utils'
 
 import {hashString} from '../utils/hashString'
-import {type ProjectionOptions} from './getProjectionState'
+import {type ProjectionOptions} from './types'
 
 export const PROJECTION_TAG = 'projection'
 export const PROJECTION_STATE_CLEAR_DELAY = 1000

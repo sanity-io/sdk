@@ -1,4 +1,3 @@
-import {type DocumentHandle} from '../config/sanityConfig'
 import {bindActionByResourceAndPerspective} from '../store/createActionBinder'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {
@@ -11,22 +10,17 @@ import {randomId} from '../utils/ids'
 import {omitProperty} from '../utils/object'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
 import {projectionStore} from './projectionStore'
-import {type ProjectionStoreState, type ProjectionValuePending} from './types'
+import {
+  type ProjectionOptions,
+  type ProjectionStoreState,
+  type ProjectionValuePending,
+} from './types'
 import {
   getProjectionKey,
   PROJECTION_STATE_CLEAR_DELAY,
   STABLE_EMPTY_PROJECTION,
   validateProjection,
 } from './util'
-
-export interface ProjectionOptions<
-  TProjection extends string = string,
-  TDocumentType extends string = string,
-  TDataset extends string = string,
-  TProjectId extends string = string,
-> extends DocumentHandle<TDocumentType, TDataset, TProjectId> {
-  projection: TProjection
-}
 
 /**
  * @beta
