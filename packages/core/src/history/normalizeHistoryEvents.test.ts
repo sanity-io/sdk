@@ -139,7 +139,6 @@ describe('normalizeHistoryEvents', () => {
       {
         id: 'evt_publish_1',
         action: 'published',
-        state: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: MAYA,
         contributors: [MAYA, ALEX],
@@ -216,7 +215,6 @@ describe('normalizeHistoryEvents', () => {
       {
         id: 'evt_publish_1',
         action: 'published',
-        state: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: MAYA,
       },
@@ -260,10 +258,16 @@ describe('normalizeHistoryEvents', () => {
       },
     })
 
-    expect(timeline.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
+    expect(
+      timeline.map((e) => ({
+        id: e.id,
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([
       {id: 'tx-draft-edit', action: 'edited', state: 'draft'},
       {id: 'draft-1', action: 'created', state: 'draft'},
-      {id: 'evt_publish_1', action: 'published', state: 'published'},
+      {id: 'evt_publish_1', action: 'published'},
     ])
   })
 
@@ -313,10 +317,16 @@ describe('normalizeHistoryEvents', () => {
       draftId: 'drafts.book-1',
     })
 
-    expect(timeline.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
+    expect(
+      timeline.map((e) => ({
+        id: e.id,
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([
       {id: 'disc-1', action: 'discarded', state: 'draft'},
       {id: 'create-2', action: 'created', state: 'draft'},
-      {id: 'unpublish-unpub-1', action: 'unpublished', state: 'published'},
+      {id: 'unpublish-unpub-1', action: 'unpublished'},
     ])
   })
 
@@ -353,7 +363,13 @@ describe('normalizeHistoryEvents', () => {
       draftId: 'drafts.book-1',
     })
 
-    expect(timeline.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
+    expect(
+      timeline.map((e) => ({
+        id: e.id,
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([
       {id: 'rev-3', action: 'edited', state: 'published'},
       {id: 'rev-1', action: 'created', state: 'published'},
     ])
@@ -387,10 +403,12 @@ describe('normalizeHistoryEvents', () => {
       draftId: 'drafts.book-1',
     })
 
-    expect(timeline.map((e) => ({action: e.action, state: e.state}))).toEqual([
-      {action: 'deleted', state: 'published'},
-      {action: 'created', state: 'draft'},
-    ])
+    expect(
+      timeline.map((e) => ({
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([{action: 'deleted'}, {action: 'created', state: 'draft'}])
   })
 
   it('handles standalone version mode for content variant drafts, published variants, and releases without base fallback', () => {

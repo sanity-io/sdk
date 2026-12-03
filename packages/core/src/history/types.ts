@@ -34,27 +34,63 @@ export interface DocumentHistoryAuthor {
   avatarUrl?: string
 }
 
-/**
- * An event in a document's history timeline.
- *
- * @internal
- */
-export interface DocumentHistoryEvent {
+interface DocumentHistoryEventBase {
   /** Deterministic identifier for deduplication and UI keys. */
   id: string
-  /** Action that occurred on the document. */
-  action: DocumentHistoryAction
-  /** Copy within the document group where this event occurred. */
-  state: DocumentHistoryState
   /** ISO-8601 timestamp when the event occurred. */
   timestamp: string
   /** Resolved actor who performed the event (latest contributor for grouped edits). */
   author: DocumentHistoryAuthor
   /** Distinct resolved contributors when multiple authors or transactions contributed. */
   contributors?: DocumentHistoryAuthor[]
-  /** Release name (`release.name`) when the event belongs to a content release. */
-  releaseId?: string
 }
+
+/**
+ * An event in a document's history timeline.
+ *
+ * @internal
+ */
+export type DocumentHistoryEvent =
+  | (DocumentHistoryEventBase & {
+      /** Action that occurred on the document. */
+      action: 'created'
+      /** Copy within the document group where this event occurred. */
+      state: DocumentHistoryState
+      /** Release name (`release.name`) when the event belongs to a content release. */
+      releaseId?: string
+    })
+  | (DocumentHistoryEventBase & {
+      /** Action that occurred on the document. */
+      action: 'edited'
+      /** Copy within the document group where this event occurred. */
+      state: DocumentHistoryState
+      /** Release name (`release.name`) when the event belongs to a content release. */
+      releaseId?: string
+    })
+  | (DocumentHistoryEventBase & {
+      /** Action that occurred on the document. */
+      action: 'discarded'
+      /** Copy within the document group that was discarded. */
+      state: 'draft' | 'version'
+      /** Release name (`release.name`) when the discarded version belonged to a content release. */
+      releaseId?: string
+    })
+  | (DocumentHistoryEventBase & {
+      /** Action that occurred on the document. */
+      action: 'published'
+      /** Release name (`release.name`) when the event involved a content release. */
+      releaseId?: string
+    })
+  | (DocumentHistoryEventBase & {
+      /** Action that occurred on the document. */
+      action: 'unpublished'
+      /** Release name (`release.name`) when the event involved a content release. */
+      releaseId?: string
+    })
+  | (DocumentHistoryEventBase & {
+      /** Action that occurred on the document. */
+      action: 'deleted'
+    })
 
 /**
  * Options for reading the history timeline of a document.

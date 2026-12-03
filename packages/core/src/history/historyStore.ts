@@ -402,6 +402,7 @@ function getActiveOpenTargetId(
 
 function isOpenStreamEvent(
   event: RawDocumentHistoryEvent | undefined,
+  targetDocumentId: string,
 ): event is Extract<
   RawDocumentHistoryEvent,
   {type: 'createDocumentVersion' | 'unpublishDocument'}
@@ -409,7 +410,8 @@ function isOpenStreamEvent(
   return Boolean(
     event &&
     (event.type === 'createDocumentVersion' || event.type === 'unpublishDocument') &&
-    event.versionRevisionId,
+    event.versionRevisionId &&
+    event.versionId === targetDocumentId,
   )
 }
 
@@ -427,7 +429,7 @@ function getOpenStreamBaseline(
   if (!targetDocumentId) return undefined
 
   const newest = rawByDocument[targetDocumentId]?.[0]
-  if (!isOpenStreamEvent(newest)) return undefined
+  if (!isOpenStreamEvent(newest, targetDocumentId)) return undefined
 
   const latestDeleteGroupMs = getLatestDeleteGroupMs(rawByDocument[request.publishedId])
   if (isTimestampBefore(newest.timestamp, latestDeleteGroupMs)) return undefined

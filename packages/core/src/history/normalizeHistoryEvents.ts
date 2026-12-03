@@ -61,16 +61,6 @@ const CANONICAL_ID_RESOLVERS: {
   deleteDocumentGroup: (ev) => `deleted-${ev.timestamp || 'unknown'}`,
 }
 
-const RAW_TO_ACTION: Record<RawDocumentHistoryEvent['type'], DocumentHistoryAction> = {
-  publishDocumentVersion: 'published',
-  deleteDocumentVersion: 'discarded',
-  unpublishDocument: 'unpublished',
-  deleteDocumentGroup: 'deleted',
-  createLiveDocument: 'created',
-  updateLiveDocument: 'edited',
-  createDocumentVersion: 'created',
-}
-
 function nonEmpty(value: string | undefined): string | undefined {
   return value ? value : undefined
 }
@@ -133,27 +123,12 @@ export function mergeRawDocumentEvents(
 }
 
 function resolveVersionCopyState(
-  documentId: string,
-  versionId: string,
   releaseId: string | undefined,
-): DocumentHistoryState {
-  if (nonEmpty(releaseId) !== undefined) return 'version'
-  return documentId !== versionId ? 'draft' : 'version'
-}
-
-function resolveEventState(
-  event: RawDocumentHistoryEvent,
-  role: StreamRole,
   releaseName?: string,
-): DocumentHistoryState {
-  if (event.type === 'createDocumentVersion' || event.type === 'deleteDocumentVersion') {
-    if (role === 'version') {
-      if (releaseName !== undefined) return 'version'
-      return resolveVersionCopyState(event.documentId, event.versionId, event.releaseId)
-    }
-    return nonEmpty(event.releaseId) !== undefined ? 'version' : 'draft'
-  }
-  return 'published'
+): 'draft' | 'version' {
+  return nonEmpty(releaseId) !== undefined || nonEmpty(releaseName) !== undefined
+    ? 'version'
+    : 'draft'
 }
 
 function resolveContributors(
@@ -164,28 +139,80 @@ function resolveContributors(
   return uniqueIds.length > 0 ? uniqueIds.map((id) => toResolvedAuthor(id, authors)) : undefined
 }
 
+interface HistoryEventBuildContext {
+  base: {
+    id: string
+    timestamp: string
+    author: DocumentHistoryAuthor
+  }
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>
+  releaseField: {releaseId?: string}
+  fallbackReleaseId?: string
+}
+
+type RawHistoryEventBuilder<TType extends RawDocumentHistoryEvent['type']> = (
+  event: Extract<RawDocumentHistoryEvent, {type: TType}>,
+  context: HistoryEventBuildContext,
+) => DocumentHistoryEvent
+
+const RAW_EVENT_BUILDERS: {
+  [K in RawDocumentHistoryEvent['type']]: RawHistoryEventBuilder<K>
+} = {
+  createLiveDocument: (_ev, {base}) => ({...base, action: 'created', state: 'published'}),
+  updateLiveDocument: (_ev, {base}) => ({...base, action: 'edited', state: 'published'}),
+  createDocumentVersion: (ev, {base, releaseField, fallbackReleaseId}) => ({
+    ...base,
+    action: 'created',
+    state: resolveVersionCopyState(ev.releaseId, fallbackReleaseId),
+    ...releaseField,
+  }),
+  deleteDocumentVersion: (ev, {base, releaseField, fallbackReleaseId}) => ({
+    ...base,
+    action: 'discarded',
+    state: resolveVersionCopyState(ev.releaseId, fallbackReleaseId),
+    ...releaseField,
+  }),
+  publishDocumentVersion: (ev, {base, authors, releaseField}) => {
+    const contributors = ev.contributors?.length
+      ? resolveContributors(ev.contributors, authors)
+      : undefined
+    return {
+      ...base,
+      action: 'published',
+      ...releaseField,
+      ...(contributors !== undefined ? {contributors} : {}),
+    }
+  },
+  unpublishDocument: (_ev, {base, releaseField}) => ({
+    ...base,
+    action: 'unpublished',
+    ...releaseField,
+  }),
+  deleteDocumentGroup: (_ev, {base}) => ({...base, action: 'deleted'}),
+}
+
 function toHistoryEvent(
   event: RawDocumentHistoryEvent,
-  role: StreamRole,
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
   fallbackReleaseId?: string,
 ): DocumentHistoryEvent {
   const rawReleaseId = 'releaseId' in event ? nonEmpty(event.releaseId) : undefined
   const releaseId = rawReleaseId ?? nonEmpty(fallbackReleaseId)
-  const contributors =
-    event.type === 'publishDocumentVersion' && event.contributors?.length
-      ? resolveContributors(event.contributors, authors)
-      : undefined
+  const builder = RAW_EVENT_BUILDERS[event.type] as (
+    ev: RawDocumentHistoryEvent,
+    context: HistoryEventBuildContext,
+  ) => DocumentHistoryEvent
 
-  return {
-    id: getCanonicalEventId(event),
-    action: RAW_TO_ACTION[event.type],
-    state: resolveEventState(event, role, fallbackReleaseId),
-    timestamp: event.timestamp,
-    author: toResolvedAuthor(event.author, authors),
-    ...(contributors !== undefined ? {contributors} : {}),
-    ...(releaseId !== undefined ? {releaseId} : {}),
-  }
+  return builder(event, {
+    base: {
+      id: getCanonicalEventId(event),
+      timestamp: event.timestamp,
+      author: toResolvedAuthor(event.author, authors),
+    },
+    authors,
+    releaseField: releaseId !== undefined ? {releaseId} : {},
+    fallbackReleaseId,
+  })
 }
 
 function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
@@ -213,7 +240,7 @@ function normalizeStream(
   fallbackReleaseId?: string,
 ): DocumentHistoryEvent[] {
   const mapped = rawEvents.map((ev, index) => {
-    const event = toHistoryEvent(ev, role, authors, fallbackReleaseId)
+    const event = toHistoryEvent(ev, authors, fallbackReleaseId)
     streamPositionMap.set(event, {stream: role, index})
     return event
   })
@@ -227,11 +254,7 @@ function resolveOpenVersionEditState(
     newestEvent &&
     (newestEvent.type === 'createDocumentVersion' || newestEvent.type === 'unpublishDocument')
   ) {
-    return resolveVersionCopyState(
-      newestEvent.documentId,
-      newestEvent.versionId,
-      newestEvent.releaseId,
-    )
+    return resolveVersionCopyState(newestEvent.releaseId)
   }
   return 'version'
 }
@@ -309,20 +332,37 @@ function compareMilestones(a: DocumentHistoryEvent, b: DocumentHistoryEvent): nu
   return a.id.localeCompare(b.id)
 }
 
+function getEventReleaseId(event: DocumentHistoryEvent): string | undefined {
+  return 'releaseId' in event ? event.releaseId : undefined
+}
+
+function withMergedFields(
+  existing: DocumentHistoryEvent,
+  releaseId: string | undefined,
+  contributors: DocumentHistoryAuthor[] | undefined,
+): DocumentHistoryEvent {
+  const contributorsField = contributors !== undefined ? {contributors} : {}
+  if (existing.action === 'deleted') {
+    return {...existing, ...contributorsField}
+  }
+  return {
+    ...existing,
+    ...(releaseId !== undefined ? {releaseId} : {}),
+    ...contributorsField,
+  }
+}
+
 function mergeDuplicateEvent(
   existing: DocumentHistoryEvent,
   incoming: DocumentHistoryEvent,
 ): DocumentHistoryEvent {
-  const releaseId = existing.releaseId ?? incoming.releaseId
+  const existingReleaseId = getEventReleaseId(existing)
+  const releaseId = existingReleaseId ?? getEventReleaseId(incoming)
   const contributors = existing.contributors ?? incoming.contributors
-  if (releaseId === existing.releaseId && contributors === existing.contributors) {
+  if (releaseId === existingReleaseId && contributors === existing.contributors) {
     return existing
   }
-  const merged: DocumentHistoryEvent = {
-    ...existing,
-    ...(releaseId !== undefined ? {releaseId} : {}),
-    ...(contributors !== undefined ? {contributors} : {}),
-  }
+  const merged = withMergedFields(existing, releaseId, contributors)
   const pos = streamPositionMap.get(existing)
   if (pos) streamPositionMap.set(merged, pos)
   return merged
@@ -347,8 +387,8 @@ function mergeMilestones(
  * Translates raw per-document `/events/documents` responses and optional open-stream
  * `/transactions` logs into a unified, non-destructive history timeline ordered newest first.
  *
- * Preserves all lifecycle events (`createDocumentVersion` stays `'created'`), annotates every
- * event with its document copy `state` (`'draft' | 'published' | 'version'`), synthesizes
+ * Preserves all lifecycle events (`createDocumentVersion` stays `'created'`), annotates copy-scoped
+ * events (`created`, `edited`, `discarded`) with their document copy `state`, synthesizes
  * grouped `'edited'` events from open transactions, deduplicates shared publish/unpublish/delete
  * events across streams, and merges release timelines with published history (falling back to
  * drafts when the document has no events in the requested release).

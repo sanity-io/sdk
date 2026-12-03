@@ -205,7 +205,6 @@ describe('historyStore', () => {
       {
         id: 'pub-1',
         action: 'published',
-        state: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
         contributors: [
@@ -254,9 +253,13 @@ describe('historyStore', () => {
     const events = await resolveDocumentHistory(instance, BOOK)
 
     expect(fetchDocumentTransactions).not.toHaveBeenCalled()
-    expect(events.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
-      {id: 'pub-1', action: 'published', state: 'published'},
-    ])
+    expect(
+      events.map((e) => ({
+        id: e.id,
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([{id: 'pub-1', action: 'published'}])
   })
 
   it('unifies [publishedId, draftId] even when perspective: published is passed', async () => {
@@ -293,9 +296,15 @@ describe('historyStore', () => {
       limit: 100,
       nextCursor: undefined,
     })
-    expect(events.map((e) => ({id: e.id, action: e.action, state: e.state}))).toEqual([
+    expect(
+      events.map((e) => ({
+        id: e.id,
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([
       {id: 'draft-open', action: 'created', state: 'draft'},
-      {id: 'pub-1', action: 'published', state: 'published'},
+      {id: 'pub-1', action: 'published'},
     ])
   })
 
@@ -331,7 +340,7 @@ describe('historyStore', () => {
     })
     expect(fetchDocumentTransactions).not.toHaveBeenCalled()
     expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({id: 'pub-1', action: 'published', state: 'published'})
+    expect(events[0]).toMatchObject({id: 'pub-1', action: 'published'})
   })
 
   it('probes an archived release version when page 1 is truncated by newer draft events and merges with published history', async () => {
@@ -386,7 +395,6 @@ describe('historyStore', () => {
       {
         id: 'pub-recent',
         action: 'published',
-        state: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
       },
@@ -579,9 +587,13 @@ describe('historyStore', () => {
 
     await vi.waitFor(() => {
       expect(
-        source.getCurrent()?.map((e) => ({id: e.id, action: e.action, state: e.state})),
+        source.getCurrent()?.map((e) => ({
+          id: e.id,
+          action: e.action,
+          ...('state' in e ? {state: e.state} : {}),
+        })),
       ).toEqual([
-        {id: 'pub-1', action: 'published', state: 'published'},
+        {id: 'pub-1', action: 'published'},
         {id: 'draft-open', action: 'created', state: 'draft'},
       ])
     })
@@ -670,10 +682,12 @@ describe('historyStore', () => {
     const events = await resolveDocumentHistory(instance, BOOK)
 
     expect(fetchDocumentTransactions).not.toHaveBeenCalled()
-    expect(events.map((e) => ({action: e.action, state: e.state}))).toEqual([
-      {action: 'deleted', state: 'published'},
-      {action: 'created', state: 'draft'},
-    ])
+    expect(
+      events.map((e) => ({
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([{action: 'deleted'}, {action: 'created', state: 'draft'}])
   })
 
   it('surfaces non-fatal loadMore errors on error state while preserving loaded events', async () => {
@@ -1139,5 +1153,40 @@ describe('historyStore', () => {
       fromTransaction: 'draft-open',
     })
     unsub()
+  })
+
+  it('does not fetch /transactions on a published variant when newest event is unpublishDocument pointing to a different versionId', async () => {
+    const varPubId = 'versions.zthJbPD6qUVgqGqk.book-1'
+    const varDraftId = 'versions.6jcXGpLSqfVvqzVC.book-1'
+
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
+      emitEventsResponse({
+        [varPubId]: [
+          {
+            type: 'unpublishDocument',
+            author: 'p1',
+            timestamp: '2026-12-03T03:00:00Z',
+            documentId: varPubId,
+            versionId: varDraftId,
+            versionRevisionId: 'unpub-rev-1',
+          },
+        ],
+      }),
+    )
+
+    const events = await resolveDocumentHistory(instance, {
+      documentId: varPubId,
+      documentType: 'book',
+    })
+
+    expect(fetchDocumentTransactions).not.toHaveBeenCalled()
+    expect(events).toEqual([
+      {
+        id: 'unpublish-unpub-rev-1',
+        action: 'unpublished',
+        timestamp: '2026-12-03T03:00:00Z',
+        author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+      },
+    ])
   })
 })
