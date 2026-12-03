@@ -262,6 +262,22 @@ describe('getProjectionState', () => {
     unsubscribe()
   })
 
+  it('uses the current fields when an options object is changed in place', () => {
+    const options = {...docHandle, projection: projection1}
+    const projectionState = getProjectionState(instance, options)
+    state.set('setValues', {
+      values: {
+        [docHandle.documentId]: {[hash1]: {data: {name: 'first'}, isPending: false}},
+        otherId: {[hash2]: {data: {name: 'second'}, isPending: false}},
+      },
+    })
+    expect(projectionState.getCurrent()?.data).toEqual({name: 'first'})
+
+    options.documentId = 'otherId'
+    options.projection = projection2
+    expect(projectionState.getCurrent()?.data).toEqual({name: 'second'})
+  })
+
   it('still throws for an invalid document id', () => {
     const projectionState = getProjectionState(instance, {
       ...docHandle,
