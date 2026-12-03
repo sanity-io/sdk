@@ -316,5 +316,36 @@ describe('historyOptions', () => {
         limit: 20,
       })
     })
+
+    it('normalizes explicit non-release perspectives to the same key while keeping undefined and release perspectives distinct', () => {
+      const base = {documentId: 'book-1', documentType: 'book'}
+      const keyUndefined = getDocumentHistoryOptionsKey(base)
+      const keyDrafts = getDocumentHistoryOptionsKey({...base, perspective: 'drafts'})
+      const keyPublished = getDocumentHistoryOptionsKey({...base, perspective: 'published'})
+      const keyRelease = getDocumentHistoryOptionsKey({
+        ...base,
+        perspective: {releaseName: 'r5WVF9hmL'},
+      })
+      const keyReleaseWithExcluded = getDocumentHistoryOptionsKey({
+        ...base,
+        perspective: {releaseName: 'r5WVF9hmL', excludedPerspectives: ['other']},
+      })
+
+      expect(keyPublished).toBe(keyDrafts)
+      expect(keyDrafts).not.toBe(keyUndefined)
+      expect(parseDocumentHistoryOptionsKey(keyPublished)).toEqual({
+        documentId: 'book-1',
+        documentType: 'book',
+        perspective: 'drafts',
+      })
+      expect(keyRelease).not.toBe(keyUndefined)
+      expect(keyRelease).not.toBe(keyDrafts)
+      expect(keyReleaseWithExcluded).not.toBe(keyRelease)
+      expect(parseDocumentHistoryOptionsKey(keyReleaseWithExcluded)).toEqual({
+        documentId: 'book-1',
+        documentType: 'book',
+        perspective: {releaseName: 'r5WVF9hmL', excludedPerspectives: ['other']},
+      })
+    })
   })
 })

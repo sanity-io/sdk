@@ -142,6 +142,13 @@ export function resolveDocumentHistoryRequest(
   }
 }
 
+function normalizeHistoryPerspectiveKey(
+  perspective: DocumentHistoryOptions['perspective'],
+): DocumentHistoryOptions['perspective'] {
+  if (perspective === undefined) return undefined
+  return isReleasePerspective(perspective) ? perspective : 'drafts'
+}
+
 /**
  * Serializes {@link DocumentHistoryOptions} into a deterministic string key so React hooks can
  * memoize and defer option changes without bundling `historyStore` into unrelated entry points.
@@ -155,7 +162,7 @@ export function getDocumentHistoryOptionsKey(options: DocumentHistoryOptions): s
     projectId: options.projectId,
     dataset: options.dataset,
     resource: options.resource,
-    perspective: options.perspective,
+    perspective: normalizeHistoryPerspectiveKey(options.perspective),
     liveEdit: options.liveEdit,
     limit: options.limit,
   } satisfies DocumentHistoryOptions & Record<keyof DocumentHistoryOptions, unknown>)

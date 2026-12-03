@@ -59,17 +59,21 @@ export interface UseDocumentHistoryOptions<
  * @category Document History
  */
 export interface UseDocumentHistoryResult {
-  /** History milestone events ordered newest first. */
+  /**
+   * History events ordered newest first, combining published milestones with live open
+   * draft or release version edits. Each event includes `action` and `state`
+   * (`'draft' | 'published' | 'version'`).
+   */
   data: DocumentHistoryEvent[]
   /** True when older pages are available via `loadMore`. */
   hasMore: boolean
-  /** True while paginating or transitioning between document or perspective selections. */
+  /** True while paginating or transitioning between document or release perspective selections. */
   isPending: boolean
   /** Non-fatal error from a background reload, listener failure, or `loadMore` after initial load. */
   error: unknown
-  /** Loads the next page of older milestones inside a transition. */
+  /** Loads the next page of older history events inside a transition. */
   loadMore: () => void
-  /** Reloads the latest milestones from the server. */
+  /** Reloads the latest history events from the server. */
   refetch: () => Promise<void>
 }
 
@@ -232,25 +236,31 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
 }
 
 /**
- * Reads the milestone history timeline for a document, keeping it synchronized with live
+ * Reads the unified history timeline for a document, keeping it synchronized with live
  * changes and supporting cursor pagination.
  *
- * Uses only the Content Lake `/events` endpoint on mount (zero `/transactions` calls) and
- * resolves author profiles in batches. Accepts any {@link DocumentHandle} directly — including
- * handles from `useDocuments` carrying a release `perspective` — and falls back cleanly to the
- * `drafts` timeline when a document has no version in the requested release.
+ * Accepts any {@link DocumentHandle} directly and unifies published and draft history
+ * automatically — toggling between `'drafts'` and `'published'` perspectives reads the same
+ * timeline without re-fetching. Handles carrying a release `perspective` merge the release
+ * version's history with published history, falling back cleanly to the unified draft timeline
+ * when the document has no version in that release.
  *
- * Suspends until the initial timeline has loaded. Changing the document, perspective, or `limit`
- * runs inside a React transition so previously loaded events remain visible with `isPending: true`
- * while the new timeline loads.
+ * Combines Content Lake `/events` milestones with open draft and release version edit events
+ * fetched automatically from `/transactions`, updates them live as edits arrive, and resolves
+ * author profiles in batches. Each {@link DocumentHistoryEvent} includes `action` and `state`
+ * (`'draft' | 'published' | 'version'`).
+ *
+ * Suspends until the initial timeline has loaded. Changing the document, release perspective,
+ * or `limit` runs inside a React transition so previously loaded events remain visible with
+ * `isPending: true` while the new timeline loads.
  *
  * @public
  * @category Document History
  * @function
  * @param options - Document handle (including optional `perspective`) and optional `limit`
- * @returns Milestone timeline events, pagination status, and actions (`loadMore`, `refetch`)
+ * @returns Unified history timeline events, pagination status, and actions (`loadMore`, `refetch`)
  *
- * @example Render a document's history milestones
+ * @example Render a document's history timeline
  * ```tsx
  * import {useDocumentHistory, type DocumentHandle} from '@sanity/sdk-react'
  *
@@ -262,7 +272,8 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
  *       <ul>
  *         {events.map((event) => (
  *           <li key={event.id}>
- *             {event.action} — {event.author.name ?? event.author.id} — {event.timestamp}
+ *             {event.action} ({event.state}) — {event.author.name ?? event.author.id} —{' '}
+ *             {event.timestamp}
  *           </li>
  *         ))}
  *       </ul>

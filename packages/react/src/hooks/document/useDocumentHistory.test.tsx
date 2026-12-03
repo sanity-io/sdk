@@ -1,6 +1,7 @@
 import {
   type DocumentHistoryEvent,
   type DocumentHistoryOptions,
+  type DocumentHistoryState,
   getDocumentHistoryErrorState,
   getDocumentHistoryHasMoreState,
   getDocumentHistoryState,
@@ -37,12 +38,16 @@ const BOOK_B = {documentId: 'book-b', documentType: 'book'}
 function makeEvent(
   id: string,
   action: DocumentHistoryEvent['action'] = 'published',
+  state: DocumentHistoryState = 'published',
+  overrides?: Partial<DocumentHistoryEvent>,
 ): DocumentHistoryEvent {
   return {
     id,
     action,
+    state,
     timestamp: '2026-12-01T19:50:06Z',
     author: {id: 'p3q7gJsGh', name: 'Maya Lin', avatarUrl: 'https://cdn.example.com/maya.png'},
+    ...overrides,
   }
 }
 
@@ -106,8 +111,11 @@ function HistoryHarness({options}: {options: UseDocumentHistoryOptions}) {
   const {data, hasMore, isPending, error, loadMore, refetch} = useDocumentHistory(options)
   return (
     <div>
-      <span data-testid="ids">{data.map((e) => `${e.action}:${e.id}`).join(',')}</span>
+      <span data-testid="ids">{data.map((e) => `${e.action}:${e.state}:${e.id}`).join(',')}</span>
       <span data-testid="authors">{data.map((e) => e.author.name ?? e.author.id).join(',')}</span>
+      <span data-testid="contributors">
+        {data.map((e) => (e.contributors ?? []).map((c) => c.name ?? c.id).join('+')).join(',')}
+      </span>
       <span data-testid="has-more">{String(hasMore)}</span>
       <span data-testid="is-pending">{String(isPending)}</span>
       <span data-testid="error">{error instanceof Error ? error.message : ''}</span>
@@ -157,18 +165,36 @@ describe('useDocumentHistory', () => {
       }),
     )
 
+    const maya = {
+      id: 'p3q7gJsGh',
+      name: 'Maya Lin',
+      avatarUrl: 'https://cdn.example.com/maya.png',
+    }
+    const alex = {
+      id: 'pAlex123',
+      name: 'Alex Rivera',
+      avatarUrl: 'https://cdn.example.com/alex.png',
+    }
+
     await act(async () => {
-      loaded = [makeEvent('draft-open', 'draft'), makeEvent('pub-1', 'published')]
+      loaded = [
+        makeEvent('draft-edit-1', 'edited', 'draft', {contributors: [maya, alex]}),
+        makeEvent('draft-create-1', 'created', 'draft'),
+        makeEvent('pub-1', 'published', 'published'),
+      ]
       changed$.next()
       resolveLoad(loaded)
     })
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('draft:draft-open,published:pub-1')
-    expect(screen.getByTestId('authors')).toHaveTextContent('Maya Lin,Maya Lin')
+    expect(screen.getByTestId('ids')).toHaveTextContent(
+      'edited:draft:draft-edit-1,created:draft:draft-create-1,published:published:pub-1',
+    )
+    expect(screen.getByTestId('authors')).toHaveTextContent('Maya Lin,Maya Lin,Maya Lin')
+    expect(screen.getByTestId('contributors')).toHaveTextContent('Maya Lin+Alex Rivera,,')
   })
 
   it('passes release perspective and limit through to core', () => {
-    const events = [makeEvent('rel-1', 'created')]
+    const events = [makeEvent('rel-1', 'created', 'version')]
     setupMockSources({getEvents: () => events})
 
     render(
@@ -185,7 +211,82 @@ describe('useDocumentHistory', () => {
         limit: 20,
       }),
     )
-    expect(screen.getByTestId('ids')).toHaveTextContent('created:rel-1')
+    expect(screen.getByTestId('ids')).toHaveTextContent('created:version:rel-1')
+  })
+
+  it('does not transition when switching between drafts and published perspectives, but transitions for release perspectives', async () => {
+    const baseEvents = [makeEvent('pub-a', 'published', 'published')]
+    let releaseEvents: DocumentHistoryEvent[] | undefined
+    const changed$ = new Subject<void>()
+    let resolveRelease!: (events: DocumentHistoryEvent[]) => void
+
+    setupMockSources({
+      getEvents: (opts) => {
+        if (opts.perspective === 'drafts') return baseEvents
+        if (
+          typeof opts.perspective === 'object' &&
+          opts.perspective !== null &&
+          'releaseName' in opts.perspective &&
+          opts.perspective.releaseName === 'r5WVF9hmL'
+        ) {
+          return releaseEvents
+        }
+        return undefined
+      },
+      changed$,
+    })
+    vi.mocked(resolveDocumentHistory).mockImplementation(
+      () =>
+        new Promise<DocumentHistoryEvent[]>((resolve) => {
+          resolveRelease = resolve
+        }),
+    )
+
+    const {rerender} = render(
+      <Wrapper>
+        <HistoryHarness options={{...BOOK_A, perspective: 'drafts'}} />
+      </Wrapper>,
+    )
+
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
+    expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
+    expect(resolveDocumentHistory).not.toHaveBeenCalled()
+
+    rerender(
+      <Wrapper>
+        <HistoryHarness options={{...BOOK_A, perspective: 'published'}} />
+      </Wrapper>,
+    )
+
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
+    expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
+    expect(resolveDocumentHistory).not.toHaveBeenCalled()
+
+    rerender(
+      <Wrapper>
+        <HistoryHarness options={{...BOOK_A, perspective: {releaseName: 'r5WVF9hmL'}}} />
+      </Wrapper>,
+    )
+
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
+    expect(screen.getByTestId('is-pending')).toHaveTextContent('true')
+    expect(resolveDocumentHistory).toHaveBeenCalledTimes(1)
+    expect(resolveDocumentHistory).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        documentId: 'book-a',
+        perspective: {releaseName: 'r5WVF9hmL'},
+      }),
+    )
+
+    await act(async () => {
+      releaseEvents = [makeEvent('rel-1', 'created', 'version')]
+      changed$.next()
+      resolveRelease(releaseEvents)
+    })
+
+    expect(screen.getByTestId('ids')).toHaveTextContent('created:version:rel-1')
+    expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
   })
 
   it('keeps previous milestones visible with isPending during document transitions', async () => {
@@ -213,7 +314,7 @@ describe('useDocumentHistory', () => {
       </Wrapper>,
     )
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
 
     rerender(
       <Wrapper>
@@ -221,7 +322,7 @@ describe('useDocumentHistory', () => {
       </Wrapper>,
     )
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-a')
     expect(screen.getByTestId('is-pending')).toHaveTextContent('true')
 
     await act(async () => {
@@ -231,7 +332,7 @@ describe('useDocumentHistory', () => {
       resolveDocB(bEvents)
     })
 
-    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-b')
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:published:pub-b')
     expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
   })
 
