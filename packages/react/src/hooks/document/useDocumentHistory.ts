@@ -1,15 +1,16 @@
+import {type SanityInstance} from '@sanity/sdk'
 import {
   type DocumentHistoryEvent,
   type DocumentHistoryOptions,
   getDocumentHistoryErrorState,
   getDocumentHistoryHasMoreState,
+  getDocumentHistoryOptionsKey,
   getDocumentHistoryState,
   loadMoreDocumentHistory,
+  parseDocumentHistoryOptionsKey,
   refetchDocumentHistory,
   resolveDocumentHistory,
-  type SanityInstance,
-} from '@sanity/sdk'
-import {getDocumentHistoryOptionsKey, parseDocumentHistoryOptionsKey} from '@sanity/sdk/_internal'
+} from '@sanity/sdk/_internal'
 import {
   useCallback,
   useContext,
@@ -35,7 +36,7 @@ import {withSdkOrigin} from '../helpers/withSdkOrigin'
 /**
  * Options for {@link useDocumentHistory}.
  *
- * @public
+ * @internal
  * @category Types
  * @category Document History
  */
@@ -54,7 +55,7 @@ export interface UseDocumentHistoryOptions<
 /**
  * Return value of {@link useDocumentHistory}.
  *
- * @public
+ * @internal
  * @category Types
  * @category Document History
  */
@@ -254,7 +255,7 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
  * or `limit` runs inside a React transition so previously loaded events remain visible with
  * `isPending: true` while the new timeline loads.
  *
- * @public
+ * @internal
  * @category Document History
  * @function
  * @param options - Document handle (including optional `perspective`) and optional `limit`
@@ -262,7 +263,8 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
  *
  * @example Render a document's history timeline
  * ```tsx
- * import {useDocumentHistory, type DocumentHandle} from '@sanity/sdk-react'
+ * import {type DocumentHandle} from '@sanity/sdk-react'
+ * import {useDocumentHistory} from '@sanity/sdk-react/_internal'
  *
  * function HistoryTimeline({doc}: {doc: DocumentHandle}) {
  *   const {data: events, hasMore, isPending, loadMore} = useDocumentHistory(doc)

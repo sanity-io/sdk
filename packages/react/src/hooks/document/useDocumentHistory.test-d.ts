@@ -1,8 +1,5 @@
-import {
-  createDocumentHandle,
-  type DocumentHistoryEvent,
-  type DocumentHistoryState,
-} from '@sanity/sdk'
+import {createDocumentHandle} from '@sanity/sdk'
+import {type DocumentHistoryEvent, type DocumentHistoryState} from '@sanity/sdk/_internal'
 import {describe, expectTypeOf, it} from 'vitest'
 
 import {
@@ -31,7 +28,7 @@ describe('useDocumentHistory types', () => {
     expectTypeOf(options).toExtend<UseDocumentHistoryOptions<'production', 'proj-1'>>()
 
     type Result = ReturnType<typeof useDocumentHistory<'production', 'proj-1'>>
-    type ReexportedDocumentHistoryState = import('../../_exports/index').DocumentHistoryState
+    type ReexportedDocumentHistoryState = import('../../_exports/_internal').DocumentHistoryState
     expectTypeOf<Result>().toEqualTypeOf<UseDocumentHistoryResult>()
     expectTypeOf<Result['data']>().toEqualTypeOf<DocumentHistoryEvent[]>()
     expectTypeOf<ReexportedDocumentHistoryState>().toEqualTypeOf<DocumentHistoryState>()
