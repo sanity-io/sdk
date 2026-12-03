@@ -1,6 +1,6 @@
 import {ServerError} from '@sanity/client'
 import {createSanityInstance, type SanityInstance} from '@sanity/sdk'
-import {defineFetcher} from '@sanity/sdk/_internal'
+import {defineFetcher, defineMutation} from '@sanity/sdk/_internal'
 import {act, renderHook} from '@testing-library/react'
 import {type Observable, of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
@@ -36,6 +36,7 @@ const setup = () => {
     // Like the user preference fetchers, the interval is not part of the key
     getKey: (instance, options) => `${instance.config.projectId}:${options.id}`,
     refetchInterval: (_instance, options) => options.refetchInterval,
+    tags: () => [{type: 'fetcher-hook-item'}],
     fetch: (instance) => (options) => read(instance.config.projectId, options),
   })
   return {read, fetcher, useList: createFetcherHook(fetcher)}
@@ -174,5 +175,61 @@ describe('createFetcherHook subscription', () => {
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3), {timeout: 5000})
     await settle()
     expect(result.current.error).toBeUndefined()
+  })
+
+  describe('a change on the server still reaches a mounted consumer', () => {
+    // The server's list changes from 'a' to 'a2' after the first read
+    const changeOnServer = (read: ReturnType<typeof setup>['read']) =>
+      read.mockImplementation((projectId, options) => of([{id: `${options.id}2`, projectId}]))
+
+    it('when a mutation invalidates it, with no re-render', async () => {
+      const {read, fetcher, useList} = setup()
+      await fetcher.resolveState(instance, {id: 'a'})
+      const {result} = renderHook(() => useList({id: 'a'}))
+      await settle()
+
+      changeOnServer(read)
+      const started = performance.now()
+      const {invalidated} = await act(() =>
+        defineMutation<void, null>({
+          name: `fetcher-hook-change-${run}`,
+          mutationFn: () => () => of(null),
+          invalidates: () => [{type: 'fetcher-hook-item'}],
+        })(instance, undefined),
+      )
+      await act(() => invalidated)
+      await vi.waitFor(() => expect(result.current.data).toEqual([{id: 'a2', projectId: 'p'}]))
+      expect(performance.now() - started).toBeLessThan(100)
+    })
+
+    it('on its polling interval, with no re-render', async () => {
+      const {read, fetcher, useList} = setup()
+      await fetcher.resolveState(instance, {id: 'a', refetchInterval: 50})
+      const {result} = renderHook(() => useList({id: 'a', refetchInterval: 50}))
+      await settle()
+
+      changeOnServer(read)
+      const started = performance.now()
+      await vi.waitFor(() => expect(result.current.data[0]?.id).toBe('a2'), {timeout: 1000})
+      expect(performance.now() - started).toBeLessThan(200)
+    })
+
+    it('on its polling interval while it re-renders with new but equal params', async () => {
+      const {read, fetcher, useList} = setup()
+      await fetcher.resolveState(instance, {id: 'a', refetchInterval: 50})
+      const {result, rerender} = renderHook(() => useList({id: 'a', refetchInterval: 50}))
+      await settle()
+
+      changeOnServer(read)
+      const started = performance.now()
+      await vi.waitFor(
+        () => {
+          rerender()
+          expect(result.current.data[0]?.id).toBe('a2')
+        },
+        {timeout: 1000, interval: 5},
+      )
+      expect(performance.now() - started).toBeLessThan(200)
+    })
   })
 })
