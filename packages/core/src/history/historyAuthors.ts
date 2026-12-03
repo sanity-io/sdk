@@ -1,61 +1,56 @@
-import {type SanityClient} from '@sanity/client'
-import {catchError, forkJoin, map, type Observable, of} from 'rxjs'
+import {catchError, defer, map, type Observable, of} from 'rxjs'
 
 import {type DocumentResource, isDatasetResource} from '../config/sanityConfig'
 import {type SanityInstance} from '../store/createSanityInstance'
-import {fetchHistoryUsers} from './historyClient'
+import {type SanityUser} from '../users/types'
+import {users} from '../users/users'
 import {type DocumentHistoryAuthor} from './types'
 
-const USER_BATCH_SIZE = 50
-
-const authorCaches = new WeakMap<SanityInstance, Map<string, Map<string, DocumentHistoryAuthor>>>()
-
-function getProjectAuthorCache(
-  instance: SanityInstance,
-  projectId: string,
-): Map<string, DocumentHistoryAuthor> {
-  let byProject = authorCaches.get(instance)
-  if (!byProject) {
-    byProject = new Map()
-    authorCaches.set(instance, byProject)
+function buildFallbackAuthors(ids: readonly string[]): Record<string, DocumentHistoryAuthor> {
+  const result: Record<string, DocumentHistoryAuthor> = {}
+  for (const id of ids) {
+    result[id] = {id}
   }
-  let cache = byProject.get(projectId)
-  if (!cache) {
-    cache = new Map()
-    byProject.set(projectId, cache)
-  }
-  return cache
+  return result
 }
 
-function chunkIds(ids: readonly string[], size: number): string[][] {
-  const chunks: string[][] = []
-  for (let i = 0; i < ids.length; i += size) {
-    chunks.push(ids.slice(i, i + size))
+function toHistoryAuthor(user: SanityUser, id: string): DocumentHistoryAuthor {
+  return {
+    id,
+    ...(user.profile.displayName ? {name: user.profile.displayName} : {}),
+    ...(user.profile.imageUrl ? {avatarUrl: user.profile.imageUrl} : {}),
   }
-  return chunks
 }
 
 function buildAuthorRecord(
   ids: readonly string[],
-  cache: ReadonlyMap<string, DocumentHistoryAuthor>,
+  resolved: readonly SanityUser[],
 ): Record<string, DocumentHistoryAuthor> {
+  const byId = new Map<string, SanityUser>()
+  for (const user of resolved) {
+    byId.set(user.profile.id, user)
+    if (!byId.has(user.sanityUserId)) {
+      byId.set(user.sanityUserId, user)
+    }
+  }
+
   const result: Record<string, DocumentHistoryAuthor> = {}
   for (const id of ids) {
-    result[id] = cache.get(id) ?? {id}
+    const user = byId.get(id)
+    result[id] = user ? toHistoryAuthor(user, id) : {id}
   }
   return result
 }
 
 /**
- * Resolves a set of author IDs into {@link DocumentHistoryAuthor} objects, reading from a
- * per-instance project cache and batch-fetching any uncached IDs via `/users/<ids>`.
+ * Resolves a set of author IDs into {@link DocumentHistoryAuthor} objects through the shared
+ * {@link users} fetcher cache.
  *
  * Lookup failures fall back gracefully to `{id}` so author resolution never fails history reads.
  *
  * @internal
  */
 export function resolveHistoryAuthors(
-  client: SanityClient,
   instance: SanityInstance,
   resource: DocumentResource,
   authorIds: Iterable<string>,
@@ -66,39 +61,15 @@ export function resolveHistoryAuthors(
   }
 
   if (!isDatasetResource(resource)) {
-    const fallback: Record<string, DocumentHistoryAuthor> = {}
-    for (const id of uniqueIds) {
-      fallback[id] = {id}
-    }
-    return of(fallback)
+    return of(buildFallbackAuthors(uniqueIds))
   }
 
-  const cache = getProjectAuthorCache(instance, resource.projectId)
-  const uncached = uniqueIds.filter((id) => !cache.has(id))
-  if (uncached.length === 0) {
-    return of(buildAuthorRecord(uniqueIds, cache))
-  }
-
-  const chunks = chunkIds(uncached, USER_BATCH_SIZE)
-  return forkJoin(
-    chunks.map((chunk) =>
-      fetchHistoryUsers(client, chunk).pipe(
-        map((resolved) => {
-          const found = new Set<string>()
-          for (const author of resolved) {
-            cache.set(author.id, author)
-            found.add(author.id)
-          }
-          for (const id of chunk) {
-            if (!found.has(id)) {
-              cache.set(id, {id})
-            }
-          }
-        }),
-        catchError(() => of(undefined)),
-      ),
-    ),
-  ).pipe(map(() => buildAuthorRecord(uniqueIds, cache)))
+  return defer(() =>
+    users.resolveState(instance, {projectId: resource.projectId, userIds: uniqueIds}),
+  ).pipe(
+    map((pages) => buildAuthorRecord(uniqueIds, pages[0]?.data ?? [])),
+    catchError(() => of(buildFallbackAuthors(uniqueIds))),
+  )
 }
 
 /**

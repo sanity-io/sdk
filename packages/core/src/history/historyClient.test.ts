@@ -2,11 +2,7 @@ import {type SanityClient} from '@sanity/client'
 import {firstValueFrom, of} from 'rxjs'
 import {describe, expect, it, vi} from 'vitest'
 
-import {
-  fetchDocumentsHistoryEvents,
-  fetchHistoryUsers,
-  type RawDocumentHistoryEvent,
-} from './historyClient'
+import {fetchDocumentsHistoryEvents, type RawDocumentHistoryEvent} from './historyClient'
 
 function createMockClient(response: unknown) {
   const request = vi.fn(() => of(response))
@@ -68,48 +64,6 @@ describe('historyClient', () => {
         tag: 'history.events',
       })
       expect(result).toEqual({eventsByVariant: {}, nextCursor: ''})
-    })
-  })
-
-  describe('fetchHistoryUsers', () => {
-    it('normalizes a single-user object response from /users/<id>', async () => {
-      const {client, request} = createMockClient({
-        id: 'p3q7gJsGh',
-        displayName: 'Maya Lin',
-        imageUrl: 'https://cdn.example.com/maya.png',
-      })
-
-      const result = await firstValueFrom(fetchHistoryUsers(client, ['p3q7gJsGh']))
-
-      expect(request).toHaveBeenCalledWith({
-        url: '/users/p3q7gJsGh',
-        tag: 'history.users',
-      })
-      expect(result).toEqual([
-        {
-          id: 'p3q7gJsGh',
-          name: 'Maya Lin',
-          avatarUrl: 'https://cdn.example.com/maya.png',
-        },
-      ])
-    })
-
-    it('normalizes an array response from /users/<id1>,<id2>', async () => {
-      const {client, request} = createMockClient([
-        {id: 'p1', displayName: 'Maya Lin', imageUrl: 'https://cdn.example.com/maya.png'},
-        {id: 'p2', displayName: 'Sam'},
-      ])
-
-      const result = await firstValueFrom(fetchHistoryUsers(client, ['p1', 'p2']))
-
-      expect(request).toHaveBeenCalledWith({
-        url: '/users/p1,p2',
-        tag: 'history.users',
-      })
-      expect(result).toEqual([
-        {id: 'p1', name: 'Maya Lin', avatarUrl: 'https://cdn.example.com/maya.png'},
-        {id: 'p2', name: 'Sam'},
-      ])
     })
   })
 })

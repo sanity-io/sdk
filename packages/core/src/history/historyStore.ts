@@ -291,7 +291,6 @@ function collectAuthorIds(
 }
 
 function resolveBatchAuthors(
-  client: SanityClient,
   instance: SanityInstance,
   resource: DocumentResource,
   eventsByVariant: Record<string, RawDocumentHistoryEvent[]>,
@@ -299,7 +298,7 @@ function resolveBatchAuthors(
   paginationVariantIds: string[],
 ): Observable<FetchedHistoryBatch> {
   const authorIds = collectAuthorIds(eventsByVariant)
-  return resolveHistoryAuthors(client, instance, resource, authorIds).pipe(
+  return resolveHistoryAuthors(instance, resource, authorIds).pipe(
     map((authors) => ({
       rawByVariant: eventsByVariant,
       authors,
@@ -344,7 +343,6 @@ function fetchHistoryBatch(
 
       if (!shouldProbeRelease || !request.versionId) {
         return resolveBatchAuthors(
-          client,
           instance,
           resource,
           eventsByVariant,
@@ -361,7 +359,6 @@ function fetchHistoryBatch(
         switchMap((probe) => {
           if ((probe.eventsByVariant[versionId]?.length ?? 0) > 0) {
             return resolveBatchAuthors(
-              client,
               instance,
               resource,
               {...eventsByVariant, [versionId]: probe.eventsByVariant[versionId]!},
@@ -370,7 +367,6 @@ function fetchHistoryBatch(
             )
           }
           return resolveBatchAuthors(
-            client,
             instance,
             resource,
             eventsByVariant,
@@ -379,14 +375,7 @@ function fetchHistoryBatch(
           )
         }),
         catchError(() =>
-          resolveBatchAuthors(
-            client,
-            instance,
-            resource,
-            eventsByVariant,
-            next,
-            Array.from(variantIds),
-          ),
+          resolveBatchAuthors(instance, resource, eventsByVariant, next, Array.from(variantIds)),
         ),
       )
     }),

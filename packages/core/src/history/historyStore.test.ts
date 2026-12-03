@@ -6,11 +6,7 @@ import {getClientState} from '../client/clientStore'
 import {type DocumentChangeEvent, observeDocumentChanges} from '../document/documentChangeSource'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {type StateSource} from '../store/createStateSourceAction'
-import {
-  fetchDocumentsHistoryEvents,
-  fetchHistoryUsers,
-  type RawDocumentHistoryEvent,
-} from './historyClient'
+import {fetchDocumentsHistoryEvents, type RawDocumentHistoryEvent} from './historyClient'
 import {
   getDocumentHistoryErrorState,
   getDocumentHistoryHasMoreState,
@@ -33,7 +29,6 @@ vi.mock('../document/documentChangeSource', async (importOriginal) => ({
 vi.mock('./historyClient', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./historyClient')>()),
   fetchDocumentsHistoryEvents: vi.fn(),
-  fetchHistoryUsers: vi.fn(),
 }))
 
 const BOOK = {documentId: 'book-1', documentType: 'book'}
@@ -55,11 +50,23 @@ describe('historyStore', () => {
   let instance: SanityInstance
   let changes$: Subject<DocumentChangeEvent>
   let client$: BehaviorSubject<SanityClient>
+  const userRequest = vi.fn()
 
   beforeEach(() => {
     vi.clearAllMocks()
     changes$ = new Subject<DocumentChangeEvent>()
-    const mockClient = {} as SanityClient
+    userRequest.mockImplementation(({url}: {url: string}) => {
+      const ids = url.replace('/users/', '').split(',')
+      return of(
+        ids.map((id) => ({
+          id,
+          displayName: `User ${id}`,
+          imageUrl: `https://example.com/${id}.png`,
+          createdAt: '2023-01-01T00:00:00Z',
+        })),
+      )
+    })
+    const mockClient = {observable: {request: userRequest}} as unknown as SanityClient
     client$ = new BehaviorSubject<SanityClient>(mockClient)
 
     vi.mocked(getClientState).mockReturnValue({
@@ -70,9 +77,6 @@ describe('historyStore', () => {
 
     vi.mocked(observeDocumentChanges).mockReturnValue(changes$.asObservable())
     vi.mocked(fetchDocumentsHistoryEvents).mockImplementation(() => emitEventsResponse({}))
-    vi.mocked(fetchHistoryUsers).mockImplementation((_client, ids) =>
-      of(ids.map((id) => ({id, name: `User ${id}`, avatarUrl: `https://example.com/${id}.png`}))),
-    )
 
     instance = createSanityInstance({projectId: 'proj-1', dataset: 'production'})
   })
@@ -136,8 +140,12 @@ describe('historyStore', () => {
       limit: 100,
       nextCursor: undefined,
     })
-    expect(fetchHistoryUsers).toHaveBeenCalledTimes(1)
-    expect(fetchHistoryUsers).toHaveBeenCalledWith(expect.anything(), ['p1'])
+    expect(userRequest).toHaveBeenCalledTimes(1)
+    expect(userRequest).toHaveBeenCalledWith({
+      method: 'GET',
+      url: '/users/p1',
+      tag: 'users.get',
+    })
     expect(events).toEqual([
       {
         id: 'draft-open',
@@ -285,7 +293,9 @@ describe('historyStore', () => {
     const hasMoreSource = getDocumentHistoryHasMoreState(instance, BOOK)
     const unsub = historySource.subscribe()
 
-    expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['pub-2'])
+    await vi.waitFor(() => {
+      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['pub-2'])
+    })
     expect(hasMoreSource.getCurrent()).toBe(true)
 
     await loadMoreDocumentHistory(instance, BOOK)
@@ -295,7 +305,7 @@ describe('historyStore', () => {
     unsub()
   })
 
-  it('skips reloading /events for update mutations on an already-open draft, but reloads on lifecycle changes', () => {
+  it('skips reloading /events for update mutations on an already-open draft, but reloads on lifecycle changes', async () => {
     vi.mocked(fetchDocumentsHistoryEvents)
       .mockReturnValueOnce(
         emitEventsResponse({
@@ -341,6 +351,9 @@ describe('historyStore', () => {
 
     const source = getDocumentHistoryState(instance, BOOK)
     const unsub = source.subscribe()
+    await vi.waitFor(() => {
+      expect(source.getCurrent()?.map((e) => e.action)).toEqual(['draft'])
+    })
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
 
     // Keystroke edit on already-open draft: should NOT hit /events again
@@ -375,8 +388,10 @@ describe('historyStore', () => {
       mutations: [],
     })
 
+    await vi.waitFor(() => {
+      expect(source.getCurrent()?.map((e) => e.action)).toEqual(['published'])
+    })
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
-    expect(source.getCurrent()?.map((e) => e.action)).toEqual(['published'])
     unsub()
   })
 
@@ -405,6 +420,10 @@ describe('historyStore', () => {
     const historySource = getDocumentHistoryState(instance, BOOK)
     const errorSource = getDocumentHistoryErrorState(instance, BOOK)
     const unsub = historySource.subscribe()
+
+    await vi.waitFor(() => {
+      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['rev-1'])
+    })
 
     await expect(loadMoreDocumentHistory(instance, BOOK)).rejects.toThrow('Network error')
     expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['rev-1'])
@@ -447,6 +466,9 @@ describe('historyStore', () => {
 
     const source = getDocumentHistoryState(instance, BOOK)
     const unsub = source.subscribe()
+    await vi.waitFor(() => {
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['rev-1'])
+    })
     await refetchDocumentHistory(instance, BOOK)
     expect(source.getCurrent()?.map((e) => e.id)).toEqual(['pub-2', 'rev-1'])
     unsub()
