@@ -438,4 +438,30 @@ describe('useDocumentProjection', () => {
     expect(subscribe).toHaveBeenCalled()
     expect(screen.getByText('Title')).toBeInTheDocument()
   })
+
+  test('it returns null data instead of suspending when the document does not exist', () => {
+    // The store has fetched the document and got nothing back: a terminal "not found" state
+    getCurrent.mockReturnValue({data: null, isPending: false})
+    subscribe.mockReturnValue(() => {})
+    vi.mocked(resolveProjection)
+      .mockClear()
+      .mockReturnValue(new Promise(() => {}))
+
+    function MissingComponent() {
+      const {data, isPending} = useDocumentProjection<ProjectionResult>({
+        ...mockDocument,
+        projection: '{title}',
+      })
+      return <div>{data === null && !isPending ? 'Not found' : 'Found'}</div>
+    }
+
+    render(
+      <ResourceProvider fallback={<div>Loading...</div>}>
+        <MissingComponent />
+      </ResourceProvider>,
+    )
+
+    expect(screen.getByText('Not found')).toBeInTheDocument()
+    expect(resolveProjection).not.toHaveBeenCalled()
+  })
 })

@@ -66,6 +66,8 @@ export function createProjectionQuery(
 interface ProcessProjectionQueryOptions {
   ids: Set<string>
   results: ProjectionQueryResult[]
+  /** The projections the query asked for. Any with no row in `results` are marked not found. */
+  documentProjections?: {[TDocumentId in string]?: DocumentProjections}
   documentStatuses?: ProjectionStoreState['documentStatuses']
   perspective: ClientPerspective | ReleasePerspective
 }
@@ -73,6 +75,7 @@ interface ProcessProjectionQueryOptions {
 export function processProjectionQuery({
   ids,
   results,
+  documentProjections,
   documentStatuses,
 }: ProcessProjectionQueryOptions): {
   [TDocumentId in string]?: DocumentProjectionValues<Record<string, unknown>>
@@ -104,7 +107,7 @@ export function processProjectionQuery({
   } = {}
 
   for (const originalId of ids) {
-    finalValues[originalId] = {}
+    finalValues[originalId] = notFoundValues(documentProjections?.[originalId])
 
     const projectionsForDoc = groupedResults[originalId]
     if (!projectionsForDoc) continue
@@ -128,4 +131,13 @@ export function processProjectionQuery({
   }
 
   return finalValues
+}
+
+/** The query returns no row for a document that doesn't exist or can't be read */
+function notFoundValues(
+  projections: DocumentProjections | undefined,
+): DocumentProjectionValues<Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.keys(projections ?? {}).map((hash) => [hash, {data: null, isPending: false}]),
+  )
 }

@@ -39,7 +39,10 @@ export interface useDocumentProjectionOptions<
  * @category Documents
  */
 export interface useDocumentProjectionResults<TData> {
-  /** The projected data, plus the document's `_status` */
+  /**
+   * The projected data, plus the document's `_status`.
+   * `null` at runtime when the document doesn't exist or can't be read.
+   */
   data: TData & {_status?: DocumentStatus}
   /** True if the projection is currently being resolved */
   isPending: boolean
@@ -60,7 +63,7 @@ export interface useDocumentProjectionResults<TData> {
  * - Using explicit type parameter: Allows specifying a custom return type `TData`.
  *
  * @param options - An object containing the `DocumentHandle` properties (`documentId`, `documentType`, etc.), the `projection` string, optional `params`, and an optional `ref`.
- * @returns An object containing the projection results (`data`) and a boolean indicating whether the resolution is pending (`isPending`). Note: Suspense handles initial loading states; `data` being `undefined` after initial loading means the document doesn't exist or the projection yielded no result.
+ * @returns An object containing the projection results (`data`) and a boolean indicating whether the resolution is pending (`isPending`). Note: Suspense handles initial loading states; `data` being `null` after initial loading means the document doesn't exist or can't be read.
  */
 
 // Overload 1: Relies on Typegen
@@ -227,7 +230,10 @@ export function useDocumentProjection<TData extends object>({
     [instance, projectionOptions],
   )
 
-  if (stateSource.getCurrent()?.data === null) {
+  // Suspend until the first fetch settles. `data: null` with `isPending: false` means the
+  // document doesn't exist or isn't readable, so render that instead of suspending forever.
+  const current = stateSource.getCurrent()
+  if (current?.data === null && current.isPending) {
     throw resolveProjection(instance, projectionOptions)
   }
 

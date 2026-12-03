@@ -7,9 +7,10 @@ import {type StoreState} from '../store/createStoreState'
 import {hashString} from '../utils/hashString'
 import {randomId} from '../utils/ids'
 import {getProjectionState} from './getProjectionState'
+import {resolveProjection} from './resolveProjection'
 import {subscribeToStateAndFetchBatches} from './subscribeToStateAndFetchBatches'
 import {type ProjectionStoreState} from './types'
-import {PROJECTION_STATE_CLEAR_DELAY, STABLE_EMPTY_PROJECTION} from './util'
+import {PROJECTION_STATE_CLEAR_DELAY, STABLE_PENDING_PROJECTION} from './util'
 // mocking subscription counts is a little tricky.
 // all test ids in this file start at 2 because the first call to onSubscribe
 // happens within createStateSourceAction
@@ -68,7 +69,7 @@ describe('getProjectionState', () => {
 
   it('returns a state source that emits when the specific projection value changes', () => {
     const projectionState = getProjectionState(instance, {projection: projection1, ...docHandle})
-    expect(projectionState.getCurrent()).toEqual(STABLE_EMPTY_PROJECTION)
+    expect(projectionState.getCurrent()).toEqual(STABLE_PENDING_PROJECTION)
 
     const subscriber = vi.fn()
     const unsubscribe = projectionState.subscribe(subscriber)
@@ -285,5 +286,61 @@ describe('getProjectionState', () => {
       projection: projection1,
     })
     expect(() => projectionState.getCurrent()).toThrow(/Not a valid document ID/)
+  })
+
+  describe('resolveProjection', () => {
+    const setValue = (value: {data: Record<string, unknown> | null; isPending: boolean}) =>
+      state.set('setValue', (prev: ProjectionStoreState) => ({
+        values: {...prev.values, [docHandle.documentId]: {[hash1]: value}},
+      }))
+
+    it('settles with null data once a document is known not to exist', async () => {
+      const settled = vi.fn()
+      void resolveProjection(instance, {...docHandle, projection: projection1}).then(settled)
+
+      // The batch marks the document pending while it fetches, then not found when no row comes back
+      setValue({data: null, isPending: true})
+      setValue({data: null, isPending: false})
+
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledWith({data: null, isPending: false}))
+    })
+
+    it('waits for a fetch before reporting a document as not found', async () => {
+      const settled = vi.fn()
+      void resolveProjection(instance, {...docHandle, projection: projection1}).then(settled)
+
+      await vi.advanceTimersByTimeAsync(PROJECTION_STATE_CLEAR_DELAY)
+      expect(settled).not.toHaveBeenCalled()
+
+      setValue({data: {name: 'Found'}, isPending: false})
+      await vi.waitFor(() =>
+        expect(settled).toHaveBeenCalledWith({data: {name: 'Found'}, isPending: false}),
+      )
+    })
+
+    it('shares one pending promise and one subscription between repeated calls', async () => {
+      // A suspended component calls this on every render attempt
+      const first = resolveProjection(instance, {...docHandle, projection: projection1})
+      const second = resolveProjection(instance, {...docHandle, projection: projection1})
+      const third = resolveProjection(instance, {...docHandle, projection: projection1})
+
+      expect(second).toBe(first)
+      expect(third).toBe(first)
+      expect(
+        Object.keys(state.get().subscriptions[docHandle.documentId]?.[hash1] ?? {}),
+      ).toHaveLength(1)
+
+      setValue({data: null, isPending: false})
+      await first
+
+      // Once settled, the subscription is released
+      await vi.advanceTimersByTimeAsync(PROJECTION_STATE_CLEAR_DELAY)
+      expect(state.get().subscriptions[docHandle.documentId]).toBeUndefined()
+
+      // and a later call starts over
+      const next = resolveProjection(instance, {...docHandle, projection: projection1})
+      expect(next).not.toBe(first)
+      await next
+    })
   })
 })
