@@ -1,4 +1,8 @@
-import {type DocumentHistoryEvent, type DocumentHistoryEventDetail, historyEvent} from '@sanity/sdk'
+import {
+  type DocumentHistoryEvent,
+  type DocumentHistoryEventDetail,
+  historyEvent,
+} from '@sanity/sdk/_internal'
 
 import {createFetcherHook, type FetcherHookResult} from '../helpers/createFetcherHook'
 import {useTrackHookUsage} from '../helpers/useTrackHookUsage'
@@ -25,7 +29,7 @@ function useHistoryEventImpl(
  * - Milestones with no edits yet (such as a freshly cloned release version) or no transaction
  *   range resolve cleanly with `changes: []`.
  *
- * @public
+ * @internal
  * @category Document History
  * @function
  * @param event - Any history milestone event returned by `useDocumentHistory`
@@ -34,7 +38,7 @@ function useHistoryEventImpl(
  * @example Hydrate any history milestone on demand
  * ```tsx
  * import {Suspense, useState} from 'react'
- * import {useHistoryEvent, type DocumentHistoryEvent} from '@sanity/sdk-react'
+ * import {useHistoryEvent, type DocumentHistoryEvent} from '@sanity/sdk-react/_internal'
  *
  * function EventDetails({event}: {event: DocumentHistoryEvent}) {
  *   const {data: detail} = useHistoryEvent(event)

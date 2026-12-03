@@ -69,7 +69,6 @@ export {useDocumentEvent} from '../hooks/document/useDocumentEvent'
 export {useDocumentPermissions} from '../hooks/document/useDocumentPermissions'
 export {useDocumentSyncStatus} from '../hooks/document/useDocumentSyncStatus'
 export {useEditDocument} from '../hooks/document/useEditDocument'
-export {useHistoryEvent} from '../hooks/document/useHistoryEvent'
 export {
   type DocumentsOptions,
   type DocumentsResponse,

@@ -1,10 +1,10 @@
+import {type StateSource} from '@sanity/sdk'
 import {
   type DocumentHistoryEvent,
   type DocumentHistoryEventDetail,
+  type FetcherSnapshot,
   historyEvent,
-  type StateSource,
-} from '@sanity/sdk'
-import {type FetcherSnapshot} from '@sanity/sdk/_internal'
+} from '@sanity/sdk/_internal'
 import {act, fireEvent, render, screen} from '@testing-library/react'
 import {Suspense} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
@@ -14,8 +14,8 @@ import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {ResourceProvider} from '../../context/ResourceProvider'
 import {useHistoryEvent} from './useHistoryEvent'
 
-vi.mock('@sanity/sdk', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@sanity/sdk')>()
+vi.mock('@sanity/sdk/_internal', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@sanity/sdk/_internal')>()
   return {
     ...original,
     historyEvent: {

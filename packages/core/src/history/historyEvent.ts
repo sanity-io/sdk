@@ -333,7 +333,7 @@ function createPreloadedDetailSource(
  *   immutably (`staleTime: Infinity`).
  * - Milestones with no edits or no transaction range resolve with `changes: []`.
  *
- * @public
+ * @internal
  */
 export const historyEvent: Fetcher<[event: DocumentHistoryEvent], DocumentHistoryEventDetail> = {
   getState(

@@ -2,7 +2,7 @@ import {
   type DocumentHistoryChange,
   type DocumentHistoryEvent,
   type DocumentHistoryEventDetail,
-} from '@sanity/sdk'
+} from '@sanity/sdk/_internal'
 import {describe, expectTypeOf, it} from 'vitest'
 
 import {type FetcherHookResult} from '../helpers/createFetcherHook'
