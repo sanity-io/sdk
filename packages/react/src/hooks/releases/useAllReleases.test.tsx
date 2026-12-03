@@ -90,4 +90,36 @@ describe('useAllReleases', () => {
     expect(result.current).toEqual(mockReleases)
     expect(mockStateSource.getCurrent).toHaveBeenCalled()
   })
+
+  it('passes the state filter through to the releases state source', () => {
+    const published: ReleaseDocument[] = [
+      {_id: 'r-published', _type: 'system.release', state: 'published'} as ReleaseDocument,
+    ]
+    const mockSubject = new BehaviorSubject<ReleaseDocument[]>(published)
+    vi.mocked(getAllReleasesState).mockReturnValue({
+      subscribe: vi.fn((callback) => {
+        const subscription = mockSubject.subscribe(callback)
+        return () => subscription.unsubscribe()
+      }),
+      getCurrent: vi.fn(() => published),
+      observable: mockSubject,
+    })
+
+    const {result} = renderHook(() => useAllReleases({state: ['published', 'archived']}), {
+      wrapper: ({children}) => (
+        <ResourceProvider projectId="p" dataset="d" fallback={<p>Loading...</p>}>
+          {children}
+        </ResourceProvider>
+      ),
+    })
+
+    expect(result.current).toEqual(published)
+    expect(getAllReleasesState).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        resource: {projectId: 'p', dataset: 'd'},
+        state: ['published', 'archived'],
+      }),
+    )
+  })
 })
