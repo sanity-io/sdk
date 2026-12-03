@@ -32,21 +32,13 @@ export interface HookPerformanceSample {
   isError: boolean
 }
 
-/**
- * Aggregated API performance summary for one `(tag, method, useCdn)` bucket.
- * @internal
- */
-export interface ApiPerformanceSummary extends PerformanceMetrics {
+interface ApiPerformanceSummary extends PerformanceMetrics {
   tag: string
   method: string
   useCdn: boolean
 }
 
-/**
- * Aggregated hook/store performance summary for one `(hookName, operation)` bucket.
- * @internal
- */
-export interface HookPerformanceSummary extends PerformanceMetrics {
+interface HookPerformanceSummary extends PerformanceMetrics {
   hookName: string
   operation: HookPerformanceOperation
 }
