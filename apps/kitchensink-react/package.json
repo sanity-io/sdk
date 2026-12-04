@@ -18,14 +18,14 @@
     "types:generate": "sanity typegen generate"
   },
   "dependencies": {
-    "@portabletext/editor": "8.2.15",
-    "@portabletext/keyboard-shortcuts": "^3.0.1",
+    "@portabletext/editor": "8.2.17",
+    "@portabletext/keyboard-shortcuts": "^3.0.2",
     "@portabletext/plugin-sdk-value": "8.1.21",
-    "@portabletext/toolbar": "^9.0.29",
+    "@portabletext/toolbar": "^9.0.31",
     "@sanity/icons": "^5.4.0",
     "@sanity/sdk": "workspace:*",
     "@sanity/sdk-react": "workspace:*",
-    "@sanity/ui": "^4.4.12",
+    "@sanity/ui": "^4.4.14",
     "groq": "catalog:",
     "inter-ui": "^4.1.1",
     "json-edit-react": "^2.0.5",
@@ -34,11 +34,11 @@
     "react-dom": "catalog:",
     "react-error-boundary": "catalog:",
     "react-refractor": "^4.0.0",
-    "react-router": "^8.5.2",
+    "react-router": "^8.5.3",
     "refractor": "^5.0.0",
-    "styled-components": "^6.6.0",
+    "styled-components": "^6.7.0",
     "typescript": "catalog:",
-    "ui5": "npm:@sanity/ui@5.0.0-alpha.28"
+    "ui5": "npm:@sanity/ui@5.0.0-alpha.30"
   },
   "devDependencies": {
     "@playwright/test": "catalog:",
