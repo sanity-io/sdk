@@ -274,6 +274,43 @@ function mergeReloadOpenTransactions(
   return merged
 }
 
+function countRawEvents(
+  rawByDocument: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
+): number {
+  return Object.values(rawByDocument).reduce((sum, events) => sum + events.length, 0)
+}
+
+/**
+ * A truncated reload page of the same pagination stream that shares no events with the loaded
+ * timeline may have skipped events between the two, so the loaded timeline is replaced and
+ * pagination restarts from the page.
+ */
+function mergeReloadRawEvents(
+  existing: HistoryEntryState,
+  content: HistoryEntryContent,
+  batch: FetchedHistoryBatch,
+): Pick<HistoryEntryContent, 'rawByDocument' | 'paginationDocumentIds'> & {nextCursor: string} {
+  const {targetDocumentIds} = existing.request
+  const incoming = mergeRawByDocument(batch.rawByDocument, {}, targetDocumentIds)
+  const merged = mergeRawByDocument(incoming, content.rawByDocument, targetDocumentIds)
+  const sameStream =
+    batch.paginationDocumentIds.join(',') === content.paginationDocumentIds.join(',')
+  const overlaps =
+    countRawEvents(merged) < countRawEvents(incoming) + countRawEvents(content.rawByDocument)
+  if (!batch.nextCursor || !sameStream || overlaps) {
+    return {
+      rawByDocument: merged,
+      paginationDocumentIds: content.paginationDocumentIds,
+      nextCursor: existing.nextCursor,
+    }
+  }
+  return {
+    rawByDocument: incoming,
+    paginationDocumentIds: batch.paginationDocumentIds,
+    nextCursor: batch.nextCursor,
+  }
+}
+
 function applyReloadBatch(entryKey: string, batch: FetchedHistoryBatch) {
   return (prev: HistoryStoreState): HistoryStoreState => {
     const existing = prev.entries[entryKey]
@@ -282,6 +319,7 @@ function applyReloadBatch(entryKey: string, batch: FetchedHistoryBatch) {
       return applyInitialBatch(entryKey, batch)(prev)
     }
 
+    const {nextCursor, ...rawContent} = mergeReloadRawEvents(existing, existing.content, batch)
     return {
       ...prev,
       entries: {
@@ -290,15 +328,12 @@ function applyReloadBatch(entryKey: string, batch: FetchedHistoryBatch) {
           ...existing,
           content: {
             ...existing.content,
-            rawByDocument: mergeRawByDocument(
-              batch.rawByDocument,
-              existing.content.rawByDocument,
-              existing.request.targetDocumentIds,
-            ),
+            ...rawContent,
             openTransactions: mergeReloadOpenTransactions(existing.content, batch),
             openBaselineByDoc: batch.openBaselineByDoc,
             authors: {...existing.content.authors, ...batch.authors},
           },
+          nextCursor,
           error: undefined,
         },
       },

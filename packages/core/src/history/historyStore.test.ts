@@ -914,6 +914,66 @@ describe('historyStore', () => {
     unsub()
   })
 
+  it('restarts pagination from a truncated live reload page that does not overlap loaded events', async () => {
+    const publish = (revisionId: string, timestamp: string): RawDocumentHistoryEvent => ({
+      type: 'publishDocumentVersion',
+      author: 'p1',
+      timestamp,
+      documentId: 'book-1',
+      revisionId,
+      versionId: 'drafts.book-1',
+      publishCause: 'document.publish',
+    })
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {'book-1': [publish('pub-1', '2026-12-01T19:00:00Z')], 'drafts.book-1': []},
+          'cursor-old',
+        ),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {'book-1': [publish('pub-3', '2026-12-01T21:00:00Z')], 'drafts.book-1': []},
+          'cursor-gap',
+        ),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            publish('pub-2', '2026-12-01T20:00:00Z'),
+            publish('pub-1', '2026-12-01T19:00:00Z'),
+          ],
+          'drafts.book-1': [],
+        }),
+      )
+
+    const source = getDocumentHistoryState(instance, BOOK)
+    const unsub = source.subscribe()
+
+    await vi.waitFor(() => {
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['published:pub-1'])
+    })
+
+    changes$.next({type: 'resync'})
+
+    await vi.waitFor(() => {
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['published:pub-3'])
+    })
+
+    await loadMoreDocumentHistory(instance, BOOK)
+
+    expect(fetchDocumentsHistoryEvents).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({nextCursor: 'cursor-gap'}),
+    )
+    expect(source.getCurrent()?.map((e) => e.id)).toEqual([
+      'published:pub-3',
+      'published:pub-2',
+      'published:pub-1',
+    ])
+    unsub()
+  })
+
   it('throttles bursts of live draft updates into leading and trailing incremental tail fetches', async () => {
     vi.useFakeTimers()
 
