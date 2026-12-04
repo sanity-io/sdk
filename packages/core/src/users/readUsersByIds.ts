@@ -106,22 +106,16 @@ function chunkIds(ids: readonly string[], size: number): string[][] {
   return chunks
 }
 
-interface CredentialScoped<T> {
+interface CredentialScopedCache<T> {
   credential: unknown
-  value: T
+  /** Maps `${scopeKey}:${userId}` to the cached value */
+  entries: Map<string, T>
 }
 
 interface ResolvedUserEntry {
   user: SanityUser | null
   fetchedAt: number
   seq: number
-}
-
-interface ResolvedUsersCache {
-  /** Maps `${scopeKey}:${userId}` to the cached value */
-  entries: Map<string, ResolvedUserEntry>
-  /** Highest request sequence number among entries evicted or expired from this cache */
-  maxEvictedSeq: number
 }
 
 interface ChunkFetchResult {
@@ -131,33 +125,24 @@ interface ChunkFetchResult {
 
 let nextRequestSeq = 0
 
-const disallowedByInstance = new WeakMap<SanityInstance, CredentialScoped<Map<string, number>>>()
-const resolvedUsersByInstance = new WeakMap<SanityInstance, CredentialScoped<ResolvedUsersCache>>()
+const disallowedByInstance = new WeakMap<SanityInstance, CredentialScopedCache<number>>()
+const resolvedUsersByInstance = new WeakMap<
+  SanityInstance,
+  CredentialScopedCache<ResolvedUserEntry>
+>()
 
-function getCredentialScoped<T>(
-  caches: WeakMap<SanityInstance, CredentialScoped<T>>,
+function getScopedEntries<T>(
+  caches: WeakMap<SanityInstance, CredentialScopedCache<T>>,
   instance: SanityInstance,
-  create: () => T,
-): T {
+): Map<string, T> {
   const credential = getClientAuthState(instance).getCurrent()
   const existing = caches.get(instance)
   if (existing && existing.credential === credential) {
-    return existing.value
+    return existing.entries
   }
-  const value = create()
-  caches.set(instance, {credential, value})
-  return value
-}
-
-function getDisallowedEntries(instance: SanityInstance): Map<string, number> {
-  return getCredentialScoped(disallowedByInstance, instance, () => new Map())
-}
-
-function getResolvedUsersCache(instance: SanityInstance): ResolvedUsersCache {
-  return getCredentialScoped(resolvedUsersByInstance, instance, () => ({
-    entries: new Map(),
-    maxEvictedSeq: 0,
-  }))
+  const entries = new Map<string, T>()
+  caches.set(instance, {credential, entries})
+  return entries
 }
 
 function setBoundedEntry<T>(
@@ -165,18 +150,13 @@ function setBoundedEntry<T>(
   key: string,
   value: T,
   maxEntries: number,
-): T | undefined {
+): void {
   entries.delete(key)
-  let evicted: T | undefined
   if (entries.size >= maxEntries) {
     const oldest = entries.keys().next().value
-    if (oldest !== undefined) {
-      evicted = entries.get(oldest)
-      entries.delete(oldest)
-    }
+    if (oldest !== undefined) entries.delete(oldest)
   }
   entries.set(key, value)
-  return evicted
 }
 
 function getUserIdsScopeKey(source: ReturnType<typeof usersByIdsSource>): string {
@@ -202,50 +182,30 @@ function rememberDisallowedUserId(entries: Map<string, number>, key: string): vo
   )
 }
 
-function advanceEvictedSeq(cache: ResolvedUsersCache, seq: number): void {
-  if (seq > cache.maxEvictedSeq) {
-    cache.maxEvictedSeq = seq
-  }
-}
-
-function readCachedUserEntry(
-  cache: ResolvedUsersCache,
-  key: string,
-  now: number,
-): ResolvedUserEntry | undefined {
-  const entry = cache.entries.get(key)
-  if (!entry) return undefined
-  if (now - entry.fetchedAt >= RESOLVED_USER_CACHE_TTL_MS) {
-    cache.entries.delete(key)
-    advanceEvictedSeq(cache, entry.seq)
-    return undefined
-  }
-  return entry
-}
-
 function recordResolvedUsers(
-  cache: ResolvedUsersCache,
+  entries: Map<string, ResolvedUserEntry>,
   scopeKey: string,
   confirmedIds: readonly string[],
   disallowed: Map<string, number>,
   resolved: readonly SanityUser[],
   requestSeq: number,
 ): void {
-  if (requestSeq < cache.maxEvictedSeq) return
   const fetchedAt = Date.now()
-  const byId = new Map(resolved.map((user) => [user.profile.id, user]))
+  const byId = new Map<string, SanityUser>()
+  for (const user of resolved) {
+    byId.set(user.profile.id, user)
+  }
   for (const id of confirmedIds) {
     const key = `${scopeKey}:${id}`
     if (isDisallowedUserId(disallowed, key, fetchedAt)) continue
-    const existing = cache.entries.get(key)
+    const existing = entries.get(key)
     if (existing && existing.seq > requestSeq) continue
-    const evicted = setBoundedEntry(
-      cache.entries,
+    setBoundedEntry(
+      entries,
       key,
       {user: byId.get(id) ?? null, fetchedAt, seq: requestSeq},
       MAX_RESOLVED_USER_CACHE_ENTRIES,
     )
-    if (evicted) advanceEvictedSeq(cache, evicted.seq)
   }
 }
 
@@ -298,7 +258,7 @@ function recoverChunkError(
   splitsLeft: number,
 ): Observable<ChunkFetchResult> {
   if (!(error instanceof ClientError)) return throwError(() => error)
-  if (error.statusCode === 404) return of({users: [], confirmedIds: []})
+  if (error.statusCode === 404) return of({users: [], confirmedIds: ids})
   if (error.statusCode !== 403) return throwError(() => error)
 
   const disallowedId = extractDisallowedUserId(error)
@@ -369,8 +329,8 @@ export function getCachedUsersByIds(
   if (source.userIds.length === 0) return undefined
 
   const scopeKey = getUserIdsScopeKey(source)
-  const disallowed = getDisallowedEntries(instance)
-  const resolved = getResolvedUsersCache(instance)
+  const disallowed = getScopedEntries(disallowedByInstance, instance)
+  const resolved = getScopedEntries(resolvedUsersByInstance, instance)
   const now = Date.now()
   const users: SanityUser[] = []
   let oldestFetchedAt: number | undefined
@@ -379,11 +339,16 @@ export function getCachedUsersByIds(
     const key = `${scopeKey}:${id}`
     if (isDisallowedUserId(disallowed, key, now)) continue
 
-    const entry = readCachedUserEntry(resolved, key, now)
+    const entry = resolved.get(key)
     if (!entry) return undefined
+    if (now - entry.fetchedAt >= RESOLVED_USER_CACHE_TTL_MS) {
+      resolved.delete(key)
+      return undefined
+    }
 
     if (entry.user) users.push(entry.user)
-    oldestFetchedAt = Math.min(oldestFetchedAt ?? entry.fetchedAt, entry.fetchedAt)
+    oldestFetchedAt =
+      oldestFetchedAt === undefined ? entry.fetchedAt : Math.min(oldestFetchedAt, entry.fetchedAt)
   }
 
   if (oldestFetchedAt === undefined) return undefined
@@ -403,8 +368,8 @@ export function readUsersByIds(
   options: GetUsersOptions & {userIds: string[]},
 ): Observable<SanityUserResponse> {
   const source = usersByIdsSource(instance, options)
-  const disallowed = getDisallowedEntries(instance)
-  const resolvedCache = getResolvedUsersCache(instance)
+  const disallowed = getScopedEntries(disallowedByInstance, instance)
+  const resolvedEntries = getScopedEntries(resolvedUsersByInstance, instance)
   const requestSeq = ++nextRequestSeq
   const scopeKey = getUserIdsScopeKey(source)
   const now = Date.now()
@@ -439,7 +404,14 @@ export function readUsersByIds(
         toArray(),
         map((batches) => mergeChunkResults(batches.sort((a, b) => a.index - b.index))),
         tap(({users, confirmedIds}) =>
-          recordResolvedUsers(resolvedCache, scopeKey, confirmedIds, disallowed, users, requestSeq),
+          recordResolvedUsers(
+            resolvedEntries,
+            scopeKey,
+            confirmedIds,
+            disallowed,
+            users,
+            requestSeq,
+          ),
         ),
         map(({users}) => ({data: users, totalCount: users.length, nextCursor: null})),
       ),
