@@ -1,0 +1,476 @@
+import {type TransactionLogEventWithEffects} from '@sanity/types'
+
+import {toResolvedAuthor} from './historyAuthors'
+import {getEffectState, type RawDocumentHistoryEvent} from './historyClient'
+import {type DocumentHistoryMode} from './historyOptions'
+import {
+  type DocumentHistoryAction,
+  type DocumentHistoryAuthor,
+  type DocumentHistoryEvent,
+  type DocumentHistoryState,
+} from './types'
+
+const MERGE_WINDOW_MS = 5 * 60 * 1000
+
+type StreamRole = 'published' | 'draft' | 'version'
+
+interface StreamPosition {
+  stream: StreamRole
+  index: number
+}
+
+const streamPositionMap = new WeakMap<DocumentHistoryEvent, StreamPosition>()
+
+const ACTION_SORT_RANK: Record<DocumentHistoryAction, number> = {
+  deleted: 0,
+  unpublished: 1,
+  published: 2,
+  discarded: 3,
+  edited: 4,
+  created: 5,
+}
+
+type RawEventFieldResolver<TType extends RawDocumentHistoryEvent['type']> = (
+  event: Extract<RawDocumentHistoryEvent, {type: TType}>,
+) => string
+
+const RAW_EVENT_KEY_RESOLVERS: {
+  [K in RawDocumentHistoryEvent['type']]: RawEventFieldResolver<K>
+} = {
+  publishDocumentVersion: (ev) => `publish:${ev.revisionId || ev.timestamp}`,
+  createDocumentVersion: (ev) => `createVersion:${ev.versionRevisionId || ev.timestamp}`,
+  deleteDocumentVersion: (ev) => `discardVersion:${ev.versionRevisionId || ev.timestamp}`,
+  unpublishDocument: (ev) =>
+    ev.versionRevisionId
+      ? `unpublish:${ev.versionRevisionId}:${ev.timestamp || 'unknown'}`
+      : `unpublish:${ev.timestamp || 'unknown'}`,
+  createLiveDocument: (ev) => `createLive:${ev.revisionId || ev.timestamp}`,
+  updateLiveDocument: (ev) => `updateLive:${ev.revisionId || ev.timestamp}`,
+  deleteDocumentGroup: (ev) => `deleteGroup:${ev.timestamp || 'unknown'}`,
+}
+
+type CanonicalIdResolver<TType extends RawDocumentHistoryEvent['type']> = (
+  event: Extract<RawDocumentHistoryEvent, {type: TType}>,
+  fallbackReleaseId?: string,
+) => string
+
+const CANONICAL_ID_RESOLVERS: {
+  [K in RawDocumentHistoryEvent['type']]: CanonicalIdResolver<K>
+} = {
+  publishDocumentVersion: (ev) => `published:${ev.revisionId || ev.timestamp || 'unknown'}`,
+  createDocumentVersion: (ev, fallbackReleaseId) =>
+    `created:${resolveVersionCopyState(ev.releaseId, fallbackReleaseId)}:${ev.versionRevisionId || ev.timestamp || 'unknown'}`,
+  deleteDocumentVersion: (ev, fallbackReleaseId) =>
+    `discarded:${resolveVersionCopyState(ev.releaseId, fallbackReleaseId)}:${ev.versionRevisionId || ev.timestamp || 'unknown'}`,
+  unpublishDocument: (ev) =>
+    ev.versionRevisionId
+      ? `unpublished:${ev.versionRevisionId}:${ev.timestamp || 'unknown'}`
+      : `unpublished:${ev.timestamp || 'unknown'}`,
+  createLiveDocument: (ev) => `created:published:${ev.revisionId || ev.timestamp || 'unknown'}`,
+  updateLiveDocument: (ev) => `edited:published:${ev.revisionId || ev.timestamp || 'unknown'}`,
+  deleteDocumentGroup: (ev) => `deleted:${ev.timestamp || 'unknown'}`,
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  return value ? value : undefined
+}
+
+function isWithinMergeWindow(timestampA: string, timestampB: string): boolean {
+  return Math.abs(Date.parse(timestampA) - Date.parse(timestampB)) < MERGE_WINDOW_MS
+}
+
+function getRawEventKey(event: RawDocumentHistoryEvent): string {
+  const resolver = RAW_EVENT_KEY_RESOLVERS[event.type] as (ev: RawDocumentHistoryEvent) => string
+  return resolver(event)
+}
+
+function getCanonicalEventId(event: RawDocumentHistoryEvent, fallbackReleaseId?: string): string {
+  const resolver = CANONICAL_ID_RESOLVERS[event.type] as (
+    ev: RawDocumentHistoryEvent,
+    fallbackReleaseId?: string,
+  ) => string
+  return resolver(event, fallbackReleaseId)
+}
+
+function mergeTwoRawEvents(
+  primary: RawDocumentHistoryEvent,
+  secondary: RawDocumentHistoryEvent,
+): RawDocumentHistoryEvent {
+  if (primary.type === 'publishDocumentVersion' && secondary.type === 'publishDocumentVersion') {
+    const versionRevisionId =
+      nonEmpty(primary.versionRevisionId) ?? nonEmpty(secondary.versionRevisionId)
+    const releaseId = nonEmpty(primary.releaseId) ?? nonEmpty(secondary.releaseId)
+    return {
+      ...secondary,
+      ...primary,
+      ...(versionRevisionId !== undefined ? {versionRevisionId} : {}),
+      ...(releaseId !== undefined ? {releaseId} : {}),
+      contributors: primary.contributors ?? secondary.contributors,
+    }
+  }
+  return primary
+}
+
+/**
+ * Merges two raw event lists for a single document stream, deduplicating by canonical event key
+ * and ordering newest first while preserving relative server order on equal timestamps.
+ *
+ * @internal
+ */
+export function mergeRawDocumentEvents(
+  primary: readonly RawDocumentHistoryEvent[],
+  secondary: readonly RawDocumentHistoryEvent[],
+): RawDocumentHistoryEvent[] {
+  const byKey = new Map<string, RawDocumentHistoryEvent>()
+  for (const ev of primary) {
+    byKey.set(getRawEventKey(ev), ev)
+  }
+  for (const ev of secondary) {
+    const key = getRawEventKey(ev)
+    const existing = byKey.get(key)
+    byKey.set(key, existing ? mergeTwoRawEvents(existing, ev) : ev)
+  }
+  return Array.from(byKey.values()).sort(
+    (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp),
+  )
+}
+
+function resolveVersionCopyState(
+  releaseId: string | undefined,
+  releaseName?: string,
+): 'draft' | 'version' {
+  return nonEmpty(releaseId) !== undefined || nonEmpty(releaseName) !== undefined
+    ? 'version'
+    : 'draft'
+}
+
+function resolveContributors(
+  authorIds: readonly string[],
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+): DocumentHistoryAuthor[] | undefined {
+  const uniqueIds = Array.from(new Set(authorIds.filter(Boolean)))
+  return uniqueIds.length > 0 ? uniqueIds.map((id) => toResolvedAuthor(id, authors)) : undefined
+}
+
+interface HistoryEventBuildContext {
+  base: {
+    id: string
+    timestamp: string
+    author: DocumentHistoryAuthor
+  }
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>
+  releaseField: {releaseId?: string}
+  fallbackReleaseId?: string
+}
+
+type RawHistoryEventBuilder<TType extends RawDocumentHistoryEvent['type']> = (
+  event: Extract<RawDocumentHistoryEvent, {type: TType}>,
+  context: HistoryEventBuildContext,
+) => DocumentHistoryEvent
+
+const RAW_EVENT_BUILDERS: {
+  [K in RawDocumentHistoryEvent['type']]: RawHistoryEventBuilder<K>
+} = {
+  createLiveDocument: (_ev, {base}) => ({...base, action: 'created', state: 'published'}),
+  updateLiveDocument: (_ev, {base}) => ({...base, action: 'edited', state: 'published'}),
+  createDocumentVersion: (ev, {base, releaseField, fallbackReleaseId}) => ({
+    ...base,
+    action: 'created',
+    state: resolveVersionCopyState(ev.releaseId, fallbackReleaseId),
+    ...releaseField,
+  }),
+  deleteDocumentVersion: (ev, {base, releaseField, fallbackReleaseId}) => ({
+    ...base,
+    action: 'discarded',
+    state: resolveVersionCopyState(ev.releaseId, fallbackReleaseId),
+    ...releaseField,
+  }),
+  publishDocumentVersion: (ev, {base, authors, releaseField}) => {
+    const contributors = ev.contributors?.length
+      ? resolveContributors(ev.contributors, authors)
+      : undefined
+    return {
+      ...base,
+      action: 'published',
+      ...releaseField,
+      ...(contributors !== undefined ? {contributors} : {}),
+    }
+  },
+  unpublishDocument: (_ev, {base, releaseField}) => ({
+    ...base,
+    action: 'unpublished',
+    ...releaseField,
+  }),
+  deleteDocumentGroup: (_ev, {base}) => ({...base, action: 'deleted'}),
+}
+
+function toHistoryEvent(
+  event: RawDocumentHistoryEvent,
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+  fallbackReleaseId?: string,
+): DocumentHistoryEvent {
+  const rawReleaseId = 'releaseId' in event ? nonEmpty(event.releaseId) : undefined
+  const releaseId = rawReleaseId ?? nonEmpty(fallbackReleaseId)
+  const builder = RAW_EVENT_BUILDERS[event.type] as (
+    ev: RawDocumentHistoryEvent,
+    context: HistoryEventBuildContext,
+  ) => DocumentHistoryEvent
+
+  return builder(event, {
+    base: {
+      id: getCanonicalEventId(event, fallbackReleaseId),
+      timestamp: event.timestamp,
+      author: toResolvedAuthor(event.author, authors),
+    },
+    authors,
+    releaseField: releaseId !== undefined ? {releaseId} : {},
+    fallbackReleaseId,
+  })
+}
+
+function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
+  const chronological: DocumentHistoryEvent[] = []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!
+    const previous = chronological.at(-1)
+    if (
+      previous &&
+      previous.action === 'edited' &&
+      event.action === 'edited' &&
+      previous.author.id === event.author.id &&
+      isWithinMergeWindow(previous.timestamp, event.timestamp)
+    ) {
+      const merged: DocumentHistoryEvent = {...event, id: previous.id}
+      const pos = streamPositionMap.get(event)
+      if (pos) streamPositionMap.set(merged, pos)
+      chronological[chronological.length - 1] = merged
+      continue
+    }
+    chronological.push(event)
+  }
+  return chronological.reverse()
+}
+
+function normalizeStream(
+  rawEvents: readonly RawDocumentHistoryEvent[],
+  role: StreamRole,
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+  fallbackReleaseId?: string,
+): DocumentHistoryEvent[] {
+  const mapped = rawEvents.map((ev, index) => {
+    const event = toHistoryEvent(ev, authors, fallbackReleaseId)
+    streamPositionMap.set(event, {stream: role, index})
+    return event
+  })
+  return squashConsecutiveEdits(mapped)
+}
+
+function resolveOpenVersionEditState(
+  newestEvent: RawDocumentHistoryEvent | undefined,
+): DocumentHistoryState {
+  if (
+    newestEvent &&
+    (newestEvent.type === 'createDocumentVersion' || newestEvent.type === 'unpublishDocument')
+  ) {
+    return resolveVersionCopyState(newestEvent.releaseId)
+  }
+  return 'version'
+}
+
+function resolveOpenVersionReleaseId(
+  newestEvent: RawDocumentHistoryEvent | undefined,
+): string | undefined {
+  if (newestEvent && 'releaseId' in newestEvent) {
+    return nonEmpty(newestEvent.releaseId)
+  }
+  return undefined
+}
+
+function synthesizeOpenEditEvents(
+  transactions: readonly TransactionLogEventWithEffects[] | undefined,
+  {
+    targetDocumentId,
+    state,
+    authors,
+    releaseId,
+  }: {
+    targetDocumentId: string
+    state: DocumentHistoryState
+    authors: Readonly<Record<string, DocumentHistoryAuthor>>
+    releaseId?: string
+  },
+): DocumentHistoryEvent[] {
+  if (!transactions?.length) return []
+
+  const modified = [...transactions]
+    .filter((tx) => getEffectState(tx.effects?.[targetDocumentId]) === 'modified')
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+
+  if (modified.length === 0) return []
+
+  const groups: TransactionLogEventWithEffects[][] = []
+  for (const tx of modified) {
+    const currentGroup = groups.at(-1)
+    if (currentGroup && isWithinMergeWindow(currentGroup.at(-1)!.timestamp, tx.timestamp)) {
+      currentGroup.push(tx)
+    } else {
+      groups.push([tx])
+    }
+  }
+
+  return groups.reverse().map((group) => {
+    const oldest = group[0]!
+    const newest = group.at(-1)!
+    const contributors = resolveContributors(
+      [...group].reverse().map((tx) => tx.author),
+      authors,
+    )
+    return {
+      id: `edited:${state}:${oldest.id}`,
+      action: 'edited',
+      state,
+      timestamp: newest.timestamp,
+      author: toResolvedAuthor(newest.author, authors),
+      ...(contributors !== undefined ? {contributors} : {}),
+      ...(releaseId !== undefined ? {releaseId} : {}),
+    }
+  })
+}
+
+function compareMilestones(a: DocumentHistoryEvent, b: DocumentHistoryEvent): number {
+  const timeDiff = Date.parse(b.timestamp) - Date.parse(a.timestamp)
+  if (timeDiff !== 0) return timeDiff
+  const posA = streamPositionMap.get(a)
+  const posB = streamPositionMap.get(b)
+  if (posA && posB && posA.stream === posB.stream && posA.index !== posB.index) {
+    return posA.index - posB.index
+  }
+  const rankDiff = ACTION_SORT_RANK[a.action] - ACTION_SORT_RANK[b.action]
+  if (rankDiff !== 0) return rankDiff
+  return a.id.localeCompare(b.id)
+}
+
+function getEventReleaseId(event: DocumentHistoryEvent): string | undefined {
+  return 'releaseId' in event ? event.releaseId : undefined
+}
+
+function withMergedFields(
+  existing: DocumentHistoryEvent,
+  releaseId: string | undefined,
+  contributors: DocumentHistoryAuthor[] | undefined,
+): DocumentHistoryEvent {
+  const contributorsField = contributors !== undefined ? {contributors} : {}
+  if (existing.action === 'deleted') {
+    return {...existing, ...contributorsField}
+  }
+  return {
+    ...existing,
+    ...(releaseId !== undefined ? {releaseId} : {}),
+    ...contributorsField,
+  }
+}
+
+function mergeDuplicateEvent(
+  existing: DocumentHistoryEvent,
+  incoming: DocumentHistoryEvent,
+): DocumentHistoryEvent {
+  const existingReleaseId = getEventReleaseId(existing)
+  const releaseId = existingReleaseId ?? getEventReleaseId(incoming)
+  const contributors = existing.contributors ?? incoming.contributors
+  if (releaseId === existingReleaseId && contributors === existing.contributors) {
+    return existing
+  }
+  const merged = withMergedFields(existing, releaseId, contributors)
+  const pos = streamPositionMap.get(existing)
+  if (pos) streamPositionMap.set(merged, pos)
+  return merged
+}
+
+function mergeMilestones(
+  primary: readonly DocumentHistoryEvent[],
+  secondary: readonly DocumentHistoryEvent[],
+): DocumentHistoryEvent[] {
+  const byId = new Map<string, DocumentHistoryEvent>()
+  for (const event of primary) {
+    byId.set(event.id, event)
+  }
+  for (const event of secondary) {
+    const existing = byId.get(event.id)
+    byId.set(event.id, existing ? mergeDuplicateEvent(existing, event) : event)
+  }
+  return Array.from(byId.values()).sort(compareMilestones)
+}
+
+/**
+ * Translates raw per-document `/events/documents` responses and optional open-stream
+ * `/transactions` logs into a unified, non-destructive history timeline ordered newest first.
+ *
+ * Preserves all lifecycle events (`createDocumentVersion` stays `'created'`), annotates copy-scoped
+ * events (`created`, `edited`, `discarded`) with their document copy `state`, synthesizes
+ * grouped `'edited'` events from open transactions, deduplicates shared publish/unpublish/delete
+ * events across streams, and merges release timelines with published history (falling back to
+ * drafts when the document has no events in the requested release).
+ *
+ * @internal
+ */
+export function normalizeDocumentHistoryTimeline(
+  rawByDocument: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+  {
+    mode,
+    publishedId,
+    draftId,
+    versionId,
+    releaseName,
+    openTransactions,
+  }: {
+    mode: DocumentHistoryMode
+    publishedId: string
+    draftId: string
+    versionId?: string
+    releaseName?: string
+    openTransactions?: Readonly<Record<string, readonly TransactionLogEventWithEffects[]>>
+  },
+): DocumentHistoryEvent[] {
+  if (mode === 'liveEdit') {
+    return normalizeStream(rawByDocument[publishedId] ?? [], 'published', authors).sort(
+      compareMilestones,
+    )
+  }
+
+  if (mode === 'version' && versionId) {
+    const versionRaw = rawByDocument[versionId] ?? []
+    const versionEvents = normalizeStream(versionRaw, 'version', authors)
+    const openEdits = synthesizeOpenEditEvents(openTransactions?.[versionId], {
+      targetDocumentId: versionId,
+      state: resolveOpenVersionEditState(versionRaw[0]),
+      authors,
+      releaseId: resolveOpenVersionReleaseId(versionRaw[0]),
+    })
+    return mergeMilestones(openEdits, versionEvents)
+  }
+
+  const publishedEvents = normalizeStream(rawByDocument[publishedId] ?? [], 'published', authors)
+
+  if (mode === 'release' && versionId) {
+    const versionRaw = rawByDocument[versionId] ?? []
+    if (versionRaw.length > 0) {
+      const versionEvents = normalizeStream(versionRaw, 'version', authors, releaseName)
+      const openEdits = synthesizeOpenEditEvents(openTransactions?.[versionId], {
+        targetDocumentId: versionId,
+        state: 'version',
+        authors,
+        releaseId: nonEmpty(releaseName),
+      })
+      return mergeMilestones([...openEdits, ...versionEvents], publishedEvents)
+    }
+  }
+
+  const draftEvents = normalizeStream(rawByDocument[draftId] ?? [], 'draft', authors)
+  const openEdits = synthesizeOpenEditEvents(openTransactions?.[draftId], {
+    targetDocumentId: draftId,
+    state: 'draft',
+    authors,
+  })
+  return mergeMilestones([...openEdits, ...draftEvents], publishedEvents)
+}
