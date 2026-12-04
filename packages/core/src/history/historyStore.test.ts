@@ -188,7 +188,7 @@ describe('historyStore', () => {
     })
     expect(events).toEqual([
       {
-        id: 'tx-edit-1',
+        id: 'edited:draft:tx-edit-1',
         action: 'edited',
         state: 'draft',
         timestamp: '2026-12-01T20:36:00Z',
@@ -196,14 +196,14 @@ describe('historyStore', () => {
         contributors: [{id: 'p3', name: 'User p3', avatarUrl: 'https://example.com/p3.png'}],
       },
       {
-        id: 'draft-open',
+        id: 'created:draft:draft-open',
         action: 'created',
         state: 'draft',
         timestamp: '2026-12-01T20:34:14Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
       },
       {
-        id: 'pub-1',
+        id: 'published:pub-1',
         action: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
@@ -213,7 +213,7 @@ describe('historyStore', () => {
         ],
       },
       {
-        id: 'draft-create-1',
+        id: 'created:draft:draft-create-1',
         action: 'created',
         state: 'draft',
         timestamp: '2026-12-01T19:41:12Z',
@@ -259,7 +259,7 @@ describe('historyStore', () => {
         action: e.action,
         ...('state' in e ? {state: e.state} : {}),
       })),
-    ).toEqual([{id: 'pub-1', action: 'published'}])
+    ).toEqual([{id: 'published:pub-1', action: 'published'}])
   })
 
   it('unifies [publishedId, draftId] even when perspective: published is passed', async () => {
@@ -303,8 +303,8 @@ describe('historyStore', () => {
         ...('state' in e ? {state: e.state} : {}),
       })),
     ).toEqual([
-      {id: 'draft-open', action: 'created', state: 'draft'},
-      {id: 'pub-1', action: 'published'},
+      {id: 'created:draft:draft-open', action: 'created', state: 'draft'},
+      {id: 'published:pub-1', action: 'published'},
     ])
   })
 
@@ -340,7 +340,7 @@ describe('historyStore', () => {
     })
     expect(fetchDocumentTransactions).not.toHaveBeenCalled()
     expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({id: 'pub-1', action: 'published'})
+    expect(events[0]).toMatchObject({id: 'published:pub-1', action: 'published'})
   })
 
   it('probes an archived release version when page 1 is truncated by newer draft events and merges with published history', async () => {
@@ -393,13 +393,13 @@ describe('historyStore', () => {
     })
     expect(events).toEqual([
       {
-        id: 'pub-recent',
+        id: 'published:pub-recent',
         action: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
       },
       {
-        id: 'arch-create',
+        id: 'created:version:arch-create',
         action: 'created',
         state: 'version',
         releaseId: 'archived1',
@@ -461,7 +461,10 @@ describe('historyStore', () => {
     const unsub = historySource.subscribe()
 
     await vi.waitFor(() => {
-      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['draft-open', 'pub-2'])
+      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual([
+        'created:draft:draft-open',
+        'published:pub-2',
+      ])
     })
     expect(hasMoreSource.getCurrent()).toBe(true)
     expect(fetchDocumentTransactions).toHaveBeenCalledTimes(1)
@@ -469,7 +472,11 @@ describe('historyStore', () => {
     await loadMoreDocumentHistory(instance, BOOK)
 
     expect(fetchDocumentTransactions).toHaveBeenCalledTimes(1)
-    expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['draft-open', 'pub-2', 'pub-1'])
+    expect(historySource.getCurrent()?.map((e) => e.id)).toEqual([
+      'created:draft:draft-open',
+      'published:pub-2',
+      'published:pub-1',
+    ])
     expect(hasMoreSource.getCurrent()).toBe(false)
     unsub()
   })
@@ -532,7 +539,7 @@ describe('historyStore', () => {
     const unsub = source.subscribe()
     await vi.waitFor(() => {
       expect(source.getCurrent()?.map((e) => ({id: e.id, action: e.action}))).toEqual([
-        {id: 'draft-open', action: 'created'},
+        {id: 'created:draft:draft-open', action: 'created'},
       ])
     })
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
@@ -553,8 +560,8 @@ describe('historyStore', () => {
       expect(
         source.getCurrent()?.map((e) => ({id: e.id, action: e.action, author: e.author.id})),
       ).toEqual([
-        {id: 'tx-edit-1', action: 'edited', author: 'p2'},
-        {id: 'draft-open', action: 'created', author: 'p1'},
+        {id: 'edited:draft:tx-edit-1', action: 'edited', author: 'p2'},
+        {id: 'created:draft:draft-open', action: 'created', author: 'p1'},
       ])
     })
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
@@ -593,8 +600,8 @@ describe('historyStore', () => {
           ...('state' in e ? {state: e.state} : {}),
         })),
       ).toEqual([
-        {id: 'pub-1', action: 'published'},
-        {id: 'draft-open', action: 'created', state: 'draft'},
+        {id: 'published:pub-1', action: 'published'},
+        {id: 'created:draft:draft-open', action: 'created', state: 'draft'},
       ])
     })
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
@@ -649,7 +656,10 @@ describe('historyStore', () => {
     initialEvents$.complete()
 
     await vi.waitFor(() => {
-      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['tx-buffered', 'draft-open'])
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual([
+        'edited:draft:tx-buffered',
+        'created:draft:draft-open',
+      ])
     })
     expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
     unsub()
@@ -717,11 +727,11 @@ describe('historyStore', () => {
     const unsub = historySource.subscribe()
 
     await vi.waitFor(() => {
-      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['rev-1'])
+      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['created:published:rev-1'])
     })
 
     await expect(loadMoreDocumentHistory(instance, BOOK)).rejects.toThrow('Network error')
-    expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['rev-1'])
+    expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['created:published:rev-1'])
     expect(errorSource.getCurrent()).toBe(loadMoreError)
     unsub()
   })
@@ -762,10 +772,13 @@ describe('historyStore', () => {
     const source = getDocumentHistoryState(instance, BOOK)
     const unsub = source.subscribe()
     await vi.waitFor(() => {
-      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['rev-1'])
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['created:published:rev-1'])
     })
     await refetchDocumentHistory(instance, BOOK)
-    expect(source.getCurrent()?.map((e) => e.id)).toEqual(['pub-2', 'rev-1'])
+    expect(source.getCurrent()?.map((e) => e.id)).toEqual([
+      'published:pub-2',
+      'created:published:rev-1',
+    ])
     unsub()
 
     const controller = new AbortController()
@@ -864,7 +877,10 @@ describe('historyStore', () => {
     const unsub = source.subscribe()
 
     await vi.waitFor(() => {
-      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['pub-recent', 'arch-2'])
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual([
+        'published:pub-recent',
+        'created:version:arch-2',
+      ])
     })
 
     // Trigger live reload on published doc
@@ -890,10 +906,10 @@ describe('historyStore', () => {
       nextCursor: 'cursor-release-page-2',
     })
     expect(source.getCurrent()?.map((e) => e.id)).toEqual([
-      'pub-newer',
-      'pub-recent',
-      'arch-2',
-      'arch-1',
+      'published:pub-newer',
+      'published:pub-recent',
+      'created:version:arch-2',
+      'discarded:version:arch-1',
     ])
     unsub()
   })
@@ -949,7 +965,10 @@ describe('historyStore', () => {
     })
     await vi.advanceTimersByTimeAsync(0)
     expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
-    expect(source.getCurrent()?.[0]?.id).toBe('tx-1')
+    expect(source.getCurrent()?.[0]).toMatchObject({
+      id: 'edited:draft:tx-1',
+      timestamp: '2026-12-01T20:35:01Z',
+    })
 
     // Rapid burst during the 2000ms throttle window does not fire extra requests
     for (const id of ['tx-2', 'tx-3', 'tx-4']) {
@@ -974,7 +993,10 @@ describe('historyStore', () => {
       fromTransaction: 'tx-1',
       skipFromCursor: true,
     })
-    expect(source.getCurrent()?.[0]?.id).toBe('tx-4')
+    expect(source.getCurrent()?.[0]).toMatchObject({
+      id: 'edited:draft:tx-1',
+      timestamp: '2026-12-01T20:35:04Z',
+    })
     unsub()
   })
 
@@ -1065,7 +1087,10 @@ describe('historyStore', () => {
 
     await vi.advanceTimersByTimeAsync(1)
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
-    expect(source.getCurrent()?.[0]?.id).toBe('rev-3')
+    expect(source.getCurrent()?.[0]).toMatchObject({
+      id: 'edited:published:rev-1',
+      timestamp: '2026-12-01T20:01:03Z',
+    })
     unsub()
   })
 
@@ -1109,7 +1134,10 @@ describe('historyStore', () => {
     const source = getDocumentHistoryState(instance, BOOK)
     const unsub = source.subscribe()
     await vi.advanceTimersByTimeAsync(0)
-    expect(source.getCurrent()?.map((e) => e.id)).toEqual(['tx-1', 'draft-open'])
+    expect(source.getCurrent()?.map((e) => e.id)).toEqual([
+      'edited:draft:tx-1',
+      'created:draft:draft-open',
+    ])
 
     // Queue a throttled tail trigger for tx-2, then trigger resync which already fetches tx-2
     changes$.next({
@@ -1139,7 +1167,10 @@ describe('historyStore', () => {
       fromTransaction: 'tx-1',
       skipFromCursor: true,
     })
-    expect(source.getCurrent()?.map((e) => e.id)).toEqual(['tx-2', 'draft-open'])
+    expect(source.getCurrent()?.map((e) => ({id: e.id, timestamp: e.timestamp}))).toEqual([
+      {id: 'edited:draft:tx-1', timestamp: '2026-12-01T20:35:10Z'},
+      {id: 'created:draft:draft-open', timestamp: '2026-12-01T20:34:14Z'},
+    ])
 
     // When the trailing tail trigger for tx-2 fires, tx-2 is already known so no extra fetch occurs
     await vi.advanceTimersByTimeAsync(2000)
@@ -1182,7 +1213,7 @@ describe('historyStore', () => {
     expect(fetchDocumentTransactions).not.toHaveBeenCalled()
     expect(events).toEqual([
       {
-        id: 'unpublish-unpub-rev-1',
+        id: 'unpublished:unpub-rev-1:2026-12-03T03:00:00Z',
         action: 'unpublished',
         timestamp: '2026-12-03T03:00:00Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},

@@ -114,7 +114,7 @@ describe('normalizeHistoryEvents', () => {
 
     expect(timeline).toEqual([
       {
-        id: 'tx-edit-3',
+        id: 'edited:draft:tx-edit-3',
         action: 'edited',
         state: 'draft',
         timestamp: '2026-12-01T20:50:00Z',
@@ -122,7 +122,7 @@ describe('normalizeHistoryEvents', () => {
         contributors: [ALEX],
       },
       {
-        id: 'tx-edit-2',
+        id: 'edited:draft:tx-edit-1',
         action: 'edited',
         state: 'draft',
         timestamp: '2026-12-01T20:38:00Z',
@@ -130,21 +130,21 @@ describe('normalizeHistoryEvents', () => {
         contributors: [MAYA, ALEX],
       },
       {
-        id: 'evt_draft_open',
+        id: 'created:draft:evt_draft_open',
         action: 'created',
         state: 'draft',
         timestamp: '2026-12-01T20:34:14Z',
         author: MAYA,
       },
       {
-        id: 'evt_publish_1',
+        id: 'published:evt_publish_1',
         action: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: MAYA,
         contributors: [MAYA, ALEX],
       },
       {
-        id: '7b3f',
+        id: 'created:draft:7b3f',
         action: 'created',
         state: 'draft',
         timestamp: '2026-12-01T19:41:12Z',
@@ -196,7 +196,7 @@ describe('normalizeHistoryEvents', () => {
 
     expect(timeline).toEqual([
       {
-        id: 'tx-rel-edit',
+        id: 'edited:version:tx-rel-edit',
         action: 'edited',
         state: 'version',
         releaseId: 'r5WVF9hmL',
@@ -205,7 +205,7 @@ describe('normalizeHistoryEvents', () => {
         contributors: [MAYA],
       },
       {
-        id: 'evt_release_create',
+        id: 'created:version:evt_release_create',
         action: 'created',
         state: 'version',
         releaseId: 'r5WVF9hmL',
@@ -213,7 +213,7 @@ describe('normalizeHistoryEvents', () => {
         author: MAYA,
       },
       {
-        id: 'evt_publish_1',
+        id: 'published:evt_publish_1',
         action: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: MAYA,
@@ -265,9 +265,9 @@ describe('normalizeHistoryEvents', () => {
         ...('state' in e ? {state: e.state} : {}),
       })),
     ).toEqual([
-      {id: 'tx-draft-edit', action: 'edited', state: 'draft'},
-      {id: 'draft-1', action: 'created', state: 'draft'},
-      {id: 'evt_publish_1', action: 'published'},
+      {id: 'edited:draft:tx-draft-edit', action: 'edited', state: 'draft'},
+      {id: 'created:draft:draft-1', action: 'created', state: 'draft'},
+      {id: 'published:evt_publish_1', action: 'published'},
     ])
   })
 
@@ -324,9 +324,9 @@ describe('normalizeHistoryEvents', () => {
         ...('state' in e ? {state: e.state} : {}),
       })),
     ).toEqual([
-      {id: 'disc-1', action: 'discarded', state: 'draft'},
-      {id: 'create-2', action: 'created', state: 'draft'},
-      {id: 'unpublish-unpub-1', action: 'unpublished'},
+      {id: 'discarded:draft:disc-1', action: 'discarded', state: 'draft'},
+      {id: 'created:draft:create-2', action: 'created', state: 'draft'},
+      {id: 'unpublished:unpub-1:2026-12-01T20:00:00Z', action: 'unpublished'},
     ])
   })
 
@@ -367,11 +367,22 @@ describe('normalizeHistoryEvents', () => {
       timeline.map((e) => ({
         id: e.id,
         action: e.action,
+        timestamp: e.timestamp,
         ...('state' in e ? {state: e.state} : {}),
       })),
     ).toEqual([
-      {id: 'rev-3', action: 'edited', state: 'published'},
-      {id: 'rev-1', action: 'created', state: 'published'},
+      {
+        id: 'edited:published:rev-2',
+        action: 'edited',
+        timestamp: '2026-12-01T20:04:00Z',
+        state: 'published',
+      },
+      {
+        id: 'created:published:rev-1',
+        action: 'created',
+        timestamp: '2026-12-01T19:00:00Z',
+        state: 'published',
+      },
     ])
   })
 
@@ -456,7 +467,7 @@ describe('normalizeHistoryEvents', () => {
 
     expect(variantDraftTimeline).toEqual([
       {
-        id: 'tx-var-edit',
+        id: 'edited:draft:tx-var-edit',
         action: 'edited',
         state: 'draft',
         timestamp: '2026-12-03T02:38:00Z',
@@ -464,7 +475,7 @@ describe('normalizeHistoryEvents', () => {
         contributors: [MAYA],
       },
       {
-        id: 'rVFR38',
+        id: 'created:draft:rVFR38',
         action: 'created',
         state: 'draft',
         timestamp: '2026-12-03T02:36:55Z',
@@ -526,7 +537,7 @@ describe('normalizeHistoryEvents', () => {
     )
     expect(publishedVariantTimeline).toEqual([
       {
-        id: 'vpub-3',
+        id: 'edited:published:vpub-2',
         action: 'edited',
         state: 'published',
         timestamp: '2026-12-03T03:04:00Z',
@@ -564,7 +575,7 @@ describe('normalizeHistoryEvents', () => {
     )
     expect(releaseVersionTimeline).toEqual([
       {
-        id: 'tx-rel-1',
+        id: 'edited:version:tx-rel-1',
         action: 'edited',
         state: 'version',
         releaseId: 'r5WVF9hmL',
@@ -573,7 +584,7 @@ describe('normalizeHistoryEvents', () => {
         contributors: [MAYA],
       },
       {
-        id: 'rel-1',
+        id: 'created:version:rel-1',
         action: 'created',
         state: 'version',
         releaseId: 'r5WVF9hmL',
@@ -619,5 +630,191 @@ describe('normalizeHistoryEvents', () => {
       versionRevisionId: 'c486',
       releaseId: 'r1',
     })
+  })
+
+  it('preserves both created and discarded events when a draft is discarded with zero edits (shared versionRevisionId)', () => {
+    const timeline = normalizeDocumentHistoryTimeline(
+      {
+        'book-1': [],
+        'drafts.book-1': [
+          {
+            type: 'deleteDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:05:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'tx-create-1',
+          },
+          {
+            type: 'createDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:00:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'tx-create-1',
+          },
+        ],
+      },
+      AUTHORS,
+      {
+        mode: 'drafts',
+        publishedId: 'book-1',
+        draftId: 'drafts.book-1',
+      },
+    )
+
+    expect(
+      timeline.map((e) => ({
+        id: e.id,
+        action: e.action,
+        ...('state' in e ? {state: e.state} : {}),
+      })),
+    ).toEqual([
+      {id: 'discarded:draft:tx-create-1', action: 'discarded', state: 'draft'},
+      {id: 'created:draft:tx-create-1', action: 'created', state: 'draft'},
+    ])
+  })
+
+  it('does not collide distinct event types emitted in the same transaction', () => {
+    const timeline = normalizeDocumentHistoryTimeline(
+      {
+        'book-1': [
+          {
+            type: 'updateLiveDocument',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:00:00Z',
+            documentId: 'book-1',
+            revisionId: 'tx-shared',
+          },
+        ],
+        'drafts.book-1': [
+          {
+            type: 'createDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:00:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'tx-shared',
+          },
+        ],
+      },
+      AUTHORS,
+      {
+        mode: 'drafts',
+        publishedId: 'book-1',
+        draftId: 'drafts.book-1',
+      },
+    )
+
+    expect(timeline.map((e) => ({id: e.id, action: e.action}))).toEqual([
+      {id: 'edited:published:tx-shared', action: 'edited'},
+      {id: 'created:draft:tx-shared', action: 'created'},
+    ])
+  })
+
+  it('distinguishes separate unpublish events targeting the same untouched draft while deduplicating paired streams', () => {
+    const timeline = normalizeDocumentHistoryTimeline(
+      {
+        'book-1': [
+          {
+            type: 'unpublishDocument',
+            author: MAYA.id,
+            timestamp: '2026-12-01T21:00:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-rev-0',
+          },
+          {
+            type: 'unpublishDocument',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:00:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-rev-0',
+          },
+        ],
+        'drafts.book-1': [
+          {
+            type: 'unpublishDocument',
+            author: MAYA.id,
+            timestamp: '2026-12-01T21:00:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-rev-0',
+          },
+          {
+            type: 'unpublishDocument',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:00:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'draft-rev-0',
+          },
+        ],
+      },
+      AUTHORS,
+      {
+        mode: 'drafts',
+        publishedId: 'book-1',
+        draftId: 'drafts.book-1',
+      },
+    )
+
+    expect(timeline.map((e) => ({id: e.id, action: e.action, timestamp: e.timestamp}))).toEqual([
+      {
+        id: 'unpublished:draft-rev-0:2026-12-01T21:00:00Z',
+        action: 'unpublished',
+        timestamp: '2026-12-01T21:00:00Z',
+      },
+      {
+        id: 'unpublished:draft-rev-0:2026-12-01T20:00:00Z',
+        action: 'unpublished',
+        timestamp: '2026-12-01T20:00:00Z',
+      },
+    ])
+  })
+
+  it('keeps open edit burst IDs stable on the oldest transaction as new edits arrive within the merge window', () => {
+    const rawByDocument: Record<string, RawDocumentHistoryEvent[]> = {
+      'book-1': [],
+      'drafts.book-1': [
+        {
+          type: 'createDocumentVersion',
+          author: MAYA.id,
+          timestamp: '2026-12-01T20:00:00Z',
+          documentId: 'book-1',
+          versionId: 'drafts.book-1',
+          versionRevisionId: 'draft-0',
+        },
+      ],
+    }
+
+    const tx1 = makeModifiedTx('tx-1', 'drafts.book-1', '2026-12-01T20:01:00Z', ALEX.id)
+    const tx2 = makeModifiedTx('tx-2', 'drafts.book-1', '2026-12-01T20:04:00Z', MAYA.id)
+    const tx3 = makeModifiedTx('tx-3', 'drafts.book-1', '2026-12-01T20:07:00Z', MAYA.id)
+
+    const before = normalizeDocumentHistoryTimeline(rawByDocument, AUTHORS, {
+      mode: 'drafts',
+      publishedId: 'book-1',
+      draftId: 'drafts.book-1',
+      openTransactions: {'drafts.book-1': [tx1, tx2]},
+    })
+
+    const after = normalizeDocumentHistoryTimeline(rawByDocument, AUTHORS, {
+      mode: 'drafts',
+      publishedId: 'book-1',
+      draftId: 'drafts.book-1',
+      openTransactions: {'drafts.book-1': [tx1, tx2, tx3]},
+    })
+
+    expect(before[0]).toMatchObject({
+      id: 'edited:draft:tx-1',
+      timestamp: '2026-12-01T20:04:00Z',
+    })
+    expect(after[0]).toMatchObject({
+      id: 'edited:draft:tx-1',
+      timestamp: '2026-12-01T20:07:00Z',
+    })
+    expect(after).toHaveLength(2)
   })
 })

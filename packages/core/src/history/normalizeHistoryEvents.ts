@@ -40,25 +40,35 @@ const RAW_EVENT_KEY_RESOLVERS: {
   publishDocumentVersion: (ev) => `publish:${ev.revisionId || ev.timestamp}`,
   createDocumentVersion: (ev) => `createVersion:${ev.versionRevisionId || ev.timestamp}`,
   deleteDocumentVersion: (ev) => `discardVersion:${ev.versionRevisionId || ev.timestamp}`,
-  unpublishDocument: (ev) => `unpublish:${ev.versionRevisionId || ev.timestamp}`,
+  unpublishDocument: (ev) =>
+    ev.versionRevisionId
+      ? `unpublish:${ev.versionRevisionId}:${ev.timestamp || 'unknown'}`
+      : `unpublish:${ev.timestamp || 'unknown'}`,
   createLiveDocument: (ev) => `createLive:${ev.revisionId || ev.timestamp}`,
   updateLiveDocument: (ev) => `updateLive:${ev.revisionId || ev.timestamp}`,
   deleteDocumentGroup: (ev) => `deleteGroup:${ev.timestamp || 'unknown'}`,
 }
 
+type CanonicalIdResolver<TType extends RawDocumentHistoryEvent['type']> = (
+  event: Extract<RawDocumentHistoryEvent, {type: TType}>,
+  fallbackReleaseId?: string,
+) => string
+
 const CANONICAL_ID_RESOLVERS: {
-  [K in RawDocumentHistoryEvent['type']]: RawEventFieldResolver<K>
+  [K in RawDocumentHistoryEvent['type']]: CanonicalIdResolver<K>
 } = {
-  publishDocumentVersion: (ev) => ev.revisionId || `published:${ev.timestamp || 'unknown'}`,
-  createDocumentVersion: (ev) => ev.versionRevisionId || `created:${ev.timestamp || 'unknown'}`,
-  deleteDocumentVersion: (ev) => ev.versionRevisionId || `discarded:${ev.timestamp || 'unknown'}`,
+  publishDocumentVersion: (ev) => `published:${ev.revisionId || ev.timestamp || 'unknown'}`,
+  createDocumentVersion: (ev, fallbackReleaseId) =>
+    `created:${resolveVersionCopyState(ev.releaseId, fallbackReleaseId)}:${ev.versionRevisionId || ev.timestamp || 'unknown'}`,
+  deleteDocumentVersion: (ev, fallbackReleaseId) =>
+    `discarded:${resolveVersionCopyState(ev.releaseId, fallbackReleaseId)}:${ev.versionRevisionId || ev.timestamp || 'unknown'}`,
   unpublishDocument: (ev) =>
     ev.versionRevisionId
-      ? `unpublish-${ev.versionRevisionId}`
-      : `unpublishAt-${ev.timestamp || 'unknown'}`,
-  createLiveDocument: (ev) => ev.revisionId || `created:${ev.timestamp || 'unknown'}`,
-  updateLiveDocument: (ev) => ev.revisionId || `edited:${ev.timestamp || 'unknown'}`,
-  deleteDocumentGroup: (ev) => `deleted-${ev.timestamp || 'unknown'}`,
+      ? `unpublished:${ev.versionRevisionId}:${ev.timestamp || 'unknown'}`
+      : `unpublished:${ev.timestamp || 'unknown'}`,
+  createLiveDocument: (ev) => `created:published:${ev.revisionId || ev.timestamp || 'unknown'}`,
+  updateLiveDocument: (ev) => `edited:published:${ev.revisionId || ev.timestamp || 'unknown'}`,
+  deleteDocumentGroup: (ev) => `deleted:${ev.timestamp || 'unknown'}`,
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -74,9 +84,12 @@ function getRawEventKey(event: RawDocumentHistoryEvent): string {
   return resolver(event)
 }
 
-function getCanonicalEventId(event: RawDocumentHistoryEvent): string {
-  const resolver = CANONICAL_ID_RESOLVERS[event.type] as (ev: RawDocumentHistoryEvent) => string
-  return resolver(event)
+function getCanonicalEventId(event: RawDocumentHistoryEvent, fallbackReleaseId?: string): string {
+  const resolver = CANONICAL_ID_RESOLVERS[event.type] as (
+    ev: RawDocumentHistoryEvent,
+    fallbackReleaseId?: string,
+  ) => string
+  return resolver(event, fallbackReleaseId)
 }
 
 function mergeTwoRawEvents(
@@ -205,7 +218,7 @@ function toHistoryEvent(
 
   return builder(event, {
     base: {
-      id: getCanonicalEventId(event),
+      id: getCanonicalEventId(event, fallbackReleaseId),
       timestamp: event.timestamp,
       author: toResolvedAuthor(event.author, authors),
     },
@@ -216,9 +229,10 @@ function toHistoryEvent(
 }
 
 function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
-  const result: DocumentHistoryEvent[] = []
-  for (const event of events) {
-    const previous = result.at(-1)
+  const chronological: DocumentHistoryEvent[] = []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!
+    const previous = chronological.at(-1)
     if (
       previous &&
       previous.action === 'edited' &&
@@ -226,11 +240,15 @@ function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistory
       previous.author.id === event.author.id &&
       isWithinMergeWindow(previous.timestamp, event.timestamp)
     ) {
+      const merged: DocumentHistoryEvent = {...event, id: previous.id}
+      const pos = streamPositionMap.get(event)
+      if (pos) streamPositionMap.set(merged, pos)
+      chronological[chronological.length - 1] = merged
       continue
     }
-    result.push(event)
+    chronological.push(event)
   }
-  return result
+  return chronological.reverse()
 }
 
 function normalizeStream(
@@ -285,30 +303,30 @@ function synthesizeOpenEditEvents(
   if (!transactions?.length) return []
 
   const modified = [...transactions]
-    .reverse()
     .filter((tx) => getEffectState(tx.effects?.[targetDocumentId]) === 'modified')
-    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
 
   if (modified.length === 0) return []
 
   const groups: TransactionLogEventWithEffects[][] = []
   for (const tx of modified) {
     const currentGroup = groups.at(-1)
-    if (currentGroup && isWithinMergeWindow(currentGroup[0]!.timestamp, tx.timestamp)) {
+    if (currentGroup && isWithinMergeWindow(currentGroup.at(-1)!.timestamp, tx.timestamp)) {
       currentGroup.push(tx)
     } else {
       groups.push([tx])
     }
   }
 
-  return groups.map((group) => {
-    const newest = group[0]!
+  return groups.reverse().map((group) => {
+    const oldest = group[0]!
+    const newest = group.at(-1)!
     const contributors = resolveContributors(
-      group.map((tx) => tx.author),
+      [...group].reverse().map((tx) => tx.author),
       authors,
     )
     return {
-      id: newest.id,
+      id: `edited:${state}:${oldest.id}`,
       action: 'edited',
       state,
       timestamp: newest.timestamp,
