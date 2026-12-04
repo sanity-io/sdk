@@ -38,6 +38,11 @@ export {DatasetAccessError} from '../document/datasetAccessError'
 export {reportError} from '../errorReporting/errorReporter'
 export {markSdkError} from '../errorReporting/sdkErrorOrigin'
 export {getBusFavoriteState, resolveBusFavorite, setBusFavorite} from '../favorites/busFavorites'
+// only used for memoizing in React, not needed for actual functionality
+export {
+  getDocumentHistoryOptionsKey,
+  parseDocumentHistoryOptionsKey,
+} from '../history/historyOptions'
 export {
   getDocumentHistoryErrorState,
   getDocumentHistoryHasMoreState,
