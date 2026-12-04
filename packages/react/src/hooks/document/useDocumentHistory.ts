@@ -1,4 +1,4 @@
-import {type SanityInstance} from '@sanity/sdk'
+import {type PerspectiveHandle, type SanityInstance} from '@sanity/sdk'
 import {
   type DocumentHistoryEvent,
   type DocumentHistoryOptions,
@@ -89,6 +89,14 @@ function createDeferredHistoryEntry(key: string) {
   }
 }
 
+type ContextPerspective = PerspectiveHandle['perspective'] | undefined
+
+function isReleaseContextPerspective(
+  perspective: ContextPerspective,
+): perspective is {releaseName: string} {
+  return typeof perspective === 'object' && perspective !== null && 'releaseName' in perspective
+}
+
 function useNormalizedDocumentHistoryOptions(options: UseDocumentHistoryOptions): {
   normalized: DocumentHistoryOptions
   validationError: Error | undefined
@@ -103,7 +111,10 @@ function useNormalizedDocumentHistoryOptions(options: UseDocumentHistoryOptions)
         options,
         resources,
         effectiveContextResource,
-        contextPerspective,
+        // Only an ambient release perspective changes which history is read. Core treats an
+        // undefined perspective on a `versions.*` handle as an isolated version/variant lookup,
+        // so a `'drafts'`/`'published'` ambient perspective must not be copied in.
+        isReleaseContextPerspective(contextPerspective) ? contextPerspective : undefined,
       ) as DocumentHistoryOptions
       return {normalized, validationError: undefined}
     } catch (error) {
@@ -120,20 +131,24 @@ function useDeferredHistoryOptions(normalized: DocumentHistoryOptions) {
   const [isTransitionPending, startTransition] = useTransition()
   const [deferred, setDeferred] = useState(() => createDeferredHistoryEntry(currentKey))
   const activeAbortRef = useRef(deferred.abort)
+  // The latest key requested by the caller, not the committed one. Comparing against the
+  // committed key would skip A→B→A while B is still pending and leave B's update queued.
+  const requestedKeyRef = useRef(deferred.key)
 
   useEffect(() => {
     activeAbortRef.current = deferred.abort
   }, [deferred.abort])
 
   useEffect(() => {
-    if (currentKey === deferred.key) return
+    if (currentKey === requestedKeyRef.current) return
+    requestedKeyRef.current = currentKey
     activeAbortRef.current()
     const next = createDeferredHistoryEntry(currentKey)
     activeAbortRef.current = next.abort
     startTransition(() => {
       setDeferred(next)
     })
-  }, [currentKey, deferred.key])
+  }, [currentKey])
 
   useEffect(() => () => activeAbortRef.current(), [])
 

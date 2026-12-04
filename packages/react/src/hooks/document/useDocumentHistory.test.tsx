@@ -367,6 +367,75 @@ describe('useDocumentHistory', () => {
     expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
   })
 
+  it('does not copy a non-release ambient perspective into the options', () => {
+    const events = [makeEvent('v-1', 'created', 'version')]
+    setupMockSources({getEvents: () => events})
+
+    render(
+      <ResourceProvider
+        projectId="proj-1"
+        dataset="production"
+        perspective="published"
+        fallback={null}
+      >
+        <Suspense fallback={<div>loading</div>}>
+          <HistoryHarness options={{documentId: 'versions.rABC.book-1', documentType: 'book'}} />
+        </Suspense>
+      </ResourceProvider>,
+    )
+
+    expect(getDocumentHistoryState).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.not.objectContaining({perspective: expect.anything()}),
+    )
+  })
+
+  it('shows A again, not B, when switching A to B to A while B is still loading', async () => {
+    const eventsByDoc = new Map<string, DocumentHistoryEvent[] | undefined>([
+      ['book-a', [makeEvent('pub-a')]],
+      ['book-b', undefined],
+    ])
+    const changed$ = new Subject<void>()
+    let resolveDocB!: (events: DocumentHistoryEvent[]) => void
+
+    setupMockSources({
+      getEvents: (opts) => eventsByDoc.get(opts.documentId),
+      changed$,
+    })
+    vi.mocked(resolveDocumentHistory).mockImplementation(
+      () =>
+        new Promise<DocumentHistoryEvent[]>((resolve) => {
+          resolveDocB = resolve
+        }),
+    )
+
+    const {rerender} = render(
+      <Wrapper>
+        <HistoryHarness options={BOOK_A} />
+      </Wrapper>,
+    )
+    rerender(
+      <Wrapper>
+        <HistoryHarness options={BOOK_B} />
+      </Wrapper>,
+    )
+    rerender(
+      <Wrapper>
+        <HistoryHarness options={BOOK_A} />
+      </Wrapper>,
+    )
+
+    await act(async () => {
+      const bEvents = [makeEvent('pub-b')]
+      eventsByDoc.set('book-b', bEvents)
+      changed$.next()
+      resolveDocB(bEvents)
+    })
+
+    expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
+    expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
+  })
+
   it('wires loadMore and refetch actions and exposes error state', async () => {
     const events = [makeEvent('pub-1')]
     let resolveLoadMore!: () => void
