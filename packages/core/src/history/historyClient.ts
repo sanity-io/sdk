@@ -80,6 +80,15 @@ interface TransactionPage {
   fromCursor?: string
 }
 
+interface ReverseTransactionPage {
+  entries: TransactionLogEventWithEffects[]
+  rawCount: number
+  oldestId?: string
+  cursor: string
+  pageIndex: number
+  reachedBoundary: boolean
+}
+
 function isMendozaNull(patch: MendozaPatch | undefined): boolean {
   return Array.isArray(patch) && patch[0] === 0 && patch[1] === null
 }
@@ -226,6 +235,123 @@ export function fetchDocumentTransactions(
       (all, page) => (page.entries.length > 0 ? all.concat(page.entries) : all),
       [] as TransactionLogEventWithEffects[],
     ),
+  )
+}
+
+function sliceReverseLifecycleEntries(
+  rawEntries: readonly TransactionLogEventWithEffects[],
+  targetDocumentId: string,
+  pageIndex: number,
+): {entries: TransactionLogEventWithEffects[]; reachedBoundary: boolean} {
+  const entries: TransactionLogEventWithEffects[] = []
+  for (let i = 0; i < rawEntries.length; i++) {
+    const entry = rawEntries[i]!
+    const state = getEffectState(entry.effects?.[targetDocumentId])
+    if (state === 'deleted' && (pageIndex > 0 || i > 0)) {
+      return {entries, reachedBoundary: true}
+    }
+    entries.push(entry)
+    if (state === 'created') {
+      return {entries, reachedBoundary: true}
+    }
+  }
+  return {entries, reachedBoundary: false}
+}
+
+function fetchReverseTransactionPage(
+  client: SanityClient,
+  {
+    targetDocumentId,
+    cursor,
+    pageIndex,
+  }: {
+    targetDocumentId: string
+    cursor: string
+    pageIndex: number
+  },
+): Observable<ReverseTransactionPage> {
+  const query: Record<string, string> = {
+    excludeContent: 'true',
+    excludeMutations: 'true',
+    includeIdentifiedDocumentsOnly: 'true',
+    effectFormat: 'mendoza',
+    reverse: 'true',
+    limit: String(TRANSACTIONS_PAGE_SIZE),
+    toTransaction: cursor,
+    toInclusive: pageIndex === 0 ? 'true' : 'false',
+  }
+
+  return client.observable
+    .request<unknown>({
+      url: client.getDataUrl('history', `transactions/${encodeURIComponent(targetDocumentId)}`),
+      query,
+      tag: 'history.transactions',
+    })
+    .pipe(
+      map((response): ReverseTransactionPage => {
+        const rawEntries = parseTransactionsResponse(response)
+        const oldestId = rawEntries.at(-1)?.id
+        const {entries, reachedBoundary} = sliceReverseLifecycleEntries(
+          rawEntries,
+          targetDocumentId,
+          pageIndex,
+        )
+        return {
+          entries,
+          rawCount: rawEntries.length,
+          oldestId,
+          cursor,
+          pageIndex,
+          reachedBoundary,
+        }
+      }),
+    )
+}
+
+function shouldContinueReverseScan(page: ReverseTransactionPage): boolean {
+  return (
+    !page.reachedBoundary &&
+    page.rawCount >= TRANSACTIONS_PAGE_SIZE &&
+    Boolean(page.oldestId) &&
+    page.oldestId !== page.cursor
+  )
+}
+
+/**
+ * Scans backwards from `toTransaction` in 50-item pages until the lifecycle's
+ * `'created'` transaction or a prior lifecycle's `'deleted'` boundary is reached, returning the
+ * collected transactions in chronological order.
+ *
+ * @internal
+ */
+export function fetchLifecycleTransactionsReverse(
+  client: SanityClient,
+  {
+    targetDocumentId,
+    toTransaction,
+  }: {
+    targetDocumentId: string
+    toTransaction: string
+  },
+): Observable<TransactionLogEventWithEffects[]> {
+  return fetchReverseTransactionPage(client, {
+    targetDocumentId,
+    cursor: toTransaction,
+    pageIndex: 0,
+  }).pipe(
+    expand((page) => {
+      if (!shouldContinueReverseScan(page)) return EMPTY
+      return fetchReverseTransactionPage(client, {
+        targetDocumentId,
+        cursor: page.oldestId!,
+        pageIndex: page.pageIndex + 1,
+      })
+    }),
+    reduce(
+      (all, page) => (page.entries.length > 0 ? all.concat(page.entries) : all),
+      [] as TransactionLogEventWithEffects[],
+    ),
+    map((newestFirst) => newestFirst.reverse()),
   )
 }
 

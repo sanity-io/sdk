@@ -46,6 +46,7 @@ import {type StoreState} from '../store/createStoreState'
 import {defineStore, type StoreContext} from '../store/defineStore'
 import {randomId} from '../utils/ids'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
+import {invalidateOpenHistoryTransactions} from './documentTransactions'
 import {resolveHistoryAuthors} from './historyAuthors'
 import {
   fetchDocumentsHistoryEvents,
@@ -53,6 +54,7 @@ import {
   HISTORY_API_VERSION,
   type RawDocumentHistoryEvent,
 } from './historyClient'
+import {syncOpenPreloadedEventsForDocument} from './historyEvent'
 import {
   DEFAULT_HISTORY_LIMIT,
   type DocumentHistoryMode,
@@ -73,6 +75,7 @@ const LIVE_EDIT_THROTTLE_MS = 2000
 const LIVE_RELOAD_THROTTLE_MS = 500
 
 interface HistoryEntryContent {
+  resource: DocumentResource
   rawByDocument: Record<string, RawDocumentHistoryEvent[]>
   openTransactions: Record<string, TransactionLogEventWithEffects[]>
   openBaselineByDoc: Record<string, string>
@@ -233,7 +236,11 @@ function mergeTransactionsById(
   return Array.from(byId.values())
 }
 
-function applyInitialBatch(entryKey: string, batch: FetchedHistoryBatch) {
+function applyInitialBatch(
+  entryKey: string,
+  resource: DocumentResource,
+  batch: FetchedHistoryBatch,
+) {
   return (prev: HistoryStoreState): HistoryStoreState => {
     const existing = prev.entries[entryKey]
     if (!existing) return prev
@@ -245,6 +252,7 @@ function applyInitialBatch(entryKey: string, batch: FetchedHistoryBatch) {
         [entryKey]: {
           ...existing,
           content: {
+            resource,
             rawByDocument: mergeRawByDocument(batch.rawByDocument, {}, request.targetDocumentIds),
             openTransactions: batch.openTransactions,
             openBaselineByDoc: batch.openBaselineByDoc,
@@ -325,12 +333,16 @@ function replaceHeadRawByDocument(
   return raw
 }
 
-function applyReloadBatch(entryKey: string, batch: FetchedHistoryBatch) {
+function applyReloadBatch(
+  entryKey: string,
+  resource: DocumentResource,
+  batch: FetchedHistoryBatch,
+) {
   return (prev: HistoryStoreState): HistoryStoreState => {
     const existing = prev.entries[entryKey]
     if (!existing) return prev
     if (!existing.content) {
-      return applyInitialBatch(entryKey, batch)(prev)
+      return applyInitialBatch(entryKey, resource, batch)(prev)
     }
     const loaded = existing as HistoryEntryState & {content: HistoryEntryContent}
     const leavesGap = reloadLeavesGap(loaded.content, batch)
@@ -771,6 +783,29 @@ function classifyLiveEvent(
   return undefined
 }
 
+function syncOpenEventsForUpdatedDocs(
+  instance: SanityInstance,
+  resource: DocumentResource,
+  content: HistoryEntryContent | undefined,
+  updatedDocIds: Iterable<string>,
+): void {
+  if (!content) return
+  for (const docId of updatedDocIds) {
+    const txs = content.openTransactions[docId]
+    if (!txs) continue
+    syncOpenPreloadedEventsForDocument(instance, resource, docId, txs, content.authors)
+    invalidateOpenHistoryTransactions(instance, resource, docId)
+  }
+}
+
+function getBatchUpdatedOpenDocIds(batch: FetchedHistoryBatch): string[] {
+  const updated: string[] = []
+  for (const [docId, txs] of Object.entries(batch.openTransactions)) {
+    if (txs.length > 0) updated.push(docId)
+  }
+  return updated
+}
+
 function hasKnownTransaction(
   entry: HistoryEntryState | undefined,
   targetDocumentId: string,
@@ -845,7 +880,15 @@ function runReloadOnce({
           existingOpen: currentContent,
         }).pipe(retryRead(credential, onError)),
       ),
-      tap((batch) => state.set('applyReloadHistory', applyReloadBatch(entryKey, batch))),
+      tap((batch) => {
+        state.set('applyReloadHistory', applyReloadBatch(entryKey, resource, batch))
+        syncOpenEventsForUpdatedDocs(
+          instance,
+          resource,
+          state.get().entries[entryKey]?.content,
+          getBatchUpdatedOpenDocIds(batch),
+        )
+      }),
       catchError((error: unknown) => {
         onError(error)
         return EMPTY
@@ -899,12 +942,15 @@ function runTailFetchOnce({
           map((authors) => ({txs, authors})),
         )
       }),
-      tap(({txs, authors}) =>
+      tap(({txs, authors}) => {
         state.set(
           'appendOpenTailTransactions',
           applyOpenTailTransactions(entryKey, targetDocumentId, baselineRevisionId, txs, authors),
-        ),
-      ),
+        )
+        syncOpenEventsForUpdatedDocs(instance, resource, state.get().entries[entryKey]?.content, [
+          targetDocumentId,
+        ])
+      }),
       catchError((error: unknown) => {
         onError(error)
         return EMPTY
@@ -976,7 +1022,7 @@ function observeHistoryEntry(
             }).pipe(retryRead(credential, onError)),
           ),
           tap((batch) => {
-            state.set('setInitialHistory', applyInitialBatch(entryKey, batch))
+            state.set('setInitialHistory', applyInitialBatch(entryKey, key.resource, batch))
             initialLoaded = true
             flushBufferedEvents(
               bufferedDuringInitial,
@@ -1104,6 +1150,7 @@ function selectCachedTimeline(content: HistoryEntryContent): DocumentHistoryEven
   if (cached) return cached
 
   const timeline = normalizeDocumentHistoryTimeline(content.rawByDocument, content.authors, {
+    resource: content.resource,
     mode: content.mode,
     publishedId: content.publishedId,
     draftId: content.draftId,
@@ -1408,7 +1455,7 @@ function refetchFailedEntry(
   )
     .then((batch) => {
       state.set('refetchHistory', (prev) => {
-        const next = applyInitialBatch(entryKey, batch)(prev)
+        const next = applyInitialBatch(entryKey, key.resource, batch)(prev)
         const entry = next.entries[entryKey]
         if (!entry?.content) return next
         // The failed load ended the entry's observation, so start it again.
@@ -1461,7 +1508,13 @@ const boundRefetchHistory = bindActionByResource(
       ),
     )
       .then((batch) => {
-        state.set('refetchHistory', applyReloadBatch(entryKey, batch))
+        state.set('refetchHistory', applyReloadBatch(entryKey, key.resource, batch))
+        syncOpenEventsForUpdatedDocs(
+          instance,
+          key.resource,
+          state.get().entries[entryKey]?.content,
+          getBatchUpdatedOpenDocIds(batch),
+        )
       })
       .catch((error: unknown) => {
         state.set('setHistoryError', setEntryError(entryKey, error))

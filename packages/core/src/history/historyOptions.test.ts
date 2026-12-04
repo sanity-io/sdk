@@ -4,6 +4,7 @@ import {createSanityInstance, type SanityInstance} from '../store/createSanityIn
 import {
   DEFAULT_HISTORY_LIMIT,
   getDocumentHistoryOptionsKey,
+  getHistoryResourceKey,
   parseDocumentHistoryOptionsKey,
   resolveDocumentHistoryRequest,
   resolveHistoryResource,
@@ -290,6 +291,14 @@ describe('historyOptions', () => {
         mode: 'drafts',
         targetDocumentIds: ['asset-1', 'drafts.asset-1'],
       })
+    })
+  })
+
+  describe('getHistoryResourceKey', () => {
+    it('builds deterministic keys for dataset, media library, and canvas resources', () => {
+      expect(getHistoryResourceKey({projectId: 'p1', dataset: 'prod'})).toBe('dataset:p1:prod')
+      expect(getHistoryResourceKey({mediaLibraryId: 'ml-1'})).toBe('media-library:ml-1')
+      expect(getHistoryResourceKey({canvasId: 'canvas-1'})).toBe('canvas:canvas-1')
     })
   })
 

@@ -37,6 +37,7 @@ export {getWorkerClient, type WorkerConnection} from '../dashboard/messageBus/wo
 export {reportError} from '../errorReporting/errorReporter'
 export {markSdkError} from '../errorReporting/sdkErrorOrigin'
 export {getBusFavoriteState, resolveBusFavorite, setBusFavorite} from '../favorites/busFavorites'
+export {historyEvent} from '../history/historyEvent'
 // only used for memoizing in React, not needed for actual functionality
 export {
   getDocumentHistoryOptionsKey,
@@ -53,9 +54,14 @@ export {
 export {
   type DocumentHistoryAction,
   type DocumentHistoryAuthor,
+  type DocumentHistoryChange,
+  type DocumentHistoryChangeAction,
+  type DocumentHistoryEffect,
   type DocumentHistoryEvent,
+  type DocumentHistoryEventDetail,
   type DocumentHistoryOptions,
   type DocumentHistoryState,
+  type MendozaPatch,
   type ResolveDocumentHistoryOptions,
 } from '../history/types'
 export {PREVIEW_PROJECTION} from '../preview/previewConstants'

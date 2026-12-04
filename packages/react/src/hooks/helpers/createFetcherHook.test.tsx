@@ -1,7 +1,7 @@
 import {createSanityInstance} from '@sanity/sdk'
 import {defineFetcher, type Fetcher, type FetcherSnapshot} from '@sanity/sdk/_internal'
-import {renderHook} from '@testing-library/react'
-import {of, throwError} from 'rxjs'
+import {act, renderHook} from '@testing-library/react'
+import {of, Subject, throwError} from 'rxjs'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {useSanityInstance} from '../context/useSanityInstance'
@@ -175,5 +175,146 @@ describe('createFetcherHook', () => {
     expect(renders).toBeLessThan(25)
     // Every commit observed the identical object — no churn from fresh snapshots.
     expect(seen.every((d) => d === data)).toBe(true)
+  })
+
+  // Regression: `fetcher.getState()` returns a fresh `subscribe` closure on every
+  // render. Passing it straight to `useSyncExternalStore` makes React unsubscribe
+  // and re-subscribe on every commit; for a `staleTime: 0` fetcher each re-subscribe
+  // sees the entry as stale and starts another fetch, toggling `isFetching` and
+  // triggering another render in an infinite fetch loop.
+  it('does not refetch in an infinite loop for a staleTime: 0 fetcher', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+    try {
+      const fetchSpy = vi.fn(() => {
+        if (fetchSpy.mock.calls.length > 10) {
+          throw new Error(`infinite fetch loop: ${fetchSpy.mock.calls.length} fetches`)
+        }
+        return of(`DATA:${fetchSpy.mock.calls.length}`)
+      })
+      const fetcher = defineFetcher<[options: {id: string}], string>({
+        name: `regression-stale-zero-${Math.random().toString(36).slice(2)}`,
+        staleTime: 0,
+        getKey: (_instance, options) => options.id,
+        fetch: () => fetchSpy,
+      })
+
+      // Seed the cache via resolveState first (mirrors the Suspense resolution path).
+      await fetcher.resolveState(instance, {id: 'a'})
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+      const useThing = createFetcherHook(fetcher)
+
+      const {result, rerender} = renderHook(({id}: {id: string}) => useThing({id}), {
+        initialProps: {id: 'a'},
+      })
+
+      // Subscribing to a staleTime: 0 entry triggers one background revalidation and then stops.
+      await vi.waitFor(() => {
+        expect(result.current.data).toBe('DATA:2')
+        expect(result.current.isFetching).toBe(false)
+      })
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+
+      // Re-rendering with a fresh inline object carrying the same values must not
+      // re-subscribe or trigger another fetch.
+      rerender({id: 'a'})
+      await act(async () => {
+        await vi.runAllTimersAsync()
+      })
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('switches subscriptions when params change without churn on equal params', () => {
+    const changes = new Map<string, Subject<void>>()
+    const subscribeSpies = new Map<string, ReturnType<typeof vi.fn<() => void>>>()
+    const unsubscribeSpies = new Map<string, ReturnType<typeof vi.fn<() => void>>>()
+    const values = new Map<string, string>([
+      ['a', 'A1'],
+      ['b', 'B1'],
+    ])
+
+    const fetcher: Fetcher<[options: {id: string}], string> = {
+      getState: vi.fn((_instance, options) => ({
+        subscribe: (onStoreChange?: () => void) => {
+          let subSpy = subscribeSpies.get(options.id)
+          if (!subSpy) {
+            subSpy = vi.fn<() => void>()
+            subscribeSpies.set(options.id, subSpy)
+          }
+          subSpy()
+
+          let unsubSpy = unsubscribeSpies.get(options.id)
+          if (!unsubSpy) {
+            unsubSpy = vi.fn<() => void>()
+            unsubscribeSpies.set(options.id, unsubSpy)
+          }
+
+          let subject = changes.get(options.id)
+          if (!subject) {
+            subject = new Subject<void>()
+            changes.set(options.id, subject)
+          }
+          const sub = subject.subscribe(() => onStoreChange?.())
+          return () => {
+            unsubSpy()
+            sub.unsubscribe()
+          }
+        },
+        getCurrent: (): FetcherSnapshot<string> => ({
+          status: 'success',
+          data: values.get(options.id)!,
+          error: undefined,
+          isFetching: false,
+          dataUpdatedAt: 1,
+        }),
+        observable: throwError(() => new Error('unexpected usage of observable')),
+      })),
+      resolveState: vi.fn(),
+      refetch: vi.fn(),
+      invalidate: vi.fn(),
+      invalidateAll: vi.fn(),
+    }
+
+    const useThing = createFetcherHook(fetcher)
+    const {result, rerender, unmount} = renderHook(({id}: {id: string}) => useThing({id}), {
+      initialProps: {id: 'a'},
+    })
+
+    expect(result.current.data).toBe('A1')
+    expect(subscribeSpies.get('a')).toHaveBeenCalledTimes(1)
+    expect(unsubscribeSpies.get('a')).not.toHaveBeenCalled()
+
+    // Re-render with a fresh inline object having the same id: stays subscribed once
+    rerender({id: 'a'})
+    expect(subscribeSpies.get('a')).toHaveBeenCalledTimes(1)
+    expect(unsubscribeSpies.get('a')).not.toHaveBeenCalled()
+
+    // Updates on 'a' still propagate
+    act(() => {
+      values.set('a', 'A2')
+      changes.get('a')?.next()
+    })
+    expect(result.current.data).toBe('A2')
+    expect(subscribeSpies.get('a')).toHaveBeenCalledTimes(1)
+
+    // Switching to 'b' unsubscribes 'a' and subscribes 'b'
+    rerender({id: 'b'})
+    expect(result.current.data).toBe('B1')
+    expect(unsubscribeSpies.get('a')).toHaveBeenCalledTimes(1)
+    expect(subscribeSpies.get('b')).toHaveBeenCalledTimes(1)
+
+    // Updates on 'b' propagate
+    act(() => {
+      values.set('b', 'B2')
+      changes.get('b')?.next()
+    })
+    expect(result.current.data).toBe('B2')
+
+    unmount()
+    expect(unsubscribeSpies.get('b')).toHaveBeenCalledTimes(1)
   })
 })
