@@ -81,6 +81,18 @@
       "dependsOn": ["@repo/e2e#build"],
       "outputs": ["e2e/test-results/**", "e2e/test-report/**"]
     },
+    "test:perf": {
+      "cache": false,
+      "env": [
+        "SDK_E2E_*",
+        "SANITY_APP_E2E_*",
+        "SANITY_INTERNAL_ENV",
+        "RECAPTCHA_E2E_STAGING_KEY",
+        "VERCEL_AUTOMATION_BYPASS_SECRET"
+      ],
+      "dependsOn": ["@repo/e2e#build"],
+      "outputs": ["perf/test-results/**"]
+    },
     "@repo/e2e#build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**"],

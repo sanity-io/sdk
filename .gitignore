@@ -30,3 +30,4 @@ docs
 .fallow
 
 packages/react/styled-system
+**/test-results/
