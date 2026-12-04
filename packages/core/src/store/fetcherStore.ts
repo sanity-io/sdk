@@ -17,6 +17,7 @@ import {
 
 import {getClientAuthState} from '../auth/authStore'
 import {classifyFailure, retryRead} from '../client/retry'
+import {traceOperation} from '../telemetry/performance'
 import {setCleanupInterval, setCleanupTimeout} from '../utils/setCleanupTimeout'
 import {bindActionGlobally} from './createActionBinder'
 import {type SanityInstance} from './createSanityInstance'
@@ -597,6 +598,16 @@ const showChanges = (
  * into the cache. Returns a promise resolving with the entry's data once the
  * fetch settles — rejecting only when the entry has no data to serve.
  */
+const fetchOperation = (
+  state: StoreState<CacheState>,
+  key: string,
+  force: boolean,
+  nextPage: unknown,
+): 'fetch' | 'refetch' =>
+  force || nextPage !== undefined || state.get().entries[key]?.dataUpdatedAt !== undefined
+    ? 'refetch'
+    : 'fetch'
+
 const startFetch = (
   state: StoreState<CacheState>,
   def: AnyDefinition,
@@ -614,6 +625,8 @@ const startFetch = (
     inflight.delete(key)
   }
 
+  const operation = fetchOperation(state, key, force, nextPage)
+
   updateEntry(state, key, 'fetchStart', (prev) => ({
     ...(prev ?? baseEntry(def, key, instance, params)),
     isFetching: true,
@@ -625,6 +638,7 @@ const startFetch = (
     resolve = res
     reject = rej
   })
+  traceOperation(instance, def.name, operation, promise)
 
   // A forced fetch pre-empted one already in flight: forward this fetch's
   // settlement to the pre-empted promise so its awaiters don't hang forever.
@@ -1020,11 +1034,14 @@ export function defineFetcher<TParams extends unknown[], TData>(
       if (entry?.status === 'error' && entry.fallback === undefined) {
         cancelGc(key)
         const retrying = inflight.get(key)?.failure !== undefined
-        return (startFetch(state, def, instance, params, retrying) as Promise<TData>).finally(
-          () => {
+        return traceOperation(
+          instance,
+          def.name,
+          'suspend',
+          (startFetch(state, def, instance, params, retrying) as Promise<TData>).finally(() => {
             scheduleGc(state, def, key)
             stopUnwatchedRetry(state, key)
-          },
+          }),
         )
       }
       const waiting = waits.get(key)
@@ -1041,6 +1058,9 @@ export function defineFetcher<TParams extends unknown[], TData>(
           }),
         ),
       ).finally(() => waits.delete(key))
+      if (entry?.status !== 'success') {
+        traceOperation(instance, def.name, 'suspend', wait)
+      }
       waits.set(key, wait)
       return wait
     },
@@ -1286,9 +1306,14 @@ export function defineMutation<TInput, TResult>(
     const earlier = scope === undefined ? undefined : lastWrites.get(scope)
     // `of` sends a request with nothing ahead of it straight away. `concatMap` turns a request that
     // throws before it's sent into a rejection, so its changes come off
-    const request = firstValueFrom(
-      defer(() => earlier ?? of(undefined)).pipe(
-        concatMap(() => definition.mutationFn(instance)(input)),
+    const request = traceOperation(
+      instance,
+      definition.name,
+      'mutation',
+      firstValueFrom(
+        defer(() => earlier ?? of(undefined)).pipe(
+          concatMap(() => definition.mutationFn(instance)(input)),
+        ),
       ),
     )
     if (scope !== undefined) {

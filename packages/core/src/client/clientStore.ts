@@ -18,6 +18,8 @@ import {bindActionGlobally} from '../store/createActionBinder'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {createStateSourceAction} from '../store/createStateSourceAction'
 import {defineStore, type StoreContext} from '../store/defineStore'
+import {isTelemetryEnabled} from '../telemetry/environment'
+import {createTelemetryRequestHandler} from '../telemetry/performance'
 import {getStagingApiHost} from '../utils/getStagingApiHost'
 import {pickProperties} from '../utils/object'
 import {resolveRequestTagPrefix} from '../utils/requestTagPrefix'
@@ -258,7 +260,14 @@ export const getClient = bindActionGlobally(
 
     if (clients[key]) return clients[key]
 
-    const client = createClient(effectiveOptions)
+    const clientOptions = isTelemetryEnabled()
+      ? {
+          ...effectiveOptions,
+          requestHandler: createTelemetryRequestHandler(instance, Boolean(effectiveOptions.useCdn)),
+        }
+      : effectiveOptions
+
+    const client = createClient(clientOptions)
     state.set('addClient', (prev) => ({clients: {...prev.clients, [key]: client}}))
 
     return client

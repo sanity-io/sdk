@@ -365,4 +365,135 @@ describe('createTelemetryManager', () => {
       expect(mockClient.request).toHaveBeenCalledTimes(1)
     })
   })
+
+  describe('performance summary flushing', () => {
+    it('logs drained API and hook performance summaries with attribution', () => {
+      const drainPerformance = vi.fn(() => ({
+        api: [
+          {
+            tag: 'query',
+            method: 'GET',
+            useCdn: true,
+            count: 3,
+            errorCount: 0,
+            minDurationMs: 10,
+            maxDurationMs: 30,
+            avgDurationMs: 20,
+            p50DurationMs: 20,
+            p95DurationMs: 30,
+          },
+        ],
+        hooks: [
+          {
+            hookName: 'useQuery',
+            operation: 'suspend' as const,
+            count: 1,
+            errorCount: 0,
+            minDurationMs: 45,
+            maxDurationMs: 45,
+            avgDurationMs: 45,
+            p50DurationMs: 45,
+            p95DurationMs: 45,
+          },
+        ],
+      }))
+
+      const manager = createTelemetryManager({...baseOptions, drainPerformance})
+      const {logger} = vi.mocked(createBatchedStore).mock.results[0].value
+
+      manager.flushPerformance()
+
+      expect(logger.log).toHaveBeenCalledWith(
+        expect.objectContaining({name: 'SDK API Performance'}),
+        {
+          tag: 'query',
+          method: 'GET',
+          useCdn: true,
+          count: 3,
+          errorCount: 0,
+          minDurationMs: 10,
+          maxDurationMs: 30,
+          avgDurationMs: 20,
+          p50DurationMs: 20,
+          p95DurationMs: 30,
+          authMethod: 'token',
+          runtimeContext: 'app',
+        },
+      )
+      expect(logger.log).toHaveBeenCalledWith(
+        expect.objectContaining({name: 'SDK Hook Performance'}),
+        {
+          hookName: 'useQuery',
+          operation: 'suspend',
+          count: 1,
+          errorCount: 0,
+          minDurationMs: 45,
+          maxDurationMs: 45,
+          avgDurationMs: 45,
+          p50DurationMs: 45,
+          p95DurationMs: 45,
+          authMethod: 'token',
+          runtimeContext: 'app',
+        },
+      )
+
+      manager.dispose()
+    })
+
+    it('flushes periodically and on endSession, and stops flushing after dispose', () => {
+      vi.useFakeTimers()
+
+      const drainPerformance = vi
+        .fn()
+        .mockReturnValueOnce({
+          api: [
+            {
+              tag: 'projects.list',
+              method: 'GET',
+              useCdn: false,
+              count: 1,
+              errorCount: 0,
+              minDurationMs: 20,
+              maxDurationMs: 20,
+              avgDurationMs: 20,
+              p50DurationMs: 20,
+              p95DurationMs: 20,
+            },
+          ],
+          hooks: [],
+        })
+        .mockReturnValue({api: [], hooks: []})
+
+      const manager = createTelemetryManager({...baseOptions, drainPerformance})
+      const {logger} = vi.mocked(createBatchedStore).mock.results[0].value
+
+      vi.advanceTimersByTime(30_000)
+      expect(drainPerformance).toHaveBeenCalledTimes(1)
+      expect(logger.log).toHaveBeenCalledWith(
+        expect.objectContaining({name: 'SDK API Performance'}),
+        expect.objectContaining({tag: 'projects.list'}),
+      )
+
+      manager.endSession()
+      expect(drainPerformance).toHaveBeenCalledTimes(2)
+
+      vi.advanceTimersByTime(60_000)
+      expect(drainPerformance).toHaveBeenCalledTimes(2)
+
+      vi.useRealTimers()
+    })
+
+    it('stops periodic flushing on dispose without draining', () => {
+      vi.useFakeTimers()
+
+      const drainPerformance = vi.fn(() => ({api: [], hooks: []}))
+      const manager = createTelemetryManager({...baseOptions, drainPerformance})
+
+      manager.dispose()
+      vi.advanceTimersByTime(60_000)
+
+      expect(drainPerformance).not.toHaveBeenCalled()
+      vi.useRealTimers()
+    })
+  })
 })
