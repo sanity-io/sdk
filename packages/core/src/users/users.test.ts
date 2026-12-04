@@ -13,6 +13,7 @@ import {users} from './users'
 import {
   DISALLOWED_USER_ID_TTL_MS,
   MAX_CONCURRENT_USER_ID_CHUNKS,
+  MAX_RESOLVED_USER_CACHE_ENTRIES,
   RESOLVED_USER_CACHE_TTL_MS,
 } from './usersConstants'
 
@@ -741,16 +742,64 @@ describe('users with userIds', () => {
     ])
   })
 
-  it('does not negative-cache IDs from abandoned 403 chunks as nonexistent', async () => {
+  it('does not let an earlier slower response overwrite a fresher user even after cache eviction', async () => {
+    const slow = new Subject<ReturnType<typeof legacyUser>[]>()
+    const fillerIds = Array.from(
+      {length: MAX_RESOLVED_USER_CACHE_ENTRIES},
+      (_, i) => `gFill${String(i).padStart(4, '0')}`,
+    )
+
+    request
+      .mockReturnValueOnce(slow.asObservable())
+      .mockReturnValueOnce(of([legacyUser('g1', {displayName: 'Fresh Name'})]))
+      .mockImplementation(({url}: {url: string}) => {
+        const ids = url.replace('/users/', '').split(',')
+        return of(ids.map((id) => legacyUser(id, {displayName: `Fetched ${id}`})))
+      })
+
+    const slowRead = users.resolveState(instance, {userIds: ['g1', 'g2']})
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+
+    // Fresher response caches g1, then enough other users resolve to evict it
+    await users.resolveState(instance, {userIds: ['g1']})
+    await users.resolveState(instance, {userIds: fillerIds})
+
+    // Older slower response finishes after g1 was evicted — must not re-insert stale data
+    slow.next([legacyUser('g1', {displayName: 'Stale Name'}), legacyUser('g2')])
+    slow.complete()
+    await slowRead
+
+    const callsBeforeSubset = request.mock.calls.length
+    const subset = await users.resolveState(instance, {
+      userIds: ['g1', fillerIds[fillerIds.length - 1]!],
+    })
+    expect(request).toHaveBeenCalledTimes(callsBeforeSubset + 1)
+    expect(subset[0]?.data.find((u) => u.profile.id === 'g1')?.profile.displayName).toBe(
+      'Fetched g1',
+    )
+  })
+
+  it('does not negative-cache IDs from abandoned 403 or 404 chunks as nonexistent', async () => {
     request.mockReturnValueOnce(throwError(() => clientError(403, 'Forbidden')))
     const abandoned = await users.resolveState(instance, {userIds: ['g1', 'g2']})
     expect(abandoned).toEqual([{data: [], totalCount: 0, nextCursor: null}])
     expect(request).toHaveBeenCalledTimes(1)
 
-    // Subsequent subset read for an ID from the abandoned chunk still hits the network
+    // Subsequent subset read for an ID from the abandoned 403 chunk still hits the network
     request.mockReturnValueOnce(of([legacyUser('g1')]))
     const recovered = await users.resolveState(instance, {userIds: ['g1']})
     expect(request).toHaveBeenCalledTimes(2)
     expect(recovered[0]?.data.map((u) => u.profile.id)).toEqual(['g1'])
+
+    // A batch 404 also does not negative-cache every ID in the chunk
+    request.mockReturnValueOnce(throwError(() => clientError(404, 'Not found')))
+    const notFound = await users.resolveState(instance, {userIds: ['g3', 'g4']})
+    expect(notFound).toEqual([{data: [], totalCount: 0, nextCursor: null}])
+    expect(request).toHaveBeenCalledTimes(3)
+
+    request.mockReturnValueOnce(of([legacyUser('g3')]))
+    const recoveredAfter404 = await users.resolveState(instance, {userIds: ['g3']})
+    expect(request).toHaveBeenCalledTimes(4)
+    expect(recoveredAfter404[0]?.data.map((u) => u.profile.id)).toEqual(['g3'])
   })
 })
