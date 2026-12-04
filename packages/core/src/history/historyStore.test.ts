@@ -792,9 +792,8 @@ describe('historyStore', () => {
     ).rejects.toMatchObject({name: 'AbortError'})
   })
 
-  it('preserves paginationDocumentIds across live reloads so loadMore continues with the original stream', async () => {
+  it('keeps the combined cursor after a release probe so loadMore reaches older published history', async () => {
     vi.mocked(fetchDocumentsHistoryEvents)
-      // Initial load: truncated page with no release events
       .mockReturnValueOnce(
         emitEventsResponse(
           {
@@ -815,50 +814,45 @@ describe('historyStore', () => {
           'cursor-all',
         ),
       )
-      // Release probe finds archived release events with its own cursor
-      .mockReturnValueOnce(
-        emitEventsResponse(
-          {
-            'versions.archived1.book-1': [
-              {
-                type: 'createDocumentVersion',
-                author: 'p1',
-                timestamp: '2026-06-01T10:00:00Z',
-                documentId: 'book-1',
-                releaseId: 'archived1',
-                versionId: 'versions.archived1.book-1',
-                versionRevisionId: 'arch-2',
-              },
-            ],
-          },
-          'cursor-release-page-2',
-        ),
-      )
-      // Live reload from base doc mutation returns truncated 12-item page without release events
-      .mockReturnValueOnce(
-        emitEventsResponse(
-          {
-            'versions.archived1.book-1': [],
-            'book-1': [
-              {
-                type: 'publishDocumentVersion',
-                author: 'p1',
-                timestamp: '2026-12-01T21:00:00Z',
-                documentId: 'book-1',
-                revisionId: 'pub-newer',
-                versionId: 'drafts.book-1',
-                publishCause: 'document.publish',
-              },
-            ],
-            'drafts.book-1': [],
-          },
-          'cursor-reload',
-        ),
-      )
-      // loadMore must still paginate ['versions.archived1.book-1'] with 'cursor-release-page-2'
+      // The probe's page holds every version event, so it has no cursor of its own.
       .mockReturnValueOnce(
         emitEventsResponse({
           'versions.archived1.book-1': [
+            {
+              type: 'createDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-06-01T10:00:00Z',
+              documentId: 'book-1',
+              releaseId: 'archived1',
+              versionId: 'versions.archived1.book-1',
+              versionRevisionId: 'arch-2',
+            },
+          ],
+        }),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'publishDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-09-01T10:00:00Z',
+              documentId: 'book-1',
+              revisionId: 'pub-older',
+              versionId: 'drafts.book-1',
+              publishCause: 'document.publish',
+            },
+          ],
+          'versions.archived1.book-1': [
+            {
+              type: 'createDocumentVersion',
+              author: 'p1',
+              timestamp: '2026-06-01T10:00:00Z',
+              documentId: 'book-1',
+              releaseId: 'archived1',
+              versionId: 'versions.archived1.book-1',
+              versionRevisionId: 'arch-2',
+            },
             {
               type: 'deleteDocumentVersion',
               author: 'p1',
@@ -874,6 +868,7 @@ describe('historyStore', () => {
 
     const releaseOpts = {...BOOK, perspective: {releaseName: 'archived1'}}
     const source = getDocumentHistoryState(instance, releaseOpts)
+    const hasMoreSource = getDocumentHistoryHasMoreState(instance, releaseOpts)
     const unsub = source.subscribe()
 
     await vi.waitFor(() => {
@@ -882,35 +877,22 @@ describe('historyStore', () => {
         'created:version:arch-2',
       ])
     })
-
-    // Trigger live reload on published doc
-    changes$.next({
-      type: 'mutation',
-      documentId: 'book-1',
-      transactionId: 'tx-pub-newer',
-      transition: 'update',
-      identity: 'p1',
-      timestamp: '2026-12-01T21:00:00Z',
-      mutations: [],
-    })
-
-    await vi.waitFor(() => {
-      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
-    })
+    expect(hasMoreSource.getCurrent()).toBe(true)
 
     await loadMoreDocumentHistory(instance, releaseOpts)
 
     expect(fetchDocumentsHistoryEvents).toHaveBeenLastCalledWith(expect.anything(), {
-      documentIds: ['versions.archived1.book-1'],
+      documentIds: ['versions.archived1.book-1', 'book-1', 'drafts.book-1'],
       limit: 100,
-      nextCursor: 'cursor-release-page-2',
+      nextCursor: 'cursor-all',
     })
     expect(source.getCurrent()?.map((e) => e.id)).toEqual([
-      'published:pub-newer',
       'published:pub-recent',
+      'published:pub-older',
       'created:version:arch-2',
       'discarded:version:arch-1',
     ])
+    expect(hasMoreSource.getCurrent()).toBe(false)
     unsub()
   })
 

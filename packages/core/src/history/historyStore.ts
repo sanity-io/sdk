@@ -674,8 +674,8 @@ function fetchHistoryBatch(
               },
               existingRawByDocument,
               existingOpen,
-              nextCursor: probe.nextCursor,
-              paginationDocumentIds: [versionId],
+              nextCursor: next,
+              paginationDocumentIds: Array.from(documentIds),
               includeOpenTransactions,
             })
           }
