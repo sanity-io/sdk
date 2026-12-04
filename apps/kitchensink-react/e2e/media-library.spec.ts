@@ -55,9 +55,15 @@ test.describe('Media Library', () => {
     const testValue = 'test-value'
 
     // Patch the asset with an arbitrary value using a unique hash key, so we can check real-time updates in useQuery and projection.
+    // The document is shared by every e2e job running at the same time (all three
+    // browsers of a run reach this spec within seconds of each other, plus any
+    // other PR). Setting the whole `arbitraryValues` object replaced their keys,
+    // and theirs replaced ours, so the assertion below read another job's object
+    // without this key. Set only this run's key so concurrent jobs don't collide.
     await mediaLibraryClient
       .patch(assetId)
-      .set({arbitraryValues: {[testHash]: testValue}})
+      .setIfMissing({arbitraryValues: {}})
+      .set({[`arbitraryValues.${testHash}`]: testValue})
       .commit()
 
     // Wait for useQuery to update with the new value
