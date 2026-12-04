@@ -1,5 +1,6 @@
+import {type SanityInstance} from '@sanity/sdk'
 import {type Fetcher, type FetcherSnapshot, isDeepEqual} from '@sanity/sdk/_internal'
-import {useRef, useSyncExternalStore} from 'react'
+import {useCallback, useLayoutEffect, useRef, useSyncExternalStore} from 'react'
 
 import {useSanityInstance} from '../context/useSanityInstance'
 import {withSdkOrigin} from './withSdkOrigin'
@@ -45,6 +46,46 @@ export function createFetcherHook<TParams extends unknown[], TData>(
       throw fetcher.resolveState(instance, ...params)
     }
 
+    // Keep the active store subscription across re-renders while `(instance, params)` is
+    // unchanged. `fetcher.getState()` allocates a fresh `StateSource` (and `subscribe` closure) on
+    // every call; passing that straight to `useSyncExternalStore` unsubscribes and re-subscribes on
+    // every commit, turning a `staleTime: 0` fetcher into an infinite fetch loop.
+    const latest = useRef({instance, params, source})
+    const subscription = useRef<{
+      instance: SanityInstance
+      params: TParams
+      onStoreChange: () => void
+      unsubscribe: () => void
+    } | null>(null)
+
+    useLayoutEffect(() => {
+      latest.current = {instance, params, source}
+      const active = subscription.current
+      if (!active) return
+      if (active.instance === instance && isDeepEqual(active.params, params)) return
+      active.unsubscribe()
+      subscription.current = {
+        instance,
+        params,
+        onStoreChange: active.onStoreChange,
+        unsubscribe: source.subscribe(active.onStoreChange),
+      }
+    })
+
+    const subscribe = useCallback((onStoreChange: () => void) => {
+      const current = latest.current
+      subscription.current = {
+        instance: current.instance,
+        params: current.params,
+        onStoreChange,
+        unsubscribe: current.source.subscribe(onStoreChange),
+      }
+      return () => {
+        subscription.current?.unsubscribe()
+        subscription.current = null
+      }
+    }, [])
+
     // The store replaces its cache entry on every (un)subscribe (it bumps a
     // subscription counter), so `getCurrent()` hands back a fresh snapshot object
     // with identical fields on each commit. Passed raw to `useSyncExternalStore`
@@ -52,7 +93,7 @@ export function createFetcherHook<TParams extends unknown[], TData>(
     // re-renders forever. Reuse the previous snapshot while its fields are
     // unchanged so React sees a stable reference.
     const previous = useRef<FetcherSnapshot<TData> | null>(null)
-    const snapshot = useSyncExternalStore(source.subscribe, () => {
+    const snapshot = useSyncExternalStore(subscribe, () => {
       const next = source.getCurrent()
       const prev = previous.current
       if (prev && isDeepEqual(prev, next)) return prev

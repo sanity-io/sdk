@@ -199,6 +199,7 @@ describe('historyStore', () => {
         state: 'draft',
         timestamp: '2026-12-01T20:36:00Z',
         author: {id: 'p3', name: 'User p3', avatarUrl: 'https://example.com/p3.png'},
+        hasChanges: false,
         contributors: [{id: 'p3', name: 'User p3', avatarUrl: 'https://example.com/p3.png'}],
       },
       {
@@ -207,12 +208,14 @@ describe('historyStore', () => {
         state: 'draft',
         timestamp: '2026-12-01T20:34:14Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+        hasChanges: false,
       },
       {
         id: 'published:pub-1',
         action: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+        hasChanges: true,
         contributors: [
           {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
           {id: 'p2', name: 'User p2', avatarUrl: 'https://example.com/p2.png'},
@@ -224,6 +227,7 @@ describe('historyStore', () => {
         state: 'draft',
         timestamp: '2026-12-01T19:41:12Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+        hasChanges: false,
       },
     ])
   })
@@ -403,6 +407,7 @@ describe('historyStore', () => {
         action: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+        hasChanges: false,
       },
       {
         id: 'created:version:arch-create',
@@ -411,6 +416,7 @@ describe('historyStore', () => {
         releaseId: 'archived1',
         timestamp: '2026-06-01T10:00:00Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+        hasChanges: false,
       },
     ])
   })
@@ -1223,6 +1229,7 @@ describe('historyStore', () => {
         action: 'unpublished',
         timestamp: '2026-12-03T03:00:00Z',
         author: {id: 'p1', name: 'User p1', avatarUrl: 'https://example.com/p1.png'},
+        hasChanges: false,
       },
     ])
   })

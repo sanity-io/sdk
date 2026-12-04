@@ -1,6 +1,12 @@
 import {DocumentId, getDraftId, getPublishedId, getVersionId, isVersionId} from '@sanity/id-utils'
 
-import {type DatasetHandle, type DocumentResource} from '../config/sanityConfig'
+import {
+  type DatasetHandle,
+  type DocumentResource,
+  isCanvasResource,
+  isDatasetResource,
+  isMediaLibraryResource,
+} from '../config/sanityConfig'
 import {getEffectiveDocumentModel} from '../document/resourceRules'
 import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
 import {type SanityInstance} from '../store/createSanityInstance'
@@ -147,6 +153,18 @@ function normalizeHistoryPerspectiveKey(
 ): DocumentHistoryOptions['perspective'] {
   if (perspective === undefined) return undefined
   return isReleasePerspective(perspective) ? perspective : 'drafts'
+}
+
+/**
+ * Serializes a {@link DocumentResource} into a deterministic string key for cache keys.
+ *
+ * @internal
+ */
+export function getHistoryResourceKey(resource: DocumentResource): string {
+  if (isDatasetResource(resource)) return `dataset:${resource.projectId}:${resource.dataset}`
+  if (isMediaLibraryResource(resource)) return `media-library:${resource.mediaLibraryId}`
+  if (isCanvasResource(resource)) return `canvas:${resource.canvasId}`
+  return JSON.stringify(resource)
 }
 
 /**

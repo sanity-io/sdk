@@ -119,6 +119,7 @@ describe('normalizeHistoryEvents', () => {
         state: 'draft',
         timestamp: '2026-12-01T20:50:00Z',
         author: ALEX,
+        hasChanges: false,
         contributors: [ALEX],
       },
       {
@@ -127,6 +128,7 @@ describe('normalizeHistoryEvents', () => {
         state: 'draft',
         timestamp: '2026-12-01T20:38:00Z',
         author: MAYA,
+        hasChanges: false,
         contributors: [MAYA, ALEX],
       },
       {
@@ -135,12 +137,14 @@ describe('normalizeHistoryEvents', () => {
         state: 'draft',
         timestamp: '2026-12-01T20:34:14Z',
         author: MAYA,
+        hasChanges: false,
       },
       {
         id: 'published:evt_publish_1',
         action: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: MAYA,
+        hasChanges: true,
         contributors: [MAYA, ALEX],
       },
       {
@@ -149,6 +153,7 @@ describe('normalizeHistoryEvents', () => {
         state: 'draft',
         timestamp: '2026-12-01T19:41:12Z',
         author: MAYA,
+        hasChanges: false,
       },
     ])
   })
@@ -202,6 +207,7 @@ describe('normalizeHistoryEvents', () => {
         releaseId: 'r5WVF9hmL',
         timestamp: '2026-12-01T20:40:00Z',
         author: MAYA,
+        hasChanges: false,
         contributors: [MAYA],
       },
       {
@@ -211,12 +217,14 @@ describe('normalizeHistoryEvents', () => {
         releaseId: 'r5WVF9hmL',
         timestamp: '2026-12-01T20:35:08Z',
         author: MAYA,
+        hasChanges: false,
       },
       {
         id: 'published:evt_publish_1',
         action: 'published',
         timestamp: '2026-12-01T19:50:06Z',
         author: MAYA,
+        hasChanges: true,
       },
     ])
   })
@@ -472,6 +480,7 @@ describe('normalizeHistoryEvents', () => {
         state: 'draft',
         timestamp: '2026-12-03T02:38:00Z',
         author: MAYA,
+        hasChanges: false,
         contributors: [MAYA],
       },
       {
@@ -480,6 +489,7 @@ describe('normalizeHistoryEvents', () => {
         state: 'draft',
         timestamp: '2026-12-03T02:36:55Z',
         author: MAYA,
+        hasChanges: false,
       },
     ])
 
@@ -542,6 +552,7 @@ describe('normalizeHistoryEvents', () => {
         state: 'published',
         timestamp: '2026-12-03T03:04:00Z',
         author: MAYA,
+        hasChanges: false,
       },
     ])
 
@@ -581,6 +592,7 @@ describe('normalizeHistoryEvents', () => {
         releaseId: 'r5WVF9hmL',
         timestamp: '2026-12-01T20:36:00Z',
         author: MAYA,
+        hasChanges: false,
         contributors: [MAYA],
       },
       {
@@ -590,7 +602,102 @@ describe('normalizeHistoryEvents', () => {
         releaseId: 'r5WVF9hmL',
         timestamp: '2026-12-01T20:35:08Z',
         author: MAYA,
+        hasChanges: false,
       },
+    ])
+  })
+
+  it('sets hasChanges only on closed milestones with version lifecycle bounds and preserves it across stream merges', () => {
+    const timeline = normalizeDocumentHistoryTimeline(
+      {
+        'book-1': [
+          {
+            type: 'deleteDocumentGroup',
+            author: MAYA.id,
+            timestamp: '2026-12-01T21:00:00Z',
+            documentId: 'book-1',
+          },
+          {
+            type: 'unpublishDocument',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:30:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'unpub-1',
+          },
+          {
+            type: 'publishDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:00:00Z',
+            documentId: 'book-1',
+            revisionId: 'pub-no-rev',
+            versionId: 'drafts.book-1',
+            publishCause: 'document.publish',
+          },
+          {
+            type: 'publishDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T19:50:00Z',
+            documentId: 'book-1',
+            revisionId: 'pub-merged',
+            versionId: 'drafts.book-1',
+            versionRevisionId: '',
+            publishCause: 'document.publish',
+          },
+        ],
+        'drafts.book-1': [
+          {
+            type: 'deleteDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:20:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'disc-with-rev',
+          },
+          {
+            type: 'deleteDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T20:10:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: '',
+          },
+          {
+            type: 'publishDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T19:50:00Z',
+            documentId: 'book-1',
+            revisionId: 'pub-merged',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'c486',
+            publishCause: 'document.publish',
+          },
+          {
+            type: 'createDocumentVersion',
+            author: MAYA.id,
+            timestamp: '2026-12-01T19:40:00Z',
+            documentId: 'book-1',
+            versionId: 'drafts.book-1',
+            versionRevisionId: 'create-1',
+          },
+        ],
+      },
+      AUTHORS,
+      {
+        mode: 'drafts',
+        publishedId: 'book-1',
+        draftId: 'drafts.book-1',
+      },
+    )
+
+    expect(timeline.map((e) => ({id: e.id, action: e.action, hasChanges: e.hasChanges}))).toEqual([
+      {id: 'deleted:2026-12-01T21:00:00Z', action: 'deleted', hasChanges: false},
+      {id: 'unpublished:unpub-1:2026-12-01T20:30:00Z', action: 'unpublished', hasChanges: false},
+      {id: 'discarded:draft:disc-with-rev', action: 'discarded', hasChanges: true},
+      {id: 'discarded:draft:2026-12-01T20:10:00Z', action: 'discarded', hasChanges: false},
+      {id: 'published:pub-no-rev', action: 'published', hasChanges: false},
+      {id: 'published:pub-merged', action: 'published', hasChanges: true},
+      {id: 'created:draft:create-1', action: 'created', hasChanges: false},
     ])
   })
 
