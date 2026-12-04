@@ -9,7 +9,11 @@ import {merge, Observable, ReplaySubject, share, Subject} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
-import {type DocumentChangeEvent, observeDocumentChanges} from './documentChangeSource'
+import {
+  acquireDocumentChangeSource,
+  type DocumentChangeEvent,
+  type DocumentChangeSource,
+} from './documentChangeSource'
 import {createSharedListener} from './sharedListener'
 
 vi.mock('./sharedListener', () => ({
@@ -40,6 +44,7 @@ function createMutationEvent(
 
 describe('documentChangeSource', () => {
   let instance: SanityInstance
+  let changeSource: DocumentChangeSource
   let rawEvents$: Subject<ListenEvent<SanityDocument>>
   let welcome$: ReplaySubject<WelcomeEvent>
   let disposeSpy: ReturnType<typeof vi.fn<() => void>>
@@ -61,15 +66,17 @@ describe('documentChangeSource', () => {
     })
 
     instance = createSanityInstance({projectId: 'proj-1', dataset: 'production'})
+    changeSource = acquireDocumentChangeSource(instance)
   })
 
   afterEach(() => {
+    changeSource.release()
     instance.dispose()
   })
 
   it('normalizes initial welcome to connected, subsequent welcomes and resets to resync, and drops welcomeback/reconnect', () => {
     const received: DocumentChangeEvent[] = []
-    const sub = observeDocumentChanges(instance, {}).subscribe((e) => received.push(e))
+    const sub = changeSource.observe().subscribe((e) => received.push(e))
 
     welcome$.next({type: 'welcome', listenerName: 'l-1'})
     rawEvents$.next({type: 'reconnect'} as ReconnectEvent)
@@ -102,10 +109,10 @@ describe('documentChangeSource', () => {
     const firstEvents: DocumentChangeEvent[] = []
     const secondEvents: DocumentChangeEvent[] = []
 
-    const sub1 = observeDocumentChanges(instance, {}).subscribe((e) => firstEvents.push(e))
+    const sub1 = changeSource.observe().subscribe((e) => firstEvents.push(e))
     welcome$.next({type: 'welcome', listenerName: 'l-1'})
 
-    const sub2 = observeDocumentChanges(instance, {}).subscribe((e) => secondEvents.push(e))
+    const sub2 = changeSource.observe().subscribe((e) => secondEvents.push(e))
 
     expect(firstEvents).toEqual([{type: 'connected'}])
     expect(secondEvents).toEqual([{type: 'connected'}])
@@ -122,9 +129,7 @@ describe('documentChangeSource', () => {
 
   it('filters mutations by documentIds while always forwarding lifecycle events', () => {
     const received: DocumentChangeEvent[] = []
-    const sub = observeDocumentChanges(instance, {
-      documentIds: ['drafts.doc-a', 'doc-a'],
-    }).subscribe((e) => received.push(e))
+    const sub = changeSource.observe(['drafts.doc-a', 'doc-a']).subscribe((e) => received.push(e))
 
     welcome$.next({type: 'welcome', listenerName: 'l-1'})
     rawEvents$.next(createMutationEvent({documentId: 'drafts.doc-b', transactionId: 'tx-other'}))
@@ -140,17 +145,31 @@ describe('documentChangeSource', () => {
     sub.unsubscribe()
   })
 
-  it('shares a single listener per resource and disposes it with the instance', () => {
-    const sub1 = observeDocumentChanges(instance, {documentIds: ['doc-a']}).subscribe()
-    const sub2 = observeDocumentChanges(instance, {documentIds: ['doc-b']}).subscribe()
+  it('shares a single listener across leases and disposes only when the last lease is released', () => {
+    const secondInstance = createSanityInstance({projectId: 'proj-1', dataset: 'production'})
+    const secondLease = acquireDocumentChangeSource(secondInstance)
 
     expect(createSharedListener).toHaveBeenCalledTimes(1)
+
+    const sub1 = changeSource.observe(['doc-a']).subscribe()
+    const sub2 = secondLease.observe(['doc-b']).subscribe()
+
+    // Disposing the creator instance while a lease is still held must not dispose the listener
+    instance.dispose()
+    expect(disposeSpy).not.toHaveBeenCalled()
+
+    // Releasing one lease (even repeatedly) leaves the listener open for remaining leases
+    changeSource.release()
+    changeSource.release()
+    expect(disposeSpy).not.toHaveBeenCalled()
 
     sub1.unsubscribe()
     sub2.unsubscribe()
     expect(disposeSpy).not.toHaveBeenCalled()
 
-    instance.dispose()
+    secondLease.release()
     expect(disposeSpy).toHaveBeenCalledTimes(1)
+
+    secondInstance.dispose()
   })
 })

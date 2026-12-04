@@ -3,8 +3,8 @@ import {type Mutation} from '@sanity/types'
 import {filter, map, type Observable, scan} from 'rxjs'
 
 import {type DocumentResource} from '../config/sanityConfig'
-import {bindActionByResource, type BoundResourceKey} from '../store/createActionBinder'
-import {defineStore} from '../store/defineStore'
+import {createResourceKey} from '../store/createActionBinder'
+import {type SanityInstance} from '../store/createSanityInstance'
 import {createSharedListener, type SharedListener} from './sharedListener'
 
 /**
@@ -46,21 +46,28 @@ export type DocumentChangeEvent =
   | DocumentMutationChangeEvent
 
 /**
- * Options for observing document changes within a resource.
+ * A leased handle to the shared per-resource document change source.
  *
  * @internal
  */
-export interface ObserveDocumentChangesOptions {
-  resource?: DocumentResource
+export interface DocumentChangeSource {
   /**
-   * Optional set of document IDs to restrict emitted `mutation` events to.
-   * Lifecycle events (`connected`, `resync`) are always forwarded.
+   * Observes normalized document change and lifecycle events for this resource.
+   *
+   * @param documentIds - Optional set of document IDs to restrict emitted `mutation` events to.
+   *   Lifecycle events (`connected`, `resync`) are always forwarded.
    */
-  documentIds?: Iterable<string>
+  observe: (documentIds?: Iterable<string>) => Observable<DocumentChangeEvent>
+  /**
+   * Releases this store's lease on the shared listener. When the last lease for
+   * the resource is released, the underlying listener is disposed.
+   */
+  release: () => void
 }
 
-interface DocumentChangeSourceState {
+interface SharedChangeSourceEntry {
   sharedListener: SharedListener
+  refCount: number
 }
 
 interface NormalizationState {
@@ -68,16 +75,7 @@ interface NormalizationState {
   emitted?: DocumentChangeEvent
 }
 
-const documentChangeSourceStore = defineStore<DocumentChangeSourceState, BoundResourceKey>({
-  name: 'DocumentChangeSource',
-  getInitialState: (instance, {resource}) => ({
-    sharedListener: createSharedListener(instance, resource),
-  }),
-  initialize: (context) => {
-    const {sharedListener} = context.state.get()
-    return () => sharedListener.dispose()
-  },
-})
+const changeSourceRegistry = new Map<string, SharedChangeSourceEntry>()
 
 function toDocumentMutationEvent(
   event: MutationEvent<SanityDocument>,
@@ -136,16 +134,48 @@ function normalizeDocumentChangeEvents(
 }
 
 /**
- * Observes normalized document change and lifecycle events for a resource.
+ * Acquires a reference-counted lease on the shared per-resource document change
+ * source.
  *
- * Backed by a single shared Content Lake listener per `(instance, resource)`, so
- * independent stores (such as `documentStore`, `historyStore`, and future
- * multi-document hooks) share one connection without coupling to one another.
+ * Backed by a single shared Content Lake listener per resource so independent
+ * stores (such as `documentStore`, `historyStore`, and future multi-document
+ * hooks) share one connection without coupling to one another.
+ *
+ * Consumers should acquire a lease in their store `initialize` and call
+ * `release()` in its cleanup so the listener stays open for the lifetime of
+ * every owning store rather than a single `SanityInstance`.
  *
  * @internal
  */
-export const observeDocumentChanges = bindActionByResource(
-  documentChangeSourceStore,
-  ({state}, options: ObserveDocumentChangesOptions): Observable<DocumentChangeEvent> =>
-    normalizeDocumentChangeEvents(state.get().sharedListener.events, options.documentIds),
-)
+export function acquireDocumentChangeSource(
+  instance: SanityInstance,
+  resource?: DocumentResource,
+): DocumentChangeSource {
+  const key = createResourceKey(instance, resource)
+  let entry = changeSourceRegistry.get(key.name)
+  if (!entry) {
+    entry = {
+      sharedListener: createSharedListener(instance, key.resource),
+      refCount: 0,
+    }
+    changeSourceRegistry.set(key.name, entry)
+  }
+  entry.refCount += 1
+
+  const leasedEntry = entry
+  let released = false
+
+  return {
+    observe: (documentIds?: Iterable<string>) =>
+      normalizeDocumentChangeEvents(leasedEntry.sharedListener.events, documentIds),
+    release: () => {
+      if (released) return
+      released = true
+      leasedEntry.refCount -= 1
+      if (leasedEntry.refCount === 0 && changeSourceRegistry.get(key.name) === leasedEntry) {
+        changeSourceRegistry.delete(key.name)
+        leasedEntry.sharedListener.dispose()
+      }
+    },
+  }
+}
