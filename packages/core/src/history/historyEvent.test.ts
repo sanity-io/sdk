@@ -175,10 +175,10 @@ describe('historyEvent', () => {
         ...('state' in e ? {state: e.state} : {}),
       })),
     ).toEqual([
-      {id: 'edit-2', action: 'edited', state: 'draft'},
-      {id: '041c', action: 'created', state: 'draft'},
-      {id: 'evt_publish_1', action: 'published'},
-      {id: '7b3f', action: 'created', state: 'draft'},
+      {id: 'edited:draft:edit-1', action: 'edited', state: 'draft'},
+      {id: 'created:draft:041c', action: 'created', state: 'draft'},
+      {id: 'published:evt_publish_1', action: 'published'},
+      {id: 'created:draft:7b3f', action: 'created', state: 'draft'},
     ])
 
     // Hydrate open edited event (events[0]) — resolves immediately from preloaded open transactions
@@ -287,7 +287,7 @@ describe('historyEvent', () => {
     })
     expect(releaseEvents).toHaveLength(1)
     expect(releaseEvents[0]).toMatchObject({
-      id: 'rel-clone',
+      id: 'created:version:rel-clone',
       action: 'created',
       state: 'version',
       releaseId: 'r5WVF9hmL',
@@ -436,7 +436,10 @@ describe('historyEvent', () => {
     const historySource = getDocumentHistoryState(instance, BOOK)
     const unsubHistory = historySource.subscribe()
     await vi.waitFor(() => {
-      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['edit-1', '041c'])
+      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual([
+        'edited:draft:edit-1',
+        'created:draft:041c',
+      ])
     })
 
     const initialEdit = historySource.getCurrent()![0]!
@@ -459,7 +462,7 @@ describe('historyEvent', () => {
 
     await vi.waitFor(() => {
       expect(historySource.getCurrent()?.[0]).toMatchObject({
-        id: 'edit-2',
+        id: 'edited:draft:edit-1',
         action: 'edited',
         state: 'draft',
         timestamp: '2026-12-01T20:34:16Z',
@@ -567,7 +570,11 @@ describe('historyEvent', () => {
       documentType: 'book',
     })
     expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({id: 'vpub-3', action: 'edited', state: 'published'})
+    expect(events[0]).toMatchObject({
+      id: 'edited:published:vpub-2',
+      action: 'edited',
+      state: 'published',
+    })
     expect('releaseId' in events[0]! ? events[0].releaseId : undefined).toBeUndefined()
 
     vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(
@@ -654,7 +661,10 @@ describe('historyEvent', () => {
     const historySource = getDocumentHistoryState(instance, BOOK)
     const unsubHistory = historySource.subscribe()
     await vi.waitFor(() => {
-      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual(['edit-1', '041c'])
+      expect(historySource.getCurrent()?.map((e) => e.id)).toEqual([
+        'edited:draft:edit-1',
+        'created:draft:041c',
+      ])
     })
 
     // Subscribe two consumers to the initial preloaded open edit event BEFORE the live mutation
@@ -668,6 +678,7 @@ describe('historyEvent', () => {
     const beforeSnap = detailSource.getCurrent()
     expect(beforeSnap.status).toBe('success')
     if (beforeSnap.status === 'success') {
+      expect(beforeSnap.data.changes[0]?.id).toBe('drafts.book-1:edit-1')
       expect(beforeSnap.data.changes[0]?.effects).toHaveLength(1)
     }
 
@@ -698,6 +709,7 @@ describe('historyEvent', () => {
     expect(afterSnap.status).toBe('success')
     if (afterSnap.status === 'success') {
       expect(afterSnap.data.timestamp).toBe('2026-12-01T20:34:16Z')
+      expect(afterSnap.data.changes[0]?.id).toBe('drafts.book-1:edit-1')
       expect(afterSnap.data.changes[0]?.effects).toHaveLength(2)
     }
 

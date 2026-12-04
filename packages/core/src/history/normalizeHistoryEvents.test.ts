@@ -691,13 +691,13 @@ describe('normalizeHistoryEvents', () => {
     )
 
     expect(timeline.map((e) => ({id: e.id, action: e.action, hasChanges: e.hasChanges}))).toEqual([
-      {id: 'deleted-2026-12-01T21:00:00Z', action: 'deleted', hasChanges: false},
-      {id: 'unpublish-unpub-1', action: 'unpublished', hasChanges: false},
-      {id: 'disc-with-rev', action: 'discarded', hasChanges: true},
-      {id: 'discarded:2026-12-01T20:10:00Z', action: 'discarded', hasChanges: false},
-      {id: 'pub-no-rev', action: 'published', hasChanges: false},
-      {id: 'pub-merged', action: 'published', hasChanges: true},
-      {id: 'create-1', action: 'created', hasChanges: false},
+      {id: 'deleted:2026-12-01T21:00:00Z', action: 'deleted', hasChanges: false},
+      {id: 'unpublished:unpub-1:2026-12-01T20:30:00Z', action: 'unpublished', hasChanges: false},
+      {id: 'discarded:draft:disc-with-rev', action: 'discarded', hasChanges: true},
+      {id: 'discarded:draft:2026-12-01T20:10:00Z', action: 'discarded', hasChanges: false},
+      {id: 'published:pub-no-rev', action: 'published', hasChanges: false},
+      {id: 'published:pub-merged', action: 'published', hasChanges: true},
+      {id: 'created:draft:create-1', action: 'created', hasChanges: false},
     ])
   })
 

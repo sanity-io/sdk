@@ -134,7 +134,7 @@ export interface DocumentHistoryEffect {
  * @internal
  */
 export interface DocumentHistoryChange {
-  /** Deterministic identifier for UI keys (`<targetDocumentId>:<latestTransactionId>`). */
+  /** Deterministic identifier for UI keys (`<targetDocumentId>:<firstTransactionId>`). */
   id: string
   /** Action represented by this grouped change. */
   action: DocumentHistoryChangeAction

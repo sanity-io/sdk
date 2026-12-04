@@ -34,7 +34,7 @@ export function isCloneCreateEffect(effect: MendozaEffectPair): boolean {
 }
 
 interface EditBurst {
-  latestTxId: string
+  firstTxId: string
   latestTimestamp: string
   authorIds: string[]
   effects: DocumentHistoryEffect[]
@@ -60,7 +60,7 @@ function flushEditBurst(
 ): void {
   if (!burst) return
   changes.push({
-    id: `${targetDocumentId}:${burst.latestTxId}`,
+    id: `${targetDocumentId}:${burst.firstTxId}`,
     action: 'edited',
     timestamp: burst.latestTimestamp,
     authors: burst.authorIds.map((id) => toResolvedAuthor(id, authors)),
@@ -78,7 +78,6 @@ function appendToEditBurst(
 ): EditBurst {
   const historyEffect = toHistoryEffect(tx, effect)
   if (current && isWithinMergeWindow(current.latestTimestamp, tx.timestamp)) {
-    current.latestTxId = tx.id
     current.latestTimestamp = tx.timestamp
     if (tx.author && !current.authorIds.includes(tx.author)) {
       current.authorIds.push(tx.author)
@@ -89,7 +88,7 @@ function appendToEditBurst(
 
   flushEditBurst(current, targetDocumentId, authors, changes)
   return {
-    latestTxId: tx.id,
+    firstTxId: tx.id,
     latestTimestamp: tx.timestamp,
     authorIds: tx.author ? [tx.author] : [],
     effects: [historyEffect],

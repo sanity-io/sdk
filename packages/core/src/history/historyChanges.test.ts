@@ -101,7 +101,7 @@ describe('historyChanges', () => {
 
       expect(changes).toEqual([
         {
-          id: 'drafts.book-1:tx-edit-2',
+          id: 'drafts.book-1:tx-edit-1',
           action: 'edited',
           timestamp: '2026-12-01T20:34:16.313728Z',
           authors: [MAYA],
@@ -157,7 +157,7 @@ describe('historyChanges', () => {
 
       expect(changes).toHaveLength(2)
       expect(changes[0]).toMatchObject({
-        id: 'drafts.book-1:tx-edit-2',
+        id: 'drafts.book-1:tx-edit-1',
         action: 'edited',
         timestamp: '2026-12-01T19:41:18.591094Z',
         authors: [MAYA, SAM],
