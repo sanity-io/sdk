@@ -667,6 +667,59 @@ it('closes the listener connection once no document is subscribed, and reopens i
   }
 })
 
+it('keeps receiving live updates for remaining instances after the creator instance is disposed', async () => {
+  const actual = await vi.importActual<typeof import('./sharedListener')>('./sharedListener')
+  vi.mocked(createSharedListener).mockImplementationOnce(actual.createSharedListener)
+  const connection = new Subject<ListenEvent<SanityDocument>>()
+  Object.assign(client, {listen: vi.fn(() => connection)})
+
+  const creatorInstance = createSanityInstance({projectId: 'p', dataset: 'multi-instance-listener'})
+  const remainingInstance = createSanityInstance({
+    projectId: 'p',
+    dataset: 'multi-instance-listener',
+  })
+  const doc = createDocumentHandle({documentId: 'existing-doc', documentType: 'book'})
+  const creatorState = getDocumentState<TestDocument>(creatorInstance, doc)
+  const remainingState = getDocumentState<TestDocument>(remainingInstance, doc)
+
+  const unsubscribeCreator = creatorState.subscribe()
+  const unsubscribeRemaining = remainingState.subscribe()
+
+  try {
+    await vi.waitFor(() => expect(connection.observed).toBe(true))
+    connection.next({type: 'welcome', listenerName: 'l1'} as ListenEvent<SanityDocument>)
+    await vi.waitFor(() => expect(remainingState.getCurrent()?.title).toBe('existing doc'))
+
+    unsubscribeCreator()
+    creatorInstance.dispose()
+
+    expect(connection.observed).toBe(true)
+
+    const draftId = getDraftId(DocumentId('existing-doc'))
+    connection.next({
+      type: 'mutation',
+      documentId: draftId,
+      eventId: 'ev-after-dispose',
+      identity: 'other-user',
+      mutations: [{patch: {id: draftId, set: {title: 'updated'}}}],
+      timestamp: '2025-02-06T06:44:00.000Z',
+      transactionId: 'tx-after-dispose',
+      transition: 'update',
+      visibility: 'query',
+      effects: {apply: [], revert: []},
+      previousRev: 'initial-rev',
+      resultRev: 'tx-after-dispose',
+      transactionTotalEvents: 1,
+      transactionCurrentEvent: 1,
+    })
+
+    await vi.waitFor(() => expect(remainingState.getCurrent()?.title).toBe('updated'))
+  } finally {
+    unsubscribeRemaining()
+    remainingInstance.dispose()
+  }
+})
+
 it.each([
   ['ChannelError', () => new ChannelError('Listener channel error', {})],
   ['MessageError', () => new MessageError('Unexpected error', {})],

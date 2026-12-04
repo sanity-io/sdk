@@ -522,6 +522,27 @@ describe('presenceStore', () => {
       unsubscribe()
     })
 
+    it('uses the published id for canvas resources even when liveEdit is omitted', async () => {
+      const canvasResource = {canvasId: 'canvas-doc-presence'}
+      const source = getDocumentPresence(instance, {
+        resource: canvasResource,
+        documentId: 'canvas-doc-1',
+        excludeVersions: true,
+      })
+      const unsubscribe = source.subscribe(() => {})
+      await firstValueFrom(of(null).pipe(delay(10)))
+
+      await peerAt('peer-a', [{documentId: 'canvas-doc-1', path: ['title']}])
+      await peerAt('peer-b', [{documentId: 'drafts.canvas-doc-1', path: ['title']}])
+
+      const presence = source.getCurrent()
+      expect(presence).toHaveLength(1)
+      expect(presence[0].documentId).toBe('canvas-doc-1')
+      expect(presence[0].sessionId).toBe('peer-a')
+
+      unsubscribe()
+    })
+
     it('narrows to a field subtree, including the field itself', async () => {
       const source = getDocumentPresence(instance, {documentId: 'movie-1', path: ['body']})
       const unsubscribe = source.subscribe(() => {})
@@ -859,6 +880,23 @@ describe('presenceStore', () => {
         reportPresence(instance, {locations: [{documentId: 'movie-1', liveEdit: true}]})
         await flush()
         expect(stateCalls().at(-1)!.locations[0].documentId).toBe('movie-1')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('reports the published id for canvas resources even when liveEdit is omitted', async () => {
+      vi.useFakeTimers()
+      try {
+        const canvasResource = {canvasId: 'canvas-report-presence'}
+        getPresence(instance, {resource: canvasResource}).subscribe()
+
+        reportPresence(instance, {
+          resource: canvasResource,
+          locations: [{documentId: 'canvas-doc-1'}],
+        })
+        await flush()
+        expect(stateCalls().at(-1)!.locations[0].documentId).toBe('canvas-doc-1')
       } finally {
         vi.useRealTimers()
       }

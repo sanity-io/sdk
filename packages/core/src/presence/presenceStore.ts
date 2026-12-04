@@ -27,7 +27,7 @@ import {
   isDatasetResource,
   isMediaLibraryResource,
 } from '../config/sanityConfig'
-import {getEditingDocumentId} from '../document/util'
+import {getTargetDocumentId} from '../document/getTargetDocumentId'
 import {bindActionByResource, type BoundResourceKey} from '../store/createActionBinder'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {
@@ -97,6 +97,7 @@ type PresenceSession = {
 }
 
 type PresenceStoreState = {
+  resource: DocumentResource
   locations: Map<string, PresenceSession>
   users: Record<string, SanityUser | undefined>
   organizationId?: string
@@ -114,7 +115,11 @@ type PresenceStoreState = {
   localLocations?: WirePresenceLocation[]
 }
 
-const getInitialState = (): PresenceStoreState => ({
+const getInitialState = (
+  _instance: SanityInstance,
+  {resource}: BoundResourceKey,
+): PresenceStoreState => ({
+  resource,
   locations: new Map<string, PresenceSession>(),
   users: {},
 })
@@ -506,7 +511,7 @@ function selectDocumentPresence(
   options: DocumentPresenceOptions,
 ): DocumentPresence[] {
   const cacheKey = JSON.stringify([
-    getEditingDocumentId(options),
+    getTargetDocumentId(options, state.resource),
     options.path ?? null,
     options.excludeVersions ?? false,
   ])
@@ -570,7 +575,7 @@ function computeDocumentPresence(
 ): DocumentPresence[] {
   // Resolved before scoping, and identically to the write side, or a query for a
   // document would not match the client reporting it.
-  const target = scopeId(getEditingDocumentId(options), options.excludeVersions)
+  const target = scopeId(getTargetDocumentId(options, state.resource), options.excludeVersions)
 
   return Array.from(state.locations).flatMap(([sessionId, session]) =>
     session.locations
@@ -630,7 +635,7 @@ export function getDocumentPresence(
 const _reportPresence = bindActionByResource(
   presenceStore,
   (
-    {state}: StoreContext<PresenceStoreState, BoundResourceKey>,
+    {state, key}: StoreContext<PresenceStoreState, BoundResourceKey>,
     {locations}: {resource?: DocumentResource; locations: ReportPresenceOptions[]},
   ) => {
     const lastActiveAt = new Date().toISOString()
@@ -638,7 +643,7 @@ const _reportPresence = bindActionByResource(
       type: 'document',
       // The specific document being edited, not the canonical id. Other clients,
       // the Studio included, compare exact ids for field-level presence.
-      documentId: getEditingDocumentId(location),
+      documentId: getTargetDocumentId(location, key.resource),
       path: location.path ?? [],
       lastActiveAt,
       ...(location.selection === undefined ? {} : {selection: location.selection}),
