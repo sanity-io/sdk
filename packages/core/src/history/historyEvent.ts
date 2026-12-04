@@ -35,6 +35,10 @@ interface PreloadedEventRegistry {
   bypassed: Set<string>
   bypassListeners: Map<string, Set<() => void>>
   openSyncListeners: Map<string, Set<OpenSyncListener>>
+  preloadedSources: WeakMap<
+    DocumentHistoryEvent,
+    StateSource<FetcherSnapshot<DocumentHistoryEventDetail>>
+  >
 }
 
 const preloadedRegistryByInstance = new WeakMap<SanityInstance, PreloadedEventRegistry>()
@@ -46,6 +50,7 @@ function getPreloadedRegistry(instance: SanityInstance): PreloadedEventRegistry 
       bypassed: new Set(),
       bypassListeners: new Map(),
       openSyncListeners: new Map(),
+      preloadedSources: new WeakMap(),
     }
     preloadedRegistryByInstance.set(instance, registry)
   }
@@ -390,6 +395,23 @@ function createPreloadedDetailSource(
   return {subscribe, getCurrent, observable}
 }
 
+// Live open-stream syncs mutate the source's snapshot, so every `getState` call for the same event
+// must share one source; otherwise readers see the stale snapshot from `meta.preloaded`.
+function getPreloadedDetailSource(
+  instance: SanityInstance,
+  event: DocumentHistoryEvent,
+  meta: HistoryEventRangeMeta,
+  preloaded: PreloadedHistoryTransactions,
+): StateSource<FetcherSnapshot<DocumentHistoryEventDetail>> {
+  const {preloadedSources} = getPreloadedRegistry(instance)
+  let source = preloadedSources.get(event)
+  if (!source) {
+    source = createPreloadedDetailSource(instance, event, meta, preloaded)
+    preloadedSources.set(event, source)
+  }
+  return source
+}
+
 /**
  * Hydrates any {@link DocumentHistoryEvent} returned by {@link getDocumentHistoryState} (or
  * `useDocumentHistory`) with its grouped `changes` and chronological Mendoza `effects`.
@@ -413,7 +435,7 @@ export const historyEvent: Fetcher<[event: DocumentHistoryEvent], DocumentHistor
       return createEmptyDetailSource(event)
     }
     if (meta.preloaded && !isPreloadedBypassed(instance, event, meta)) {
-      return createPreloadedDetailSource(instance, event, meta, meta.preloaded)
+      return getPreloadedDetailSource(instance, event, meta, meta.preloaded)
     }
     return createRangeDetailSource(instance, event, meta)
   },

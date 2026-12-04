@@ -712,6 +712,7 @@ describe('historyEvent', () => {
       expect(afterSnap.data.changes[0]?.id).toBe('drafts.book-1:edit-1')
       expect(afterSnap.data.changes[0]?.effects).toHaveLength(2)
     }
+    expect(historyEvent.getState(instance, initialEdit).getCurrent()).toBe(afterSnap)
 
     unsubDetailA()
     unsubDetailB()
