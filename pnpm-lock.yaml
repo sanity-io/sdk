@@ -704,8 +704,8 @@ snapshots:
 			"name": "@sanity/sdk-react",
 			"dependencies": {
 				"@module-federation/runtime": {
-					"specifier": "^2.9.4",
-					"version": "2.9.4",
+					"specifier": "^2.9.5",
+					"version": "2.9.5",
 				},
 				"@sanity/client": "catalog:",
 				"@sanity/message-protocol": "catalog:",
@@ -4570,6 +4570,10 @@ snapshots:
 			"integrity": "sha512-4JjaxBlQisDfkCTnMC4BaHphJRnlIYeobBNCgYSQY8xSnh1Y6rFFBHX7gyObDTJk66IrAB765G7xA9VYCcLB/g==",
 		},
 
+		"@module-federation/error-codes@2.9.5": {
+			"integrity": "sha512-DKWEsUUBfC6Ob3KuJ8iiYszFJfuLx3oYYvQlCRNWhViT5qV3FMEvZloNdSh7sb0E1tUFAtFlLhJckbv7uerZIA==",
+		},
+
 		"@module-federation/managers@2.9.4": {
 			"integrity": "sha512-lUrZ0NNloZ29xqafwNah82a/1RgW+RRgpbPGnKaXUptENpGiH9Ky3wqmAGSrQCNtv2o9N+UbzLjGVyT4T+qJpA==",
 			"dependencies": {
@@ -4585,6 +4589,14 @@ snapshots:
 			},
 		},
 
+		"@module-federation/runtime-core@2.9.5": {
+			"integrity": "sha512-q/Wu0nfVWvs98VRhtrkqNQumMcMEQiPgN4HtvJvlqqc1pPXEbfq7QC+jLUtszJcHbx9Vct1j4pIINDJUXC0LRQ==",
+			"dependencies": {
+				"@module-federation/error-codes": "2.9.5",
+				"@module-federation/sdk": "2.9.5",
+			},
+		},
+
 		"@module-federation/runtime@2.9.4": {
 			"integrity": "sha512-iU5CqFNkmNVZHprp/glbaSn46q4/6PhSlMefrrzCBPMpoTd/pul+d+JbzQVHRtLv4w44SoGS+kFe3x9JF1BGog==",
 			"dependencies": {
@@ -4594,8 +4606,21 @@ snapshots:
 			},
 		},
 
+		"@module-federation/runtime@2.9.5": {
+			"integrity": "sha512-TcxsyuwfEJ04ePEFQOliGE6N5pngF6zlGe43MgXoR8/DxLSiaMoFze+tTL4MJT5kNZ8V0WyqOPuirck+JXx8/w==",
+			"dependencies": {
+				"@module-federation/error-codes": "2.9.5",
+				"@module-federation/runtime-core": "2.9.5",
+				"@module-federation/sdk": "2.9.5",
+			},
+		},
+
 		"@module-federation/sdk@2.9.4": {
 			"integrity": "sha512-o7VGOEXtM3ITWrYtFOiaB3y/ssFv6mLs5TBx6QEgwXVzm3URgVgqh1KR1husFa94GTheP4Ei8hq4/B6xMQpT8g==",
+		},
+
+		"@module-federation/sdk@2.9.5": {
+			"integrity": "sha512-tCmUb3uWD6I1NUVlocspj0Skl4WfA4jEUcF2RyybQkUUjRFY9moJaMbN7Y/g0MMivrvuG2zst4qpthP7bHAGpQ==",
 		},
 
 		"@module-federation/third-party-dts-extractor@2.9.4": {
@@ -7425,7 +7450,7 @@ snapshots:
 				},
 			},
 			"dependencies": {
-				"@module-federation/runtime": "2.9.4",
+				"@module-federation/runtime": "2.9.5",
 				"@sanity/client": "8.17.0",
 				"@sanity/message-protocol": "0.24.0",
 				"@sanity/sdk": "3.18.0",
