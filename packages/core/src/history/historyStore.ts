@@ -943,25 +943,31 @@ function observeHistoryEntry(
 
     const initialLoad$ = initialLoaded
       ? EMPTY
-      : clients$.pipe(
-          first(),
-          switchMap((client) =>
-            fetchHistoryBatch(client, instance, key.resource, request, {
-              probeRelease: request.mode === 'release',
-            }).pipe(retryRead(credential, onError)),
+      : merge(
+          clients$.pipe(
+            first(),
+            switchMap((client) =>
+              fetchHistoryBatch(client, instance, key.resource, request, {
+                probeRelease: request.mode === 'release',
+              }).pipe(retryRead(credential, onError)),
+            ),
+            tap((batch) => state.set('setInitialHistory', applyInitialBatch(entryKey, batch))),
           ),
-          tap((batch) => {
-            state.set('setInitialHistory', applyInitialBatch(entryKey, batch))
-            initialLoaded = true
-            flushBufferedEvents(
-              bufferedDuringInitial,
-              request,
-              state.get().entries[entryKey],
-              reloadTriggers$,
-              tailTriggers$,
-            )
-            bufferedDuringInitial.length = 0
-          }),
+          // After a failed load, `refetchDocumentHistory` writes the first batch instead.
+          state.observable.pipe(
+            first((current) => Boolean(current.entries[entryKey]?.content)),
+            tap(() => {
+              initialLoaded = true
+              flushBufferedEvents(
+                bufferedDuringInitial,
+                request,
+                state.get().entries[entryKey],
+                reloadTriggers$,
+                tailTriggers$,
+              )
+              bufferedDuringInitial.length = 0
+            }),
+          ),
         )
 
     const reloads$ = reloadTriggers$.pipe(

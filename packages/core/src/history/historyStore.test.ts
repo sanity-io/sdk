@@ -1393,6 +1393,12 @@ describe('historyStore', () => {
     await refetchDocumentHistory(instance, BOOK)
     expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
     expect(source.getCurrent()?.map((e) => e.id)).toEqual(['created:published:rev-1'])
+
+    changes$.next({type: 'connected'})
+    changes$.next({type: 'connected'})
+    await vi.waitFor(() => {
+      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
+    })
     unsub()
   })
 })
