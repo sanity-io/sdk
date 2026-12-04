@@ -7,6 +7,7 @@ export default defineConfig(() => {
       lib: {
         entry: {
           'index': './src/_exports/index.ts',
+          '_internal': './src/_exports/_internal.ts',
           'dashboard': './src/_exports/dashboard.ts',
           'dashboard-internal': './src/_exports/dashboard-internal.ts',
         },
