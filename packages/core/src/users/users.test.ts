@@ -10,7 +10,11 @@ import {createSanityInstance, type SanityInstance} from '../store/createSanityIn
 import {type StateSource} from '../store/createStateSourceAction'
 import {type SanityUser} from './types'
 import {users} from './users'
-import {DISALLOWED_USER_ID_TTL_MS, MAX_CONCURRENT_USER_ID_CHUNKS} from './usersConstants'
+import {
+  DISALLOWED_USER_ID_TTL_MS,
+  MAX_CONCURRENT_USER_ID_CHUNKS,
+  RESOLVED_USER_CACHE_TTL_MS,
+} from './usersConstants'
 
 vi.mock('../client/clientStore')
 
@@ -662,5 +666,91 @@ describe('users with userIds', () => {
     request.mockReturnValueOnce(throwError(() => networkError))
 
     await expect(users.resolveState(instance, {userIds: ['p2']})).rejects.toBe(networkError)
+  })
+
+  it('reuses cached individual users for subset userIds reads until TTL expires or auth changes', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+
+    request.mockReturnValueOnce(of([legacyUser('g1'), legacyUser('p1', {sanityUserId: 'g2'})]))
+    await users.resolveState(instance, {userIds: ['g1', 'p1']})
+    expect(request).toHaveBeenCalledTimes(1)
+
+    // Subset read hits the shared per-user cache without a network request
+    const subset = await users.resolveState(instance, {userIds: ['p1']})
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(subset[0]?.data.map((u) => u.profile.id)).toEqual(['p1'])
+
+    // Credential change clears the per-user cache for new subset keys
+    setAuthToken(instance, 'next-token')
+    request.mockReturnValueOnce(of([legacyUser('g1'), legacyUser('g2')]))
+    const afterAuth = await users.resolveState(instance, {userIds: ['g1', 'g2']})
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(afterAuth[0]?.data.map((u) => u.profile.id)).toEqual(['g1', 'g2'])
+
+    // After TTL expires, a new subset key of already-cached IDs fetches from the network again
+    await vi.advanceTimersByTimeAsync(RESOLVED_USER_CACHE_TTL_MS + 1)
+    request.mockReturnValueOnce(of([legacyUser('g2')]))
+    const afterTtl = await users.resolveState(instance, {userIds: ['g2']})
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(afterTtl[0]?.data.map((u) => u.profile.id)).toEqual(['g2'])
+  })
+
+  it('does not leak an in-flight readUsersByIds response into the next credential cache', async () => {
+    const inflight = new Subject<ReturnType<typeof legacyUser>[]>()
+    request.mockReturnValueOnce(inflight.asObservable())
+
+    const firstRead = users.resolveState(instance, {userIds: ['g1', 'g2']})
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+
+    setAuthToken(instance, 'next-token')
+    inflight.next([legacyUser('g1', {displayName: 'Old Cred'}), legacyUser('g2')])
+    inflight.complete()
+    await firstRead
+
+    request.mockReturnValueOnce(of([legacyUser('g1', {displayName: 'New Cred'})]))
+    const subset = await users.resolveState(instance, {userIds: ['g1']})
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(subset[0]?.data[0]?.profile.displayName).toBe('New Cred')
+  })
+
+  it('does not let an earlier slower response overwrite a fresher overlapping user', async () => {
+    const slow = new Subject<ReturnType<typeof legacyUser>[]>()
+    request
+      .mockReturnValueOnce(slow.asObservable())
+      .mockReturnValueOnce(of([legacyUser('g1', {displayName: 'Fresh Name'})]))
+
+    const slowRead = users.resolveState(instance, {userIds: ['g1', 'g2', 'g3']})
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+
+    await users.resolveState(instance, {userIds: ['g1']})
+    expect(request).toHaveBeenCalledTimes(2)
+
+    slow.next([legacyUser('g1', {displayName: 'Stale Name'}), legacyUser('g2'), legacyUser('g3')])
+    slow.complete()
+    await slowRead
+
+    // A fresh subset key reads from the per-user cache and preserves the fresher g1 profile
+    const subset = await users.resolveState(instance, {userIds: ['g1', 'g2']})
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(subset[0]?.data.map((u) => [u.profile.id, u.profile.displayName])).toEqual([
+      ['g1', 'Fresh Name'],
+      ['g2', 'User g2'],
+    ])
+  })
+
+  it('does not negative-cache IDs from abandoned 403 chunks as nonexistent', async () => {
+    request.mockReturnValueOnce(throwError(() => clientError(403, 'Forbidden')))
+    const abandoned = await users.resolveState(instance, {userIds: ['g1', 'g2']})
+    expect(abandoned).toEqual([{data: [], totalCount: 0, nextCursor: null}])
+    expect(request).toHaveBeenCalledTimes(1)
+
+    // Subsequent subset read for an ID from the abandoned chunk still hits the network
+    request.mockReturnValueOnce(of([legacyUser('g1')]))
+    const recovered = await users.resolveState(instance, {userIds: ['g1']})
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(recovered[0]?.data.map((u) => u.profile.id)).toEqual(['g1'])
   })
 })

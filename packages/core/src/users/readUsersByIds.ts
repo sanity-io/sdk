@@ -9,6 +9,7 @@ import {
   of,
   switchMap,
   take,
+  tap,
   throwError,
   toArray,
 } from 'rxjs'
@@ -25,8 +26,10 @@ import {
   FORBIDDEN_USER_ID_MAX_SPLITS,
   MAX_CONCURRENT_USER_ID_CHUNKS,
   MAX_DISALLOWED_USER_ID_CACHE_ENTRIES,
+  MAX_RESOLVED_USER_CACHE_ENTRIES,
   MAX_USER_IDS_BATCH_SIZE,
   PROJECT_API_VERSION,
+  RESOLVED_USER_CACHE_TTL_MS,
 } from './usersConstants'
 
 const SANITY_USER_ID_RE = /^g[a-zA-Z0-9-]+$/
@@ -103,23 +106,61 @@ function chunkIds(ids: readonly string[], size: number): string[][] {
   return chunks
 }
 
-interface DisallowedCache {
+interface CredentialScopedCache<T> {
   credential: unknown
-  /** Maps `${scopeKey}:${userId}` to the epoch ms when the remembered 403 expires */
-  entries: Map<string, number>
+  /** Maps `${scopeKey}:${userId}` to the cached value */
+  entries: Map<string, T>
 }
 
-const disallowedByInstance = new WeakMap<SanityInstance, DisallowedCache>()
+interface ResolvedUserEntry {
+  user: SanityUser | null
+  fetchedAt: number
+  seq: number
+}
 
-function getDisallowedEntries(instance: SanityInstance): Map<string, number> {
+interface ChunkFetchResult {
+  users: SanityUser[]
+  confirmedIds: readonly string[]
+}
+
+let nextRequestSeq = 0
+
+const disallowedByInstance = new WeakMap<SanityInstance, CredentialScopedCache<number>>()
+const resolvedUsersByInstance = new WeakMap<
+  SanityInstance,
+  CredentialScopedCache<ResolvedUserEntry>
+>()
+
+function getScopedEntries<T>(
+  caches: WeakMap<SanityInstance, CredentialScopedCache<T>>,
+  instance: SanityInstance,
+): Map<string, T> {
   const credential = getClientAuthState(instance).getCurrent()
-  const existing = disallowedByInstance.get(instance)
+  const existing = caches.get(instance)
   if (existing && existing.credential === credential) {
     return existing.entries
   }
-  const entries = new Map<string, number>()
-  disallowedByInstance.set(instance, {credential, entries})
+  const entries = new Map<string, T>()
+  caches.set(instance, {credential, entries})
   return entries
+}
+
+function setBoundedEntry<T>(
+  entries: Map<string, T>,
+  key: string,
+  value: T,
+  maxEntries: number,
+): void {
+  entries.delete(key)
+  if (entries.size >= maxEntries) {
+    const oldest = entries.keys().next().value
+    if (oldest !== undefined) entries.delete(oldest)
+  }
+  entries.set(key, value)
+}
+
+function getUserIdsScopeKey(source: ReturnType<typeof usersByIdsSource>): string {
+  return 'scope' in source ? 'global' : `project:${source.projectId}`
 }
 
 function isDisallowedUserId(entries: Map<string, number>, key: string, now: number): boolean {
@@ -133,18 +174,51 @@ function isDisallowedUserId(entries: Map<string, number>, key: string, now: numb
 }
 
 function rememberDisallowedUserId(entries: Map<string, number>, key: string): void {
-  const now = Date.now()
-  entries.delete(key)
-  if (entries.size >= MAX_DISALLOWED_USER_ID_CACHE_ENTRIES) {
-    const oldest = entries.keys().next().value
-    if (oldest !== undefined) entries.delete(oldest)
+  setBoundedEntry(
+    entries,
+    key,
+    Date.now() + DISALLOWED_USER_ID_TTL_MS,
+    MAX_DISALLOWED_USER_ID_CACHE_ENTRIES,
+  )
+}
+
+function recordResolvedUsers(
+  entries: Map<string, ResolvedUserEntry>,
+  scopeKey: string,
+  confirmedIds: readonly string[],
+  disallowed: Map<string, number>,
+  resolved: readonly SanityUser[],
+  requestSeq: number,
+): void {
+  const fetchedAt = Date.now()
+  const byId = new Map<string, SanityUser>()
+  for (const user of resolved) {
+    byId.set(user.profile.id, user)
   }
-  entries.set(key, now + DISALLOWED_USER_ID_TTL_MS)
+  for (const id of confirmedIds) {
+    const key = `${scopeKey}:${id}`
+    if (isDisallowedUserId(disallowed, key, fetchedAt)) continue
+    const existing = entries.get(key)
+    if (existing && existing.seq > requestSeq) continue
+    setBoundedEntry(
+      entries,
+      key,
+      {user: byId.get(id) ?? null, fetchedAt, seq: requestSeq},
+      MAX_RESOLVED_USER_CACHE_ENTRIES,
+    )
+  }
 }
 
 function extractDisallowedUserId(error: ClientError): string | undefined {
   const message = getClientErrorApiBody(error)?.message ?? error.message
   return DISALLOWED_USER_ID_RE.exec(message)?.[1]
+}
+
+function mergeChunkResults(results: readonly ChunkFetchResult[]): ChunkFetchResult {
+  return {
+    users: results.flatMap((result) => result.users),
+    confirmedIds: results.flatMap((result) => result.confirmedIds),
+  }
 }
 
 function retryRemainingIds(
@@ -153,14 +227,14 @@ function retryRemainingIds(
   recordDisallowed: (id: string) => void,
   retriesLeft: number,
   splitsLeft: number,
-): Observable<SanityUser[]> {
-  if (remaining.length === 0) return of([])
+): Observable<ChunkFetchResult> {
+  if (remaining.length === 0) return of({users: [], confirmedIds: []})
 
   if (retriesLeft > 0) {
     return fetchUsersChunk(client, remaining, recordDisallowed, retriesLeft - 1, splitsLeft)
   }
 
-  if (splitsLeft <= 0) return of([])
+  if (splitsLeft <= 0) return of({users: [], confirmedIds: []})
 
   if (remaining.length === 1) {
     return fetchUsersChunk(client, remaining, recordDisallowed, 0, 0)
@@ -172,7 +246,7 @@ function retryRemainingIds(
   return forkJoin([
     fetchUsersChunk(client, remaining.slice(0, mid), recordDisallowed, nextRetries, nextSplits),
     fetchUsersChunk(client, remaining.slice(mid), recordDisallowed, nextRetries, nextSplits),
-  ]).pipe(map((batches) => batches.flat()))
+  ]).pipe(map(mergeChunkResults))
 }
 
 function recoverChunkError(
@@ -182,13 +256,13 @@ function recoverChunkError(
   recordDisallowed: (id: string) => void,
   retriesLeft: number,
   splitsLeft: number,
-): Observable<SanityUser[]> {
+): Observable<ChunkFetchResult> {
   if (!(error instanceof ClientError)) return throwError(() => error)
-  if (error.statusCode === 404) return of([])
+  if (error.statusCode === 404) return of({users: [], confirmedIds: ids})
   if (error.statusCode !== 403) return throwError(() => error)
 
   const disallowedId = extractDisallowedUserId(error)
-  if (!disallowedId || !ids.includes(disallowedId)) return of([])
+  if (!disallowedId || !ids.includes(disallowedId)) return of({users: [], confirmedIds: []})
 
   recordDisallowed(disallowedId)
   return retryRemainingIds(
@@ -206,7 +280,7 @@ function fetchUsersChunk(
   recordDisallowed: (id: string) => void,
   retriesLeft = FORBIDDEN_USER_ID_LINEAR_RETRIES,
   splitsLeft = FORBIDDEN_USER_ID_MAX_SPLITS,
-): Observable<SanityUser[]> {
+): Observable<ChunkFetchResult> {
   return client.observable
     .request<LegacyUser | LegacyUser[]>({
       method: 'GET',
@@ -215,7 +289,7 @@ function fetchUsersChunk(
     })
     .pipe(
       map((response) => (Array.isArray(response) ? response : response ? [response] : [])),
-      map((items) => items.map(toSanityUser)),
+      map((items) => ({users: items.map(toSanityUser), confirmedIds: ids})),
       catchError((error: unknown) =>
         recoverChunkError(client, ids, error, recordDisallowed, retriesLeft, splitsLeft),
       ),
@@ -244,6 +318,48 @@ export function usersByIdsSource(
 }
 
 /**
+ * Returns a seeded page response from previously resolved individual users when every requested ID
+ * is already cached (or currently remembered as disallowed) for the active scope and credential.
+ */
+export function getCachedUsersByIds(
+  instance: SanityInstance,
+  options: GetUsersOptions & {userIds: string[]},
+): {data: SanityUserResponse[]; dataUpdatedAt: number} | undefined {
+  const source = usersByIdsSource(instance, options)
+  if (source.userIds.length === 0) return undefined
+
+  const scopeKey = getUserIdsScopeKey(source)
+  const disallowed = getScopedEntries(disallowedByInstance, instance)
+  const resolved = getScopedEntries(resolvedUsersByInstance, instance)
+  const now = Date.now()
+  const users: SanityUser[] = []
+  let oldestFetchedAt: number | undefined
+
+  for (const id of source.userIds) {
+    const key = `${scopeKey}:${id}`
+    if (isDisallowedUserId(disallowed, key, now)) continue
+
+    const entry = resolved.get(key)
+    if (!entry) return undefined
+    if (now - entry.fetchedAt >= RESOLVED_USER_CACHE_TTL_MS) {
+      resolved.delete(key)
+      return undefined
+    }
+
+    if (entry.user) users.push(entry.user)
+    oldestFetchedAt =
+      oldestFetchedAt === undefined ? entry.fetchedAt : Math.min(oldestFetchedAt, entry.fetchedAt)
+  }
+
+  if (oldestFetchedAt === undefined) return undefined
+
+  return {
+    data: [{data: users, totalCount: users.length, nextCursor: null}],
+    dataUpdatedAt: oldestFetchedAt,
+  }
+}
+
+/**
  * Resolves a specific list of user IDs through the legacy comma-separated `GET /users/:ids`
  * endpoint, chunking large batches and gracefully omitting unknown, deleted, or inaccessible IDs.
  */
@@ -252,8 +368,10 @@ export function readUsersByIds(
   options: GetUsersOptions & {userIds: string[]},
 ): Observable<SanityUserResponse> {
   const source = usersByIdsSource(instance, options)
-  const disallowed = getDisallowedEntries(instance)
-  const scopeKey = 'scope' in source ? 'global' : `project:${source.projectId}`
+  const disallowed = getScopedEntries(disallowedByInstance, instance)
+  const resolvedEntries = getScopedEntries(resolvedUsersByInstance, instance)
+  const requestSeq = ++nextRequestSeq
+  const scopeKey = getUserIdsScopeKey(source)
   const now = Date.now()
   const allowedIds = source.userIds.filter(
     (id) => !isDisallowedUserId(disallowed, `${scopeKey}:${id}`, now),
@@ -278,13 +396,25 @@ export function readUsersByIds(
       from(chunks).pipe(
         mergeMap(
           (chunk, index) =>
-            fetchUsersChunk(client, chunk, recordDisallowed).pipe(map((users) => ({index, users}))),
+            fetchUsersChunk(client, chunk, recordDisallowed).pipe(
+              map((result) => ({index, ...result})),
+            ),
           MAX_CONCURRENT_USER_ID_CHUNKS,
         ),
         toArray(),
-        map((batches) => batches.sort((a, b) => a.index - b.index).flatMap((batch) => batch.users)),
+        map((batches) => mergeChunkResults(batches.sort((a, b) => a.index - b.index))),
+        tap(({users, confirmedIds}) =>
+          recordResolvedUsers(
+            resolvedEntries,
+            scopeKey,
+            confirmedIds,
+            disallowed,
+            users,
+            requestSeq,
+          ),
+        ),
+        map(({users}) => ({data: users, totalCount: users.length, nextCursor: null})),
       ),
     ),
-    map((data) => ({data, totalCount: data.length, nextCursor: null})),
   )
 }
