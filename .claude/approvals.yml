@@ -1,0 +1,27 @@
+version: 1
+mode: observe
+# Approvals wants double quotes on every purpose, pattern, condition and "!" item; oxfmt would make them single.
+# prettier-ignore
+locals:
+  claude_closes_findings:
+    findings: { resolution: { claude/code_review: ["bot:claude"] } }
+# prettier-ignore
+rules:
+  - purpose: "Review, agent and CI setup: Claude never approves, and a person with write access who isn't an author must"
+    paths: ["**/REVIEW.md", "**/CLAUDE.md", "**/AGENTS.md", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/.cursor/**", ".github/**", ".circleci/**", ".husky/**", ".fallowrc.json", "fallow-baselines/**"]
+    nested: inherit
+    use: ["@claude_closes_findings"]
+    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
+  - purpose: "Every change takes one person who isn't an author, unless Code Review passes, and then Claude approves"
+    paths: ["**"]
+    nested: inherit
+    use: ["@claude_closes_findings"]
+    advisory: [claude/code_review]
+    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
+    override:
+      - { if: "claude/code_review = pass", verdict: { claude: approves, seats: 0 } }
+  - purpose: "A release, where Changesets writes the changelogs or enters prerelease mode, takes one person who isn't an author"
+    paths: ["**/CHANGELOG.md", ".changeset/pre.json"]
+    nested: inherit
+    use: ["@claude_closes_findings"]
+    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
