@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.19.1
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.19.0...sdk-v3.19.1)
+
+_2026-12-04_
+
+### Bug Fixes
+
+- **deps:** Update dependencies: `@sanity/id-utils@2.0.0` ([#1693](https://github.com/sanity-io/sdk/pull/1693)) ([1556a4e](https://github.com/sanity-io/sdk/commit/1556a4e46bec39244faf3d7e94ad5cb256fa7741)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@module-federation/runtime@2.9.5` ([#1695](https://github.com/sanity-io/sdk/pull/1695)) ([0e0ab5c](https://github.com/sanity-io/sdk/commit/0e0ab5cb0420c05a8997c7a754428a71b41e8f87)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sanity/client@8.18.0`, `@sanity/pkg-utils@14.3.4`, `@sanity/types@6.27.0` ([#1668](https://github.com/sanity-io/sdk/pull/1668)) ([426e90d](https://github.com/sanity-io/sdk/commit/426e90de17447ac251f77dc5996981c10b2dcdab)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.21.0` ([#1697](https://github.com/sanity-io/sdk/pull/1697)) ([95dab64](https://github.com/sanity-io/sdk/commit/95dab6443fe311d3032ac60422e6fdbbbd9123ee)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.19.1
+
 ## 3.19.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.18.0...sdk-v3.19.0)
