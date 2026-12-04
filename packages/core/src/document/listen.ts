@@ -16,7 +16,7 @@ import {mergeMap, scan} from 'rxjs/operators'
 
 import {type BoundResourceKey} from '../store/createActionBinder'
 import {type StoreContext} from '../store/defineStore'
-import {type DocumentMutationChangeEvent, observeDocumentChanges} from './documentChangeSource'
+import {type DocumentChangeSource, type DocumentMutationChangeEvent} from './documentChangeSource'
 import {type DocumentStoreState} from './documentStore'
 import {OutOfSyncError} from './outOfSyncError'
 import {processMutations} from './processMutations'
@@ -234,15 +234,13 @@ export function sortListenerEvents(options?: SortListenerEventsOptions) {
 }
 
 export const listen = (
-  {state, instance, key}: StoreContext<DocumentStoreState, BoundResourceKey>,
+  {state}: StoreContext<DocumentStoreState, BoundResourceKey>,
+  changeSource: DocumentChangeSource,
   documentId: string,
 ): Observable<RemoteDocument> => {
   const {fetchDocument} = state.get()
 
-  return observeDocumentChanges(instance, {
-    resource: key.resource,
-    documentIds: [documentId],
-  }).pipe(
+  return changeSource.observe([documentId]).pipe(
     concatMap((e) => {
       // `connected` kicks off the initial fetch and `resync` means a resumed
       // listener could not replay what was missed; both require refetching the

@@ -46,6 +46,7 @@ import {createStateSourceAction, type StateSource} from '../store/createStateSou
 import {defineStore, type StoreContext} from '../store/defineStore'
 import {type ResolveDocument} from '../typegen/resolve'
 import {type DocumentAction} from './actions'
+import {acquireDocumentChangeSource, type DocumentChangeSource} from './documentChangeSource'
 import {
   ACL_RETRY_BASE_DELAY,
   ACL_RETRY_MAX_DELAY,
@@ -160,9 +161,10 @@ export const documentStore = defineStore<DocumentStoreState, BoundResourceKey>({
     events: new Subject(),
   }),
   initialize(context) {
+    const changeSource = acquireDocumentChangeSource(context.instance, context.key.resource)
     const subscriptions = [
       subscribeToQueuedAndApplyNextTransaction(context),
-      subscribeToSubscriptionsAndListenToDocuments(context),
+      subscribeToSubscriptionsAndListenToDocuments(context, changeSource),
       subscribeToAppliedAndSubmitNextTransaction(context),
       subscribeToClientAndFetchDatasetAcl(context),
       subscribeToCurrentUserAndSetIdentity(context),
@@ -170,6 +172,7 @@ export const documentStore = defineStore<DocumentStoreState, BoundResourceKey>({
 
     return () => {
       subscriptions.forEach((subscription) => subscription.unsubscribe())
+      changeSource.release()
     }
   },
 })
@@ -511,6 +514,7 @@ const subscribeToAppliedAndSubmitNextTransaction = ({
 
 const subscribeToSubscriptionsAndListenToDocuments = (
   context: StoreContext<DocumentStoreState, BoundResourceKey>,
+  changeSource: DocumentChangeSource,
 ) => {
   const {state, instance} = context
   const {events} = state.get()
@@ -557,7 +561,7 @@ const subscribeToSubscriptionsAndListenToDocuments = (
         group.pipe(
           switchMap((e) => {
             if (!e.add) return EMPTY
-            return listen(context, e.id).pipe(
+            return listen(context, changeSource, e.id).pipe(
               retryRead(credential, (error) =>
                 state.set('setDocumentError', (prev) => {
                   const documentState = prev.documentStates[e.id]
