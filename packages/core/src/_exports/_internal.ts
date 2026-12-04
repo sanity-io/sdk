@@ -37,6 +37,22 @@ export {getWorkerClient, type WorkerConnection} from '../dashboard/messageBus/wo
 export {reportError} from '../errorReporting/errorReporter'
 export {markSdkError} from '../errorReporting/sdkErrorOrigin'
 export {getBusFavoriteState, resolveBusFavorite, setBusFavorite} from '../favorites/busFavorites'
+export {
+  getDocumentHistoryErrorState,
+  getDocumentHistoryHasMoreState,
+  getDocumentHistoryState,
+  loadMoreDocumentHistory,
+  refetchDocumentHistory,
+  resolveDocumentHistory,
+} from '../history/historyStore'
+export {
+  type DocumentHistoryAction,
+  type DocumentHistoryAuthor,
+  type DocumentHistoryEvent,
+  type DocumentHistoryOptions,
+  type DocumentHistoryState,
+  type ResolveDocumentHistoryOptions,
+} from '../history/types'
 export {PREVIEW_PROJECTION} from '../preview/previewConstants'
 export {transformProjectionToPreview} from '../preview/previewProjectionUtils'
 export {getQueryKey, parseQueryKey} from '../query/queryStore' // only used for memoizing in React, not needed for actual functionality
