@@ -1190,6 +1190,22 @@ export function definePagedFetcher<TParams extends unknown[], TPage extends Curs
 const entryKeyOf = (def: AnyDefinition, instance: SanityInstance, params: unknown[]): string =>
   entryKey(def.name, def.getKey(instance, ...params))
 
+/**
+ * The cache entry a fetcher reads for these params right now, or `undefined` for an object that
+ * {@link defineFetcher} didn't create. A key can depend on more than the params, like the
+ * Dashboard's current organization for a preference.
+ *
+ * @internal
+ */
+export const getFetcherKey = (
+  fetcher: object,
+  instance: SanityInstance,
+  params: unknown[],
+): string | undefined => {
+  const def = fetcherDefinitions.get(fetcher)
+  return def && entryKeyOf(def, instance, params)
+}
+
 /** Records a mutation's optimistic write as a pending change on the entry, shown at once. */
 const addChange = bindActionGlobally(
   cacheStore,
