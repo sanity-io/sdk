@@ -1220,4 +1220,179 @@ describe('historyStore', () => {
       },
     ])
   })
+
+  it('replaces the stored head and cursor when a reload page does not overlap it', async () => {
+    const publish = (revisionId: string, timestamp: string): RawDocumentHistoryEvent => ({
+      type: 'publishDocumentVersion',
+      author: 'p1',
+      timestamp,
+      documentId: 'book-1',
+      revisionId,
+      versionId: 'drafts.book-1',
+      publishCause: 'document.publish',
+    })
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {'book-1': [publish('pub-1', '2026-12-01T10:00:00Z')], 'drafts.book-1': []},
+          'cursor-old',
+        ),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse(
+          {
+            'book-1': [
+              publish('pub-9', '2026-12-01T19:00:00Z'),
+              publish('pub-8', '2026-12-01T18:00:00Z'),
+            ],
+            'drafts.book-1': [],
+          },
+          'cursor-new',
+        ),
+      )
+      .mockReturnValueOnce(emitEventsResponse({'book-1': [], 'drafts.book-1': []}))
+
+    const source = getDocumentHistoryState(instance, BOOK)
+    const unsub = source.subscribe()
+    await vi.waitFor(() => {
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['published:pub-1'])
+    })
+
+    changes$.next({
+      type: 'mutation',
+      documentId: 'book-1',
+      transactionId: 'tx-1',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T19:00:00Z',
+      mutations: [],
+    })
+    await vi.waitFor(() => {
+      expect(source.getCurrent()?.map((e) => e.id)).toEqual(['published:pub-9', 'published:pub-8'])
+    })
+
+    await loadMoreDocumentHistory(instance, BOOK)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenLastCalledWith(expect.anything(), {
+      documentIds: ['book-1', 'drafts.book-1'],
+      limit: 100,
+      nextCursor: 'cursor-new',
+    })
+    unsub()
+  })
+
+  it('ignores draft edits in a release timeline that is built from version events', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
+      emitEventsResponse({
+        'versions.r1.book-1': [
+          {
+            type: 'createDocumentVersion',
+            author: 'p1',
+            timestamp: '2026-12-01T10:00:00Z',
+            documentId: 'book-1',
+            releaseId: 'r1',
+            versionId: 'versions.r1.book-1',
+            versionRevisionId: 'ver-1',
+          },
+        ],
+        'book-1': [],
+        'drafts.book-1': [],
+      }),
+    )
+
+    const source = getDocumentHistoryState(instance, {...BOOK, perspective: {releaseName: 'r1'}})
+    const unsub = source.subscribe()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
+
+    changes$.next({
+      type: 'mutation',
+      documentId: 'drafts.book-1',
+      transactionId: 'tx-draft',
+      transition: 'update',
+      identity: 'p1',
+      timestamp: '2026-12-01T11:00:00Z',
+      mutations: [],
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
+    unsub()
+  })
+
+  it('reloads when the listener reconnects after an error and replays connected', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'createLiveDocument',
+              author: 'p1',
+              timestamp: '2026-12-01T10:00:00Z',
+              documentId: 'book-1',
+              revisionId: 'rev-1',
+            },
+          ],
+          'drafts.book-1': [],
+        }),
+      )
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'updateLiveDocument',
+              author: 'p1',
+              timestamp: '2026-12-01T11:00:00Z',
+              documentId: 'book-1',
+              revisionId: 'rev-2',
+            },
+          ],
+          'drafts.book-1': [],
+        }),
+      )
+
+    const source = getDocumentHistoryState(instance, BOOK)
+    const unsub = source.subscribe()
+    await vi.waitFor(() => {
+      expect(source.getCurrent()).toHaveLength(1)
+    })
+
+    changes$.next({type: 'connected'})
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
+
+    changes$.next({type: 'connected'})
+    await vi.waitFor(() => {
+      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
+    })
+    unsub()
+  })
+
+  it('refetches a failed initial load instead of re-throwing the stored error', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(throwError(() => new Error('boom')))
+      .mockReturnValueOnce(
+        emitEventsResponse({
+          'book-1': [
+            {
+              type: 'createLiveDocument',
+              author: 'p1',
+              timestamp: '2026-12-01T10:00:00Z',
+              documentId: 'book-1',
+              revisionId: 'rev-1',
+            },
+          ],
+          'drafts.book-1': [],
+        }),
+      )
+
+    const source = getDocumentHistoryState(instance, BOOK)
+    const unsub = source.subscribe()
+    await vi.waitFor(() => {
+      expect(() => source.getCurrent()).toThrow('boom')
+    })
+
+    await refetchDocumentHistory(instance, BOOK)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
+    expect(source.getCurrent()?.map((e) => e.id)).toEqual(['created:published:rev-1'])
+    unsub()
+  })
 })

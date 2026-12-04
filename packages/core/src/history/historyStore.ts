@@ -274,11 +274,42 @@ function mergeReloadOpenTransactions(
   return merged
 }
 
+/**
+ * A reload page only covers the newest events. When the stored timeline has events but the page
+ * is truncated and shares none of them, more events arrived than the page holds and the ones in
+ * between are not stored, so `loadMore` (which resumes from the old cursor) could never fill them.
+ */
+function reloadLeavesGap(content: HistoryEntryContent, batch: FetchedHistoryBatch): boolean {
+  const ids = content.paginationDocumentIds
+  // A cursor from a different set of streams (a release probe) says nothing about this timeline.
+  const sameStreams =
+    batch.paginationDocumentIds.length === ids.length &&
+    batch.paginationDocumentIds.every((id) => ids.includes(id))
+  if (!batch.nextCursor || !sameStreams) return false
+
+  const comparable = ids
+    .map((id) => ({
+      stored: content.rawByDocument[id] ?? [],
+      fetched: batch.rawByDocument[id] ?? [],
+    }))
+    .filter(({stored, fetched}) => stored.length > 0 && fetched.length > 0)
+  return (
+    comparable.length > 0 &&
+    comparable.every(
+      ({stored, fetched}) =>
+        mergeRawDocumentEvents(fetched, stored).length === fetched.length + stored.length,
+    )
+  )
+}
+
 function applyReloadBatch(entryKey: string, batch: FetchedHistoryBatch) {
   return (prev: HistoryStoreState): HistoryStoreState => {
     const existing = prev.entries[entryKey]
     if (!existing) return prev
     if (!existing.content) {
+      return applyInitialBatch(entryKey, batch)(prev)
+    }
+    if (reloadLeavesGap(existing.content, batch)) {
       return applyInitialBatch(entryKey, batch)(prev)
     }
 
@@ -667,10 +698,23 @@ function classifyPublishedMutation(
   return {channel: 'reload', trigger: {kind, id: event.transactionId}}
 }
 
+/** A release timeline built from version events never shows edits to the draft. */
+function isIgnoredReleaseDraftUpdate(
+  event: Extract<DocumentChangeEvent, {type: 'mutation'}>,
+  request: EntryRequestMeta,
+  entry: HistoryEntryState | undefined,
+): boolean {
+  if (request.mode !== 'release' || event.documentId !== request.draftId) return false
+  if (event.transition !== 'update' || request.versionId === undefined) return false
+  return (entry?.content?.rawByDocument[request.versionId]?.length ?? 0) > 0
+}
+
 function classifyVersionMutation(
   event: Extract<DocumentChangeEvent, {type: 'mutation'}>,
+  request: EntryRequestMeta,
   entry: HistoryEntryState | undefined,
-): ClassifiedLiveEvent {
+): ClassifiedLiveEvent | undefined {
+  if (isIgnoredReleaseDraftUpdate(event, request, entry)) return undefined
   if (
     event.transition === 'update' &&
     Boolean(entry?.content?.openBaselineByDoc[event.documentId])
@@ -695,7 +739,7 @@ function classifyLiveEvent(
     return classifyPublishedMutation(event, request)
   }
   if (event.documentId === request.draftId || event.documentId === request.versionId) {
-    return classifyVersionMutation(event, entry)
+    return classifyVersionMutation(event, request, entry)
   }
   return undefined
 }
@@ -867,11 +911,20 @@ function observeHistoryEntry(
     const reloadTriggers$ = new Subject<ReloadTrigger>()
     const tailTriggers$ = new Subject<TailTrigger>()
 
+    // Each resubscription after a listener error replays `connected`, so a second one means
+    // mutations may have been missed while the listener was down.
+    let hasConnected = false
     const liveChanges$ = observeDocumentChanges(instance, {
       resource: key.resource,
       documentIds: request.targetDocumentIds,
     }).pipe(
       retryRead(credential, onError),
+      map((event): DocumentChangeEvent => {
+        if (event.type !== 'connected') return event
+        if (hasConnected) return {type: 'resync'}
+        hasConnected = true
+        return event
+      }),
       tap((event) => {
         if (!initialLoaded) {
           if (event.type !== 'connected') {
@@ -1296,15 +1349,49 @@ export function loadMoreDocumentHistory(
   )
 }
 
+function refetchFailedEntry(
+  {state, instance, key}: StoreContext<HistoryStoreState, BoundResourceKey>,
+  failed: HistoryEntryState,
+  request: BoundHistoryRequest,
+): Promise<void> {
+  const entryKey = toHistoryEntryKey(request)
+  return firstValueFrom(
+    getClientState(instance, {
+      apiVersion: HISTORY_API_VERSION,
+      resource: key.resource,
+    }).observable.pipe(
+      first(),
+      switchMap((client) =>
+        fetchHistoryBatch(client, instance, key.resource, failed.request, {
+          probeRelease: failed.request.mode === 'release',
+        }),
+      ),
+    ),
+  )
+    .then((batch) => {
+      state.set('refetchHistory', applyInitialBatch(entryKey, batch))
+    })
+    .catch((error: unknown) => {
+      state.set('setHistoryError', setEntryError(entryKey, error))
+      throw error
+    })
+}
+
 const boundRefetchHistory = bindActionByResource(
   historyStore,
   (
-    {state, instance, key}: StoreContext<HistoryStoreState, BoundResourceKey>,
+    context: StoreContext<HistoryStoreState, BoundResourceKey>,
     request: BoundHistoryRequest,
   ): Promise<void> => {
+    const {state, instance, key} = context
     const loaded = getLoadedHistoryEntry(state, request)
     if (!loaded) {
-      return boundResolveHistory(instance, request).then(() => {})
+      const failed = state.get().entries[toHistoryEntryKey(request)]
+      // A failed initial load never retries on its own, so fetch it again instead of
+      // re-reading the stored error.
+      return failed?.error
+        ? refetchFailedEntry(context, failed, request)
+        : boundResolveHistory(instance, request).then(() => {})
     }
 
     const {entryKey, entry} = loaded
