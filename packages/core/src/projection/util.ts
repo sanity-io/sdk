@@ -6,9 +6,18 @@ import {type ProjectionOptions} from './types'
 export const PROJECTION_TAG = 'projection'
 export const PROJECTION_STATE_CLEAR_DELAY = 1000
 
-export const STABLE_EMPTY_PROJECTION = {
+/** Returned for a projection the store has not fetched yet */
+export const STABLE_PENDING_PROJECTION = {
   data: null,
-  isPending: false,
+  isPending: true,
+}
+
+/**
+ * A value is settled once it has data, or once a fetch found no document for it
+ * (`data: null` with `isPending: false`).
+ */
+export function isProjectionSettled(value: {data: unknown; isPending: boolean}): boolean {
+  return value.data !== null || !value.isPending
 }
 
 export function validateProjection(projection: string): string {

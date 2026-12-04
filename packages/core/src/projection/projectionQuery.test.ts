@@ -87,6 +87,10 @@ describe('processProjectionQuery', () => {
     const processed = processProjectionQuery({
       ids,
       results,
+      documentProjections: {
+        doc1: {[testProjectionHash]: '{title, description}'},
+        doc2: {[testProjectionHash]: '{title, description}'},
+      },
       perspective: 'published',
       documentStatuses: {
         doc1: {
@@ -105,7 +109,8 @@ describe('processProjectionQuery', () => {
       },
       isPending: false,
     })
-    expect(processed['doc2']).toEqual({})
+    // The query asked for doc2 and got no row back: it doesn't exist or isn't readable
+    expect(processed['doc2']).toEqual({[testProjectionHash]: {data: null, isPending: false}})
   })
 
   it('processes query results into projection values', () => {

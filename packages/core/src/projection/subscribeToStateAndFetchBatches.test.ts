@@ -322,4 +322,38 @@ describe('subscribeToStateAndFetchBatches', () => {
 
     subscription.unsubscribe()
   })
+
+  it('marks a document as not found when the batch returns no row for it', async () => {
+    const projectionObservers: Observer<ProjectionQueryResult[] | undefined>[] = []
+    const statusObservers: Observer<{_id: string; _updatedAt: string}[] | undefined>[] = []
+
+    vi.mocked(getQueryState).mockImplementation((_, options) => {
+      const observers = options.perspective === 'raw' ? statusObservers : projectionObservers
+      const observable = new Observable<unknown>((observer) => {
+        observers.push(observer as Observer<ProjectionQueryResult[] | undefined>)
+      })
+      return {getCurrent: () => undefined, observable} as StateSource<
+        ProjectionQueryResult[] | undefined
+      >
+    })
+
+    const subscription = subscribeToStateAndFetchBatches({instance, state, key})
+    const projection = '{title}'
+    const projectionHash = hashString(projection)
+
+    state.set('addSubscription', {
+      documentProjections: {missing: {[projectionHash]: projection}},
+      subscriptions: {missing: {[projectionHash]: {sub1: true}}},
+    })
+
+    await vi.waitFor(() => expect(projectionObservers).toHaveLength(1))
+    expect(state.get().values['missing']?.[projectionHash]).toEqual({data: null, isPending: true})
+
+    projectionObservers[0]!.next([])
+    statusObservers[0]!.next([])
+
+    expect(state.get().values['missing']?.[projectionHash]).toEqual({data: null, isPending: false})
+
+    subscription.unsubscribe()
+  })
 })
