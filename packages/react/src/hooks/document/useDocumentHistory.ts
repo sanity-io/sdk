@@ -104,6 +104,7 @@ function useNormalizedDocumentHistoryOptions(options: UseDocumentHistoryOptions)
   const resources = useContext(ResourcesContext)
   const effectiveContextResource = useEffectiveContextResource()
   const contextPerspective = useContext(PerspectiveContext)
+  const instancePerspective = useSanityInstance().config.perspective
 
   return useMemo(() => {
     try {
@@ -111,10 +112,14 @@ function useNormalizedDocumentHistoryOptions(options: UseDocumentHistoryOptions)
         options,
         resources,
         effectiveContextResource,
-        // Only an ambient release perspective changes which history is read. Core treats an
-        // undefined perspective on a `versions.*` handle as an isolated version/variant lookup,
-        // so a `'drafts'`/`'published'` ambient perspective must not be copied in.
-        isReleaseContextPerspective(contextPerspective) ? contextPerspective : undefined,
+        // Core treats an undefined perspective on a `versions.*` handle as an isolated
+        // version/variant lookup, so a `'drafts'`/`'published'` ambient perspective is only
+        // copied in to override a release the instance was created with, which core would
+        // otherwise fall back to.
+        isReleaseContextPerspective(contextPerspective) ||
+          isReleaseContextPerspective(instancePerspective)
+          ? contextPerspective
+          : undefined,
       ) as DocumentHistoryOptions
       return {normalized, validationError: undefined}
     } catch (error) {
@@ -123,7 +128,7 @@ function useNormalizedDocumentHistoryOptions(options: UseDocumentHistoryOptions)
         validationError: error instanceof Error ? error : new Error(String(error)),
       }
     }
-  }, [options, resources, effectiveContextResource, contextPerspective])
+  }, [options, resources, effectiveContextResource, contextPerspective, instancePerspective])
 }
 
 function useDeferredHistoryOptions(normalized: DocumentHistoryOptions) {

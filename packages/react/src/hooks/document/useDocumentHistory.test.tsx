@@ -390,6 +390,31 @@ describe('useDocumentHistory', () => {
     )
   })
 
+  it('overrides a release perspective the instance was created with', () => {
+    const events = [makeEvent('pub-1')]
+    setupMockSources({getEvents: () => events})
+
+    render(
+      <ResourceProvider
+        projectId="proj-1"
+        dataset="production"
+        perspective={{releaseName: 'rABC'}}
+        fallback={null}
+      >
+        <ResourceProvider perspective="published" fallback={null}>
+          <Suspense fallback={<div>loading</div>}>
+            <HistoryHarness options={{documentId: 'book-1', documentType: 'book'}} />
+          </Suspense>
+        </ResourceProvider>
+      </ResourceProvider>,
+    )
+
+    expect(getDocumentHistoryState).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({perspective: 'drafts'}),
+    )
+  })
+
   it('shows A again, not B, when switching A to B to A while B is still loading', async () => {
     const eventsByDoc = new Map<string, DocumentHistoryEvent[] | undefined>([
       ['book-a', [makeEvent('pub-a')]],
