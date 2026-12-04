@@ -10,7 +10,11 @@ import {createSanityInstance, type SanityInstance} from '../store/createSanityIn
 import {type StateSource} from '../store/createStateSourceAction'
 import {type SanityUser} from './types'
 import {users} from './users'
-import {DISALLOWED_USER_ID_TTL_MS, MAX_CONCURRENT_USER_ID_CHUNKS} from './usersConstants'
+import {
+  DISALLOWED_USER_ID_TTL_MS,
+  MAX_CONCURRENT_USER_ID_CHUNKS,
+  RESOLVED_USER_CACHE_TTL_MS,
+} from './usersConstants'
 
 vi.mock('../client/clientStore')
 
@@ -662,5 +666,35 @@ describe('users with userIds', () => {
     request.mockReturnValueOnce(throwError(() => networkError))
 
     await expect(users.resolveState(instance, {userIds: ['p2']})).rejects.toBe(networkError)
+  })
+
+  it('reuses cached individual users for subset userIds reads until TTL expires or auth changes', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+
+    request.mockReturnValueOnce(of([legacyUser('g1'), legacyUser('p1', {sanityUserId: 'g2'})]))
+    await users.resolveState(instance, {userIds: ['g1', 'p1']})
+    expect(request).toHaveBeenCalledTimes(1)
+
+    // Subset read hits the shared per-user cache without a network request
+    const subset = await users.resolveState(instance, {userIds: ['p1']})
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(subset[0]?.data.map((u) => u.profile.id)).toEqual(['p1'])
+
+    // Credential change clears the per-user cache for new subset keys
+    setAuthToken(instance, 'next-token')
+    request.mockReturnValueOnce(of([legacyUser('g1')]))
+    const afterAuth = await users.resolveState(instance, {userIds: ['g1']})
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(afterAuth[0]?.data.map((u) => u.profile.id)).toEqual(['g1'])
+
+    // After TTL expires, a new subset key fetches from the network again
+    await vi.advanceTimersByTimeAsync(RESOLVED_USER_CACHE_TTL_MS + 1)
+    request.mockReturnValueOnce(of([legacyUser('g1'), legacyUser('g3')]))
+    const afterTtl = await users.resolveState(instance, {userIds: ['g1', 'g3']})
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(afterTtl[0]?.data.map((u) => u.profile.id)).toEqual(['g1', 'g3'])
   })
 })
