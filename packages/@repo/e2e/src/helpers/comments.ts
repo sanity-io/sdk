@@ -18,8 +18,25 @@ const WARM_UP_DOCUMENT_ID = 'e2e-comments-warm-up'
 /** The filter the SDK listens and queries with, minus the variant scoping. */
 const COMMENTS_FILTER = '_type == "sanity.comment" && target.document._ref == $targetRef'
 
-/** How quickly a probe has to answer for the store to count as warm. */
-const DEFAULT_THRESHOLD = 3_000
+/**
+ * How quickly a probe has to answer for the store to count as warm.
+ *
+ * Sized to what the comments spec tolerates, not to how fast a warm store can
+ * be. Its assertions wait 30s, and each probe opens a fresh listener from the
+ * CI runner, so the connection setup alone eats into this. At 3s a store that
+ * answered in 3-5s, which the tests handle fine, could not put three probes in
+ * a row under the bar: the hook ran into its deadline, failed every test in the
+ * describe, and did it again on each retry. Ten seconds is the default expect
+ * timeout, so a store that meets it leaves the spec's 30s assertions plenty of
+ * room while a cold one, whose first answers take minutes, is still held back.
+ */
+const DEFAULT_THRESHOLD = 10_000
+
+/**
+ * How long priming waits for an answer. Priming only has to ask, so it does not
+ * hold dataset setup for as long as a warm-up probe is allowed to take.
+ */
+const PRIME_TIMEOUT = 3_000
 
 /** How long to keep probing before treating the API itself as broken. */
 const DEFAULT_DEADLINE = 5 * 60_000
@@ -117,7 +134,7 @@ export async function primeCommentsApi(): Promise<void> {
   const timer = startTimer(`Priming comments on ${dataset}`)
 
   try {
-    await probe(dataset, DEFAULT_THRESHOLD)
+    await probe(dataset, PRIME_TIMEOUT)
     timer.end()
   } catch (error) {
     timer.fail(toReason(error))

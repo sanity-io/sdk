@@ -296,13 +296,31 @@ test.describe('Portable Text concurrent editing', () => {
     // span. This is the hardest collision class (formatting splits the span
     // another client is typing into); the guarantee is convergence to valid
     // Portable Text, not that every keystroke survives.
+    //
+    // The editor copies the DOM selection into its own on `selectionchange`,
+    // throttled to 100ms. The click above has just used the leading call, so
+    // the select-all only reaches the editor on the trailing call. A toolbar
+    // click that lands first finds a collapsed caret and toggles bold for the
+    // next keystroke only, and the mousedown takes focus away, so the trailing
+    // call then drops the select-all. Nothing is bolded, and on a fast runner
+    // (WebKit runs standalone, without the Dashboard iframe) that happened on
+    // every attempt. Typing is unaffected because `beforeinput` flushes the
+    // pending sync, but a click or an arrow key is not, so each select-all
+    // waits out the throttle like the other specs in this file do.
     await editableA.getByText('The quick brown fox').click()
     await page.keyboard.press('ControlOrMeta+a')
+    await page.waitForTimeout(150)
     await pageContext.getByTestId('pte-bold-a').click()
+    // Bold is applied locally on click, before anything is sent, so this
+    // doesn't take away the race with client B. It makes sure that a missing
+    // mark at the end means the bold was lost while syncing, not that it was
+    // never applied.
+    await expect(editableA.locator('strong')).toHaveText('The quick brown fox')
 
     await editableB.getByText('The quick brown fox').click()
     // End is unreliable across browsers; select-all + ArrowRight collapses to the end.
     await page.keyboard.press('ControlOrMeta+a')
+    await page.waitForTimeout(150)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.type(' jumps')
 
