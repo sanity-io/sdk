@@ -32,19 +32,17 @@ import {
 
 import {LoadMore} from './LoadMore'
 
-const DOCUMENT_TYPE = 'article'
+const DEFAULT_DOCUMENT_TYPE = 'article'
 // Shared by the list and the form so the selected document has a single projection subscription.
 const PROJECTION = '{title, subtitle}'
-
-type ArticleHandle = DocumentHandle<typeof DOCUMENT_TYPE>
 
 interface ArticlePreview {
   title?: string
   subtitle?: string
 }
 
-function createArticleHandle(documentId: string): ArticleHandle {
-  return createDocumentHandle({documentId, documentType: DOCUMENT_TYPE})
+function createWorkspaceHandle(documentId: string, documentType: string): DocumentHandle {
+  return createDocumentHandle({documentId, documentType})
 }
 
 function StatusIndicators({lastEditedDraftAt, lastEditedPublishedAt}: DocumentStatus): JSX.Element {
@@ -61,7 +59,7 @@ function ArticleListItem({
   onSelect,
   selected,
 }: {
-  handle: ArticleHandle
+  handle: DocumentHandle
   onSelect: (documentId: string) => void
   selected: boolean
 }): JSX.Element {
@@ -83,6 +81,7 @@ function ArticleListItem({
 
 function ArticleList({
   articles,
+  documentType,
   hasMore,
   isPending,
   onCreate,
@@ -90,7 +89,8 @@ function ArticleList({
   onSelect,
   selectedId,
 }: {
-  articles: ArticleHandle[]
+  articles: DocumentHandle[]
+  documentType: string
   hasMore: boolean
   isPending: boolean
   onCreate: () => void
@@ -98,17 +98,20 @@ function ArticleList({
   onSelect: (documentId: string) => void
   selectedId: string | null
 }): JSX.Element {
+  const pluralLabel = `${documentType}s`
+  const heading = `${pluralLabel.charAt(0).toUpperCase()}${pluralLabel.slice(1)}`
+
   return (
     <VStack gap={3}>
       <Flex alignItems="center" justifyContent="space-between">
         <Text size={1} weight="semibold">
-          Articles
+          {heading}
         </Text>
-        <IconButton aria-label="Create new article" icon={AddIcon} onClick={onCreate} />
+        <IconButton aria-label={`Create new ${documentType}`} icon={AddIcon} onClick={onCreate} />
       </Flex>
       {articles.length === 0 ? (
         <Text align="center" muted size={1}>
-          {isPending ? 'Loading articles…' : 'No articles'}
+          {isPending ? `Loading ${pluralLabel}…` : `No ${pluralLabel}`}
         </Text>
       ) : (
         <List>
@@ -134,7 +137,7 @@ function ArticleField({
   label,
 }: {
   field: keyof ArticlePreview
-  handle: ArticleHandle
+  handle: DocumentHandle
   label: string
 }): JSX.Element {
   const {data} = useDocument<string>({...handle, path: field})
@@ -161,7 +164,7 @@ function ArticleActions({
   hasPublished,
   showAllActions,
 }: {
-  handle: ArticleHandle
+  handle: DocumentHandle
   hasDraft: boolean
   hasPublished: boolean
   showAllActions: boolean
@@ -203,9 +206,11 @@ function ArticleActions({
 function ArticleForm({
   handle,
   showAllActions,
+  showSubtitle,
 }: {
-  handle: ArticleHandle
+  handle: DocumentHandle
   showAllActions: boolean
+  showSubtitle: boolean
 }): JSX.Element {
   // Read the title from local document state so the heading tracks the input as you type.
   const {data: title} = useDocument<string>({...handle, path: 'title'})
@@ -225,37 +230,45 @@ function ArticleForm({
         />
       </Flex>
       <ArticleField field="title" handle={handle} label="Title" />
-      <ArticleField field="subtitle" handle={handle} label="Subtitle" />
+      {showSubtitle && <ArticleField field="subtitle" handle={handle} label="Subtitle" />}
     </VStack>
   )
 }
 
 function ArticleWorkspaceBody({
   activeId,
+  documentType,
   renderSidePanel,
   showAllActions,
 }: {
   activeId: string | null
-  renderSidePanel?: (handle: ArticleHandle) => JSX.Element
+  documentType: string
+  renderSidePanel?: (handle: DocumentHandle) => JSX.Element
   showAllActions: boolean
 }): JSX.Element {
   if (!activeId) {
     return (
       <Box padding={4}>
         <Text align="center" muted size={1}>
-          Select an article or create a new one
+          Select or create a {documentType}
         </Text>
       </Box>
     )
   }
 
-  const handle = createArticleHandle(activeId)
+  const handle = createWorkspaceHandle(activeId, documentType)
 
   return (
     <Flex>
       <Box flexGrow={1} padding={4}>
         <Suspense fallback={<Spinner />}>
-          <ArticleForm key={activeId} handle={handle} showAllActions={showAllActions} />
+          <ArticleForm
+            key={activeId}
+            handle={handle}
+            showAllActions={showAllActions}
+            // Only articles have a subtitle; other types (such as books) only have a title.
+            showSubtitle={documentType === DEFAULT_DOCUMENT_TYPE}
+          />
         </Suspense>
       </Box>
       {renderSidePanel && (
@@ -286,11 +299,13 @@ function useAutoSelectedId(
  */
 export function ArticleWorkspace({
   autoSelectFirst,
+  documentType = DEFAULT_DOCUMENT_TYPE,
   renderSidePanel,
   showAllActions,
 }: {
   autoSelectFirst?: boolean
-  renderSidePanel?: (handle: ArticleHandle) => JSX.Element
+  documentType?: string
+  renderSidePanel?: (handle: DocumentHandle) => JSX.Element
   showAllActions?: boolean
 }): JSX.Element {
   const {
@@ -299,14 +314,14 @@ export function ArticleWorkspace({
     isPending,
     loadMore,
   } = useDocuments({
-    documentType: DOCUMENT_TYPE,
+    documentType,
     orderings: [{field: '_updatedAt', direction: 'desc'}],
   })
   const [selectedId, setSelectedId] = useAutoSelectedId(
     articles[0]?.documentId,
     Boolean(autoSelectFirst),
   )
-  const createArticle = useCreateDocument({documentType: DOCUMENT_TYPE})
+  const createArticle = useCreateDocument({documentType})
 
   const sidebarWidth = renderSidePanel ? '0 0 240px' : '0 0 320px'
 
@@ -321,6 +336,7 @@ export function ArticleWorkspace({
         <Box borderRight padding={3} style={{flex: sidebarWidth}}>
           <ArticleList
             articles={articles}
+            documentType={documentType}
             hasMore={hasMore}
             isPending={isPending}
             onCreate={() => void handleCreate()}
@@ -332,6 +348,7 @@ export function ArticleWorkspace({
         <Box flexGrow={1}>
           <ArticleWorkspaceBody
             activeId={selectedId}
+            documentType={documentType}
             renderSidePanel={renderSidePanel}
             showAllActions={Boolean(showAllActions)}
           />
