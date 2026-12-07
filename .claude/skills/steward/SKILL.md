@@ -47,11 +47,13 @@ ask for means pulling before every change.
 - Leave the branch alone when it is only behind its base branch.
 - When the pull request conflicts with its base branch, don't resolve it.
   Comment once that it conflicts, list the conflicting files, and say that a
-  comment of `@claude fix the conflict` will have you resolve it.
+  comment of `@claude-fix fix the conflict` will have you resolve it.
 - Update the branch only when the author or someone with write access asks in
   a comment. Then bring in the pull request's base branch with
   `git merge origin/<base>`, where `<base>` is the pull request's own base ref
   (a stacked pull request has its parent branch there, not `main`).
+- If GitHub rejects that push because it brings in changes to
+  `.github/workflows/`, reply that a maintainer has to update the branch.
 - Never rebase and never force-push.
 - Push only to the pull request's own branch.
 

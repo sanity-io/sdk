@@ -1,0 +1,55 @@
+name: Claude Code
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  claude:
+    # This repo is public, so only people in the org or invited to the repo can start a run.
+    if: >-
+      (github.event_name == 'issue_comment' &&
+      contains(github.event.comment.body, '@claude-fix') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review_comment' &&
+      contains(github.event.comment.body, '@claude-fix') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review' &&
+      contains(github.event.review.body, '@claude-fix') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.review.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Environment
+        uses: ./.github/actions/setup
+        with:
+          node-version: 22
+
+      - name: Run Claude Code
+        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Code Review answers @claude review, so this Action only runs when a comment asks it to change code.
+          trigger_phrase: '@claude-fix'
+          additional_permissions: |
+            actions: read
+          # The steward rules hold rule files, changesets and the lockfile for every bot that pushes here.
+          claude_args: |
+            --model claude-opus-5-5
+            --append-system-prompt-file .claude/skills/steward/SKILL.md
+            --allowedTools "Bash(pnpm install:*),Bash(pnpm lint:*),Bash(pnpm format:*),Bash(pnpm ts:check:*),Bash(pnpm test:*),Bash(pnpm depcheck:*),Bash(pnpm build:*),Bash(pnpm test:pack:*),Bash(pnpm fallow audit:*)"
