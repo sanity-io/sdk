@@ -9,6 +9,7 @@ import {getAuthLogger} from '../authLogger'
 import {AuthStateType} from '../authStateType'
 import {authStore, type AuthStoreState} from '../authStore'
 import {createLoggedInAuthState, getDefaultLocation} from '../utils'
+import {isCallbackRoute, OAUTH_STATE_KEY} from './oauthAuth'
 import {
   appendResourceIndicator,
   createOAuthClient,
@@ -25,9 +26,6 @@ import {type OAuthTokens} from './types'
 /** sessionStorage key for the PKCE `code_verifier`. */
 export const OAUTH_VERIFIER_KEY = '__sanity_oauth_verifier'
 
-/** sessionStorage key for the CSRF `state` value. */
-export const OAUTH_STATE_KEY = '__sanity_oauth_state'
-
 /** sessionStorage key for the location to return to after the callback. */
 export const OAUTH_RETURN_TO_KEY = '__sanity_oauth_return_to'
 
@@ -38,13 +36,6 @@ function stripOAuthParams(href: string): string {
   const url = new URL(href, DEFAULT_BASE)
   for (const param of OAUTH_CALLBACK_PARAMS) url.searchParams.delete(param)
   return url.toString()
-}
-
-/** Whether `href` is the registered redirect URI (origin + pathname; query and hash ignored). */
-function isCallbackRoute(href: string, redirectUri: string): boolean {
-  const current = new URL(href, DEFAULT_BASE)
-  const redirect = new URL(redirectUri, DEFAULT_BASE)
-  return current.origin === redirect.origin && current.pathname === redirect.pathname
 }
 
 /**

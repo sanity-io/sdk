@@ -12,13 +12,12 @@ import {
   getOAuthTokensState,
   handleOAuthCallback,
   OAUTH_RETURN_TO_KEY,
-  OAUTH_STATE_KEY,
   OAUTH_VERIFIER_KEY,
   refreshOAuthTokens,
   revokeOAuthTokens,
   startOAuthAuthorization,
 } from './oauthActions'
-import {OAUTH_TOKENS_KEY} from './oauthAuth'
+import {OAUTH_STATE_KEY, OAUTH_TOKENS_KEY} from './oauthAuth'
 import {deserializeTokens, serializeTokens} from './oauthClient'
 import {OAuthError} from './oauthError'
 import {type OAuthTokens} from './types'
@@ -388,6 +387,27 @@ describe('handleOAuthCallback', () => {
     })
     expect(sessionStorage.getItem(OAUTH_STATE_KEY)).toBe('state-next')
     expect(sessionStorage.getItem(OAUTH_VERIFIER_KEY)).toBe('verifier-next')
+  })
+
+  it('finishes a new sign-in on the callback even when the browser still stores an older session', async () => {
+    // The older session may be one Sanity has since rejected, signed out in memory only
+    const {storageArea} = setup({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      sessionSeed: {[OAUTH_STATE_KEY]: 'state-xyz', [OAUTH_VERIFIER_KEY]: 'verifier-1'},
+      initialLocationHref: callbackHref,
+    })
+
+    // Only LOGGING_IN mounts the callback screen that exchanges the code
+    expect(getAuthState(instance!).getCurrent()).toEqual({
+      type: AuthStateType.LOGGING_IN,
+      isExchangingToken: false,
+    })
+    await handleOAuthCallback(instance!, callbackHref)
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({
+      type: AuthStateType.LOGGED_IN,
+      token: 'new-access',
+    })
+    expect(readStored(storageArea)).toMatchObject({accessToken: 'new-access'})
   })
 
   it('surfaces an ?error= callback as ERROR without exchanging', async () => {
