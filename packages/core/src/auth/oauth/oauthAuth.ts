@@ -26,6 +26,20 @@ import {type OAuthTokens} from './types'
 /** localStorage (or configured `storageArea`) key for persisted OAuth tokens. */
 export const OAUTH_TOKENS_KEY = '__sanity_oauth_tokens'
 
+/** sessionStorage key for the CSRF `state` value. */
+export const OAUTH_STATE_KEY = '__sanity_oauth_state'
+
+/**
+ * Whether `href` is the registered redirect URI (origin + pathname; query and hash ignored).
+ *
+ * @internal
+ */
+export function isCallbackRoute(href: string, redirectUri: string): boolean {
+  const current = new URL(href, DEFAULT_BASE)
+  const redirect = new URL(redirectUri, DEFAULT_BASE)
+  return current.origin === redirect.origin && current.pathname === redirect.pathname
+}
+
 /**
  * Reads the persisted tokens, discarding entries that can never lead to a
  * session: corrupt JSON, or an expired access token with no refresh token.
@@ -46,13 +60,15 @@ function readPersistedTokens(
  * Resolves the initial auth state for OAuth mode.
  *
  * State discovery order:
- * 1. Persisted tokens in `__sanity_oauth_tokens` → `LOGGED_IN`, or
+ * 1. Callback URL with a `code` for a sign-in this tab started (its `state`
+ *    matches the one in sessionStorage) → `LOGGING_IN`
+ * 2. Persisted tokens in `__sanity_oauth_tokens` → `LOGGED_IN`, or
  *    `LOGGING_IN` when the access token has expired but a refresh token is
  *    available (`initializeOauthAuth` then refreshes). Corrupt or expired
  *    tokens without a refresh token are discarded.
- * 2. Callback URL (contains `code` or `error` and matches `redirectUri`)
+ * 3. Callback URL (contains `code` or `error` and matches `redirectUri`)
  *    → `LOGGING_IN`
- * 3. Otherwise → `LOGGED_OUT`
+ * 4. Otherwise → `LOGGED_OUT`
  *
  * @internal
  */
@@ -62,7 +78,30 @@ export function getOauthInitialState(options: AuthStrategyOptions): AuthStrategy
   const storageArea = authConfig.storageArea ?? getDefaultStorage()
   const redirectUri = authConfig.oauth?.redirectUri
 
-  // Persisted tokens win
+  const {searchParams} = new URL(initialLocationHref, DEFAULT_BASE)
+  const onCallbackRoute = !!redirectUri && isCallbackRoute(initialLocationHref, redirectUri)
+  const loggingIn: AuthStrategyResult = {
+    authState: {type: AuthStateType.LOGGING_IN, isExchangingToken: false},
+    storageKey,
+    storageArea,
+    authMethod: undefined,
+    dashboardContext: {},
+  }
+
+  // Starting a sign-in means the user wants a new session, so its code beats a
+  // stored one, which may be a session Sanity has since rejected. A refused
+  // sign-in (`error`) leaves the stored session in place.
+  if (onCallbackRoute && searchParams.has('code')) {
+    let pendingState: string | null = null
+    try {
+      pendingState = sessionStorage.getItem(OAUTH_STATE_KEY)
+    } catch {
+      // Where storage is blocked, even reading `sessionStorage` throws
+    }
+    const returnedState = searchParams.get('state')
+    if (returnedState && returnedState === pendingState) return loggingIn
+  }
+
   const persisted = readPersistedTokens(storageArea)
   if (persisted) {
     const {tokens, expired} = persisted
@@ -84,20 +123,8 @@ export function getOauthInitialState(options: AuthStrategyOptions): AuthStrategy
   // URI (query and hash are ignored). `state` alone is not a callback: the
   // server always sends `code` or `error`, and handleOAuthCallback would
   // otherwise leave the app stuck in LOGGING_IN.
-  const {searchParams} = new URL(initialLocationHref, DEFAULT_BASE)
-  const isCallback = searchParams.has('code') || searchParams.has('error')
-  if (redirectUri && isCallback) {
-    const loc = new URL(initialLocationHref, DEFAULT_BASE)
-    const redirect = new URL(redirectUri, DEFAULT_BASE)
-    if (loc.origin === redirect.origin && loc.pathname === redirect.pathname) {
-      return {
-        authState: {type: AuthStateType.LOGGING_IN, isExchangingToken: false},
-        storageKey,
-        storageArea,
-        authMethod: undefined,
-        dashboardContext: {},
-      }
-    }
+  if (onCallbackRoute && (searchParams.has('code') || searchParams.has('error'))) {
+    return loggingIn
   }
 
   // No tokens, not a callback

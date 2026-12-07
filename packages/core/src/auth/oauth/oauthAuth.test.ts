@@ -1,5 +1,5 @@
 import {BehaviorSubject, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {type SanityInstance} from '../../store/createSanityInstance'
 import {type StoreContext} from '../../store/defineStore'
@@ -12,6 +12,7 @@ import {getStorageEvents} from '../utils'
 import {
   getOauthInitialState,
   initializeOauthAuth,
+  OAUTH_STATE_KEY,
   OAUTH_TOKENS_KEY,
   scheduleOAuthTokenRefresh,
   subscribeToOAuthStorageEvents,
@@ -49,6 +50,13 @@ function createMemoryStorage(seed?: Record<string, string>): Storage {
       return map.size
     },
   } as Storage
+}
+
+function stubSessionStorage(seed?: Record<string, string>): void {
+  vi.stubGlobal('sessionStorage', createMemoryStorage(seed))
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
 }
 
 const baseOptions = (
@@ -139,6 +147,55 @@ describe('getOauthInitialState', () => {
       baseOptions({storageArea, initialLocationHref: 'https://app/callback?code=c&state=s'}),
     )
     expect(result.authState).toEqual({type: AuthStateType.LOGGING_IN, isExchangingToken: false})
+  })
+
+  it('keeps the stored session when the page reloads on a callback URL it already handled', () => {
+    // The exchange cleared this tab's pending sign-in
+    stubSessionStorage()
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(tokens)})
+    const result = getOauthInitialState(
+      baseOptions({storageArea, initialLocationHref: 'https://app/callback?code=c&state=s'}),
+    )
+    expect(result.authState).toMatchObject({type: AuthStateType.LOGGED_IN, token: 'access-1'})
+    expect(result.oauthTokens).toEqual(tokens)
+  })
+
+  it('keeps the stored session when the callback belongs to a sign-in other than the one this tab started', () => {
+    stubSessionStorage({[OAUTH_STATE_KEY]: 'other'})
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(tokens)})
+    const result = getOauthInitialState(
+      baseOptions({storageArea, initialLocationHref: 'https://app/callback?code=c&state=s'}),
+    )
+    expect(result.authState).toMatchObject({type: AuthStateType.LOGGED_IN, token: 'access-1'})
+  })
+
+  it('falls back to the stored session when session storage cannot be read', () => {
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError')
+      },
+    })
+    onTestFinished(() => {
+      Reflect.deleteProperty(globalThis, 'sessionStorage')
+    })
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(tokens)})
+    const result = getOauthInitialState(
+      baseOptions({storageArea, initialLocationHref: 'https://app/callback?code=c&state=s'}),
+    )
+    expect(result.authState).toMatchObject({type: AuthStateType.LOGGED_IN, token: 'access-1'})
+  })
+
+  it('keeps the stored session when a sign-in this tab started is refused', () => {
+    stubSessionStorage({[OAUTH_STATE_KEY]: 's'})
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(tokens)})
+    const result = getOauthInitialState(
+      baseOptions({
+        storageArea,
+        initialLocationHref: 'https://app/callback?error=access_denied&state=s',
+      }),
+    )
+    expect(result.authState).toMatchObject({type: AuthStateType.LOGGED_IN, token: 'access-1'})
   })
 
   it('returns LOGGED_OUT when a callback URL does not match the redirect URI', () => {
