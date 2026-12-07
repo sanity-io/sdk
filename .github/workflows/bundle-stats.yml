@@ -26,6 +26,6 @@ jobs:
           node-version: 24
 
       - name: Bundle Stats
-        uses: rexxars/bundle-stats@c8bb783559da734cbb251f66731ee5227ba41059 # v2.0.1
+        uses: rexxars/bundle-stats@fbc602dee7144657bb1c3185c47d17f2c24b0465 # v2.0.2
         with:
           build-command: 'pnpm turbo run build --filter=@sanity/sdk... --filter=@sanity/sdk-react...'
