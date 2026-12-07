@@ -127,12 +127,18 @@ export interface Comment {
   id: string
   createdAt: string
   /**
-   * Who wrote it.
+   * Who wrote it, set once when the comment is created.
    *
-   * Absent when the server records attribution elsewhere, as it does for an
-   * agent-authored comment. Render a fallback rather than assuming a user id.
+   * Absent when the server records no author, as it does for an agent-authored
+   * comment. Render a fallback rather than assuming a user id.
    */
   authorId?: string
+  /**
+   * The OAuth actor that wrote it on a user's behalf, set once when the
+   * comment is created. Look it up with the `oauthActor` fetcher. Absent when
+   * the comment was not written through one.
+   */
+  createdByActorId?: string
   message: CommentMessage
   threadId: string
   /** Absent on the comment that starts a thread. */
@@ -205,6 +211,16 @@ export interface CommentThread {
  * @internal
  */
 export type StoredComment = CollaborationCommentDocument & {
+  /**
+   * Who created the comment, and the OAuth actor that did it on their behalf.
+   */
+  _system?: {
+    createdBy?: string
+    attribution?: {
+      createdBy?: string
+      createdByActor?: string
+    }
+  }
   /** Local only. Never written to the server. */
   _state?: CommentLocalState
 }
