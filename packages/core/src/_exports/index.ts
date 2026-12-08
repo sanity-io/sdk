@@ -215,6 +215,8 @@ export {
   type InstallationsOptions,
   type InstallationsResponse,
 } from '../installations/installations'
+export {getOAuthActorState, oauthActor} from '../oauthActors/oauthActor'
+export {type OAuthActor, type OAuthActorState} from '../oauthActors/types'
 export {organization} from '../organization/organization'
 export {
   type Organization,
