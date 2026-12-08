@@ -106,6 +106,15 @@ describe('normalizeComment', () => {
     expect(normalizeComment(comment).authorId).toBe('user-new')
   })
 
+  it('falls back to the older author field when attribution holds an empty id', () => {
+    const comment = storedComment({
+      _id: 'comment-1',
+      _system: {createdBy: 'user-old', attribution: {createdBy: ''}},
+    })
+
+    expect(normalizeComment(comment).authorId).toBe('user-old')
+  })
+
   it('leaves the author out when the comment does not carry one', () => {
     // The organization store records identity server-side and types it as
     // doubly optional, so there are comments with no author to map — an

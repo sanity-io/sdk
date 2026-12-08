@@ -79,7 +79,6 @@ export {type MutationHookResult} from '../hooks/helpers/createMutationHook'
 export {type PagedFetcherHookResult} from '../hooks/helpers/createPagedFetcherHook'
 export {useInstallation} from '../hooks/installations/useInstallation'
 export {useInstallations} from '../hooks/installations/useInstallations'
-export {useOAuthActor} from '../hooks/oauthActors/useOAuthActor'
 export {useOrganization} from '../hooks/organizations/useOrganization'
 export {useOrganizations} from '../hooks/organizations/useOrganizations'
 export {

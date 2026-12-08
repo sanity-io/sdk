@@ -1,6 +1,7 @@
 ---
 '@sanity/sdk': minor
-'@sanity/sdk-react': minor
 ---
 
-Comments now carry `createdByActorId`, the OAuth actor that wrote the comment on a user's behalf, when the API records one. The new `useOAuthActor(actorId)` hook and `oauthActor` fetcher look that actor up, batching lookups made close together. A client the response reports as missing or deleted is `null`.
+Comments now include `createdByActorId`, the OAuth actor (such as an MCP server or app) that created the comment, when the API records one. `authorId` now prefers the attributed author, falling back to the creator.
+
+Use `getOAuthActorState(instance, actorId)` to get the actor's `displayName`. It's `null` when the actor was deleted or can't be found.

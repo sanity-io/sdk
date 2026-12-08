@@ -129,14 +129,14 @@ export interface Comment {
   /**
    * Who wrote it, set once when the comment is created.
    *
-   * Absent when the server records no author, as it does for an agent-authored
-   * comment. Render a fallback rather than assuming a user id.
+   * Absent when the server records no author. Render a fallback rather than
+   * assuming a user id.
    */
   authorId?: string
   /**
-   * The OAuth actor that wrote it on a user's behalf, set once when the
-   * comment is created. Look it up with the `oauthActor` fetcher. Absent when
-   * the comment was not written through one.
+   * The OAuth actor that created the comment on the author's behalf, set once
+   * when the comment is created. Resolve it with `getOAuthActorState`. Absent
+   * when the comment was not created through one.
    */
   createdByActorId?: string
   message: CommentMessage

@@ -6,7 +6,7 @@ import {getClientState} from '../client/clientStore'
 import {OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {type StateSource} from '../store/createStateSourceAction'
-import {oauthActor} from './oauthActor'
+import {getOAuthActorState, oauthActor} from './oauthActor'
 import {type OAuthActor} from './types'
 
 vi.mock('../client/clientStore')
@@ -30,7 +30,7 @@ const GONE = 'urn:io.sanity:oauth-client:oc-000000000001'
 const MISSING = 'urn:io.sanity:oauth-client:oc-000000000002'
 
 function actor(id: string, displayName = `Client ${id}`): OAuthActor {
-  return {id, type: 'oauth-client', displayName, imageUrl: null, verified: true}
+  return {id, type: 'oauth-client', displayName}
 }
 
 describe('oauthActor', () => {
@@ -86,15 +86,18 @@ describe('oauthActor', () => {
     })
   })
 
-  it('reads a batch response: null for a missing or deleted client, and an error for an invalid id', async () => {
+  it('reads a batch response: null for an id the reader cannot name', async () => {
     const invalid = 'not-a-urn'
+    const user = 'urn:io.sanity:user:user-1'
     request.mockReturnValue(
       of({
+        // The API also returns `imageUrl` and `verified`. The public actor leaves them out.
         data: [
           {
             id: MCP,
             type: 'oauth-client',
             displayName: 'Sanity MCP Server',
+            imageUrl: null,
             verified: true,
           },
         ],
@@ -102,7 +105,7 @@ describe('oauthActor', () => {
           {id: GONE, reason: 'gone'},
           {id: MISSING, reason: 'not_found'},
           {id: invalid, reason: 'invalid'},
-          {id: 'urn:io.sanity:user:user-1', reason: 'unsupported'},
+          {id: user, reason: 'unsupported'},
         ],
       }),
     )
@@ -111,23 +114,17 @@ describe('oauthActor', () => {
       oauthActor.resolveState(instance, MCP),
       oauthActor.resolveState(instance, GONE),
       oauthActor.resolveState(instance, MISSING),
-      oauthActor.resolveState(instance, invalid).catch((error) => error),
-      oauthActor.resolveState(instance, 'urn:io.sanity:user:user-1').catch((error) => error),
+      oauthActor.resolveState(instance, invalid),
+      oauthActor.resolveState(instance, user),
     ])
     await vi.advanceTimersByTimeAsync(BATCH_DELAY_MS)
 
-    const [present, gone, missing, refused, unsupported] = await lookups
-    expect(present).toEqual({
-      id: MCP,
-      type: 'oauth-client',
-      displayName: 'Sanity MCP Server',
-      imageUrl: null,
-      verified: true,
-    })
+    const [present, gone, missing, malformed, unsupported] = await lookups
+    expect(present).toEqual({id: MCP, type: 'oauth-client', displayName: 'Sanity MCP Server'})
     expect(gone).toBeNull()
     expect(missing).toBeNull()
-    expect(refused).toEqual(expect.any(Error))
-    expect(unsupported).toEqual(expect.any(Error))
+    expect(malformed).toBeNull()
+    expect(unsupported).toBeNull()
     expect(request).toHaveBeenCalledTimes(1)
   })
 
@@ -176,6 +173,15 @@ describe('oauthActor', () => {
     await vi.advanceTimersByTimeAsync(BATCH_DELAY_MS)
 
     expect(await lookup).toEqual(expect.any(Error))
+  })
+
+  it('fails an actor the response omits for a reason it does not know', async () => {
+    request.mockReturnValue(of({data: [], omitted: [{id: MCP, reason: 'forbidden'}]}))
+
+    const lookup = oauthActor.resolveState(instance, MCP).catch((error) => error)
+    await vi.advanceTimersByTimeAsync(BATCH_DELAY_MS)
+
+    expect(await lookup).toMatchObject({message: expect.stringContaining('forbidden')})
   })
 
   it('fails when the response has no list of actors', async () => {
@@ -238,6 +244,19 @@ describe('oauthActor', () => {
       data: actor(MCP),
     })
     expect(request).toHaveBeenCalledTimes(1)
+    unsubscribe()
+  })
+
+  it('exposes the lookup to a caller that cannot suspend', async () => {
+    request.mockReturnValue(of({data: [actor(MCP)], omitted: []}))
+
+    const source = getOAuthActorState(instance, MCP)
+    expect(source.getCurrent()).toMatchObject({status: 'pending'})
+
+    const unsubscribe = source.subscribe(() => {})
+    await vi.advanceTimersByTimeAsync(BATCH_DELAY_MS)
+
+    expect(source.getCurrent()).toMatchObject({status: 'success', data: actor(MCP)})
     unsubscribe()
   })
 

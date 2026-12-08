@@ -25,7 +25,7 @@ function toDocumentId(ref: string): string {
  */
 export function normalizeComment(stored: StoredComment): Comment {
   const {target} = stored
-  const authorId = stored._system?.attribution?.createdBy ?? stored._system?.createdBy
+  const authorId = stored._system?.attribution?.createdBy || stored._system?.createdBy
   const createdByActorId = stored._system?.attribution?.createdByActor
 
   return {
