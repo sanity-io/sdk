@@ -5,6 +5,9 @@ inputs:
   node-version:
     description: 'Node.js version to use'
     required: true
+  save-cache:
+    description: 'Save the pnpm store to the cache when the job ends'
+    default: 'true'
 
 runs:
   using: composite
@@ -23,7 +26,18 @@ runs:
       shell: bash
 
     - name: Cache pnpm store
+      if: inputs.save-cache != 'false'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ env.STORE_PATH }}
+        key: ${{ runner.os }}-pnpm-store-node-${{ inputs.node-version }}-${{ hashFiles('**/pnpm-lock.yaml') }}
+        restore-keys: |
+          ${{ runner.os }}-pnpm-store-node-${{ inputs.node-version }}-
+          ${{ runner.os }}-pnpm-store-
+
+    - name: Restore pnpm store
+      if: inputs.save-cache == 'false'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ env.STORE_PATH }}
         key: ${{ runner.os }}-pnpm-store-node-${{ inputs.node-version }}-${{ hashFiles('**/pnpm-lock.yaml') }}
