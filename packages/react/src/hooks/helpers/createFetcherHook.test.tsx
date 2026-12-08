@@ -386,6 +386,25 @@ describe('createFetcherHook subscription', () => {
       expect(performance.now() - started).toBeLessThan(200)
     })
 
+    it('on its polling interval while it re-renders with equal params in another key order', async () => {
+      const {read, fetcher, useList} = setup()
+      await fetcher.resolveState(instance, {id: 'a', refetchInterval: POLL_MS})
+      let flip = false
+      const {result, rerender} = renderHook(() =>
+        useList(flip ? {refetchInterval: POLL_MS, id: 'a'} : {id: 'a', refetchInterval: POLL_MS}),
+      )
+
+      changeOnServer(read)
+      let arrived: number | undefined
+      for (let elapsed = 5; elapsed <= 4 * POLL_MS && arrived === undefined; elapsed += 5) {
+        await act(() => vi.advanceTimersByTimeAsync(5))
+        flip = !flip
+        rerender()
+        if (result.current.data[0]?.id === 'a2') arrived = elapsed
+      }
+      expect(arrived).toBe(POLL_MS)
+    })
+
     it('on its polling interval while it re-renders with new but equal params', async () => {
       const {read, fetcher, useList} = setup()
       await fetcher.resolveState(instance, {id: 'a', refetchInterval: POLL_MS})

@@ -102,3 +102,20 @@ it('reads once while the organization stays the same and the options are new but
   }
   expect(reads).toHaveLength(1)
 })
+
+it('keeps a non-finite polling interval off, rather than polling at the default', async () => {
+  publish('a')
+  await userPreference.resolveState(instance, 'viewer', KEY, {refetchInterval: Infinity})
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']})
+  try {
+    const {result} = renderHook(() => useUserPreference(KEY, {refetchInterval: Infinity}))
+    expect(result.current.data.value).toEqual({version: 1})
+    const before = reads.length
+
+    version = 2
+    await act(() => vi.advanceTimersByTimeAsync(61_000))
+    expect(reads).toHaveLength(before)
+  } finally {
+    vi.useRealTimers()
+  }
+})
