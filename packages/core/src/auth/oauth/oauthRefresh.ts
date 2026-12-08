@@ -12,6 +12,7 @@ import {
   createOAuthClient,
   deserializeTokens,
   getOAuthOptions,
+  postRevokeRequest,
   postTokenRequest,
   serializeTokens,
   toOAuthTokens,
@@ -41,9 +42,11 @@ let refreshInFlight: Promise<Omit<OAuthTokens, 'refreshToken'> | null> | null = 
  * stored instead of spending a refresh token that has been rotated. An
  * unrecoverable failure (a 4xx rejecting the refresh token) clears the tokens
  * and transitions to `LOGGED_OUT`; transient failures (network, 5xx, rate
- * limits) leave the session intact and rethrow so the caller can retry. The
- * resolved tokens omit the refresh token, which core retains internally for
- * subsequent refreshes.
+ * limits) leave the session intact and rethrow so the caller can retry. A
+ * refresh that lands after the session ended (a logout, or a sign-in in another
+ * tab) revokes the tokens it received and resolves `null`. The resolved tokens
+ * omit the refresh token, which core retains internally for subsequent
+ * refreshes.
  *
  * Lives outside `oauthActions` so the auth store's initialisation path can
  * call it without importing the bound actions (which import the store).
@@ -165,6 +168,35 @@ async function doRefreshOAuthTokens(
 
     const tokens = toOAuthTokens(response)
     if (!tokens.refreshToken) tokens.refreshToken = current.refreshToken
+
+    // A logout, or a sign-in in another tab, ended the session while the request was out.
+    // Logout keeps the old tokens until its own revoke request returns, so one in progress counts.
+    const latest = state.get()
+    const stored = deserializeTokens(options.storageArea?.getItem(options.storageKey) ?? null)
+    if (
+      (latest.authState.type === AuthStateType.LOGGED_OUT &&
+        latest.authState.isDestroyingSession) ||
+      latest.oauthTokens?.refreshToken !== current.refreshToken ||
+      (options.storageArea && stored?.refreshToken !== current.refreshToken)
+    ) {
+      logger.info('Session ended during the OAuth token refresh — discarding the new tokens')
+      // Best-effort, so the lock and the waiting requests don't hold for it
+      void postRevokeRequest(client, tokens.refreshToken, options.oauth.clientId).catch((error) =>
+        logger.warn('Revoking the discarded OAuth tokens failed', {error}),
+      )
+      // Clearing storage in this tab fires no storage event, so nothing else logs this tab out
+      if (
+        options.storageArea &&
+        !stored &&
+        latest.oauthTokens?.refreshToken === current.refreshToken
+      ) {
+        state.set('oauthRefreshStorageCleared', {
+          authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+          oauthTokens: undefined,
+        })
+      }
+      return null
+    }
 
     options.storageArea?.setItem(options.storageKey, serializeTokens(tokens))
     logger.info('OAuth tokens refreshed')

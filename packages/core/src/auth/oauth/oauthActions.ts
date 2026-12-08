@@ -14,6 +14,7 @@ import {
   appendResourceIndicator,
   createOAuthClient,
   getOAuthOptions,
+  postRevokeRequest,
   postTokenRequest,
   serializeTokens,
   toOAuthTokens,
@@ -214,9 +215,11 @@ export const handleOAuthCallback = bindActionGlobally(
  * stored instead of spending a refresh token that has been rotated. An
  * unrecoverable failure (a 4xx rejecting the refresh token) clears the tokens
  * and transitions to `LOGGED_OUT`; transient failures (network, 5xx, rate
- * limits) leave the session intact and rethrow so the caller can retry. The
- * resolved tokens omit the refresh token, which core retains internally for
- * subsequent refreshes.
+ * limits) leave the session intact and rethrow so the caller can retry. A
+ * refresh that lands after the session ended (a logout, or a sign-in in another
+ * tab) revokes the tokens it received and resolves `null`. The resolved tokens
+ * omit the refresh token, which core retains internally for subsequent
+ * refreshes.
  *
  * @beta
  */
@@ -241,14 +244,7 @@ export const revokeOAuthTokens = bindActionGlobally(authStore, async ({state, in
         options,
         resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
       )
-      const params = new URLSearchParams({token, client_id: options.oauth.clientId})
-      await client.request<void>({
-        method: 'POST',
-        url: '/auth/oauth/revoke',
-        headers: {'content-type': 'application/x-www-form-urlencoded'},
-        body: params.toString(),
-        tag: 'oauth.revoke',
-      })
+      await postRevokeRequest(client, token, options.oauth.clientId)
       logger.info('OAuth tokens revoked')
     }
   } catch (error) {

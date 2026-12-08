@@ -133,6 +133,22 @@ export function postTokenRequest(
   })
 }
 
+/** POSTs a token to the OAuth revoke endpoint. */
+export function postRevokeRequest(
+  client: SanityClient,
+  token: string,
+  clientId: string,
+): Promise<void> {
+  const params = new URLSearchParams({token, client_id: clientId})
+  return client.request<void>({
+    method: 'POST',
+    url: '/auth/oauth/revoke',
+    headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: params.toString(),
+    tag: 'oauth.revoke',
+  })
+}
+
 /** Converts a token endpoint response to the {@link OAuthTokens} shape. */
 export function toOAuthTokens(response: TokenEndpointResponse): OAuthTokens {
   return {
