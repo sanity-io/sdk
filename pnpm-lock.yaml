@@ -704,8 +704,8 @@ snapshots:
 			"name": "@sanity/sdk-react",
 			"dependencies": {
 				"@module-federation/runtime": {
-					"specifier": "^2.9.6",
-					"version": "2.9.6",
+					"specifier": "^2.9.7",
+					"version": "2.9.7",
 				},
 				"@sanity/client": "catalog:",
 				"@sanity/message-protocol": "catalog:",
@@ -4570,8 +4570,8 @@ snapshots:
 			"integrity": "sha512-4JjaxBlQisDfkCTnMC4BaHphJRnlIYeobBNCgYSQY8xSnh1Y6rFFBHX7gyObDTJk66IrAB765G7xA9VYCcLB/g==",
 		},
 
-		"@module-federation/error-codes@2.9.6": {
-			"integrity": "sha512-IRSg6wQRzQulnE1UEum5Et0MshNNgoQ/L5yOF2xUHvqRQgXBwHQXEqDarx4XHgFAUxq6jPif0UR6L+1mZGuhxg==",
+		"@module-federation/error-codes@2.9.7": {
+			"integrity": "sha512-QCJzoKmS88GW18hEhNDwpAy07LIZ9QJsBJ2l+Pjv/ly/eIXofOTPO0nEFl839VUM66Hbk0JXmH42/qS1/Ll5DA==",
 		},
 
 		"@module-federation/managers@2.9.4": {
@@ -4589,11 +4589,11 @@ snapshots:
 			},
 		},
 
-		"@module-federation/runtime-core@2.9.6": {
-			"integrity": "sha512-FS5/hKvRNiCuwG4dyLr1UoPJdr0UiGVyBxUQaUYdGMx4g8Rsl0nlWSR+TOa3liaySiCcbqPulndY6MH1m6ViQg==",
+		"@module-federation/runtime-core@2.9.7": {
+			"integrity": "sha512-TlJmEnxrCOHXjdzGT8DSeTEyqhua0itFpB/R/mol73uTthFGhcwcS+V2TIs+x8LU1X1DJfGfWmcRcf3Xee3HMA==",
 			"dependencies": {
-				"@module-federation/error-codes": "2.9.6",
-				"@module-federation/sdk": "2.9.6",
+				"@module-federation/error-codes": "2.9.7",
+				"@module-federation/sdk": "2.9.7",
 			},
 		},
 
@@ -4606,12 +4606,12 @@ snapshots:
 			},
 		},
 
-		"@module-federation/runtime@2.9.6": {
-			"integrity": "sha512-utNmBV7SWD64835nyKd+okDLwAvX+U5VrH5bfV9wcOk+sNsSIqCNC/nhWqCASWC3KYi6dGzwM04VP6JrHEQJbg==",
+		"@module-federation/runtime@2.9.7": {
+			"integrity": "sha512-o88m1WnpX77Cw496EssBoi9kW9tUjc5JKaBE1w2TDgluCjmvktP+ZgUMuQZycLj8n6KxuKtCAzlmIkcSa7Z6jg==",
 			"dependencies": {
-				"@module-federation/error-codes": "2.9.6",
-				"@module-federation/runtime-core": "2.9.6",
-				"@module-federation/sdk": "2.9.6",
+				"@module-federation/error-codes": "2.9.7",
+				"@module-federation/runtime-core": "2.9.7",
+				"@module-federation/sdk": "2.9.7",
 			},
 		},
 
@@ -4619,8 +4619,8 @@ snapshots:
 			"integrity": "sha512-o7VGOEXtM3ITWrYtFOiaB3y/ssFv6mLs5TBx6QEgwXVzm3URgVgqh1KR1husFa94GTheP4Ei8hq4/B6xMQpT8g==",
 		},
 
-		"@module-federation/sdk@2.9.6": {
-			"integrity": "sha512-EE28i5LglqMsIdXW4WewLcGW2fVIGgmHckQPH4FAomPljfY/hMPa7AaQdm5DoJLA7+Z7g+5ryGiO29u1hu20Lw==",
+		"@module-federation/sdk@2.9.7": {
+			"integrity": "sha512-Geygwct9L/j2Q9lCeMA52wLDorE2VlWL6mOZ1SQ7wvcfi8Q6Hl8+QU/oiGB0qvMkGnW4iHtKoYLvl8lrQRIbew==",
 		},
 
 		"@module-federation/third-party-dts-extractor@2.9.4": {
@@ -7450,7 +7450,7 @@ snapshots:
 				},
 			},
 			"dependencies": {
-				"@module-federation/runtime": "2.9.6",
+				"@module-federation/runtime": "2.9.7",
 				"@sanity/client": "8.18.0",
 				"@sanity/message-protocol": "0.24.0",
 				"@sanity/sdk": "3.18.0",
