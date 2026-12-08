@@ -122,6 +122,33 @@ export interface Values {
   'studio.timezone.scheduled-publishing': string
   'studio.timezone.content-releases': string
   'studio.timezone.input.{...inputId}': string
+  /**
+   * @maxItems 100
+   */
+  'tours.seen': {
+    ref: string
+    data?: never
+  }[]
+  /**
+   * @maxItems 100
+   */
+  'trial.dialogs-seen.{subscriptionId}': {
+    ref: string
+    data?: never
+  }[]
+  'workflows.studio-plugin.view.{surface}': {
+    showCompleted?: 'none' | 'all'
+    table?: {
+      sort?: {
+        column: string
+        direction: 'asc' | 'desc'
+      }
+      /**
+       * @maxItems 64
+       */
+      hidden?: string[]
+    }
+  }
 }
 
 export interface ItemValues {
@@ -164,6 +191,9 @@ export const KEYS = {
   'studio.timezone.scheduled-publishing': {levels: ['user@project'], defaultValue: 'UTC'},
   'studio.timezone.content-releases': {levels: ['user@project'], defaultValue: 'UTC'},
   'studio.timezone.input.{...inputId}': {levels: ['user@project'], defaultValue: 'UTC'},
+  'tours.seen': {levels: ['user'], defaultValue: [], list: true},
+  'trial.dialogs-seen.{subscriptionId}': {levels: ['user@project'], defaultValue: [], list: true},
+  'workflows.studio-plugin.view.{surface}': {levels: ['user@project'], defaultValue: {}},
 } satisfies KeyInfos
 
 export const ITEMS_KEYS = {

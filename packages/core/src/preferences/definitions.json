@@ -618,5 +618,107 @@
     "write": {},
     "maxBytes": 1048576,
     "versions": [1]
+  },
+  {
+    "key": "tours.seen",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^(?:tour):.{1,256}$"
+          },
+          "data": {
+            "not": {}
+          }
+        },
+        "required": ["ref"],
+        "additionalProperties": false
+      },
+      "default": []
+    },
+    "levels": ["user"],
+    "write": {},
+    "maxBytes": 16384,
+    "versions": [1]
+  },
+  {
+    "key": "trial.dialogs-seen.{subscriptionId}",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^(?:dialog):.{1,256}$"
+          },
+          "data": {
+            "not": {}
+          }
+        },
+        "required": ["ref"],
+        "additionalProperties": false
+      },
+      "default": []
+    },
+    "levels": ["user@project"],
+    "write": {},
+    "maxBytes": 16384,
+    "versions": [1]
+  },
+  {
+    "key": "workflows.studio-plugin.view.{surface}",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "showCompleted": {
+          "type": "string",
+          "enum": ["none", "all"]
+        },
+        "table": {
+          "type": "object",
+          "properties": {
+            "sort": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": ["asc", "desc"]
+                }
+              },
+              "required": ["column", "direction"],
+              "additionalProperties": false
+            },
+            "hidden": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "default": {}
+    },
+    "levels": ["user@project"],
+    "write": {},
+    "maxBytes": 16384,
+    "versions": [1]
   }
 ]
