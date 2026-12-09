@@ -1,6 +1,7 @@
 import {ClientError} from '@sanity/client'
 import {type CurrentUser, getProjectAccessErrorProjectId, PreferenceError} from '@sanity/sdk'
 import {
+  DatasetAccessError,
   installMessageBus,
   isDashboardEnvironment,
   resetMessageBus,
@@ -370,6 +371,22 @@ describe('LoginError', () => {
     expect(mockReset).not.toHaveBeenCalled()
     // Generic 401s should not trigger the dashboard access request flow.
     expect(mockWindowConnectionFetch).not.toHaveBeenCalled()
+  })
+
+  it("shows the dataset access screen when the dataset's ACL grants the account nothing", () => {
+    const error = new DatasetAccessError({projectId: 'abc123', dataset: 'production'})
+
+    render(
+      <ResourceProvider projectId="abc123" dataset="production" fallback={null}>
+        <LoginError error={error} resetErrorBoundary={vi.fn()} />
+      </ResourceProvider>,
+    )
+
+    expect(screen.getByText("You don't have access to this dataset")).toBeInTheDocument()
+    expect(screen.getByText('production')).toBeInTheDocument()
+    expect(screen.getByRole('button', {name: 'Sign out and switch account'})).toBeInTheDocument()
+    expect(screen.queryByText('Authentication Error')).not.toBeInTheDocument()
+    expect(mockLogout).not.toHaveBeenCalled()
   })
 
   it('explains an expired session ID on a 404', () => {
