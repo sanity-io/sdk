@@ -7,6 +7,7 @@ import {createSanityInstance, type SanityInstance} from '../../store/createSanit
 import {AuthError} from '../authError'
 import {AuthStateType} from '../authStateType'
 import {getAuthState, getClientAuthState, getCurrentUserState} from '../authStore'
+import {logout} from '../logout'
 import {subscribeToStateAndFetchCurrentUser} from '../subscribeToStateAndFetchCurrentUser'
 import {
   getOAuthTokensState,
@@ -711,6 +712,122 @@ describe('refreshOAuthTokens', () => {
     expect(readStored(storageArea)).toMatchObject({accessToken: 'stored-access'})
   })
 
+  async function startPendingRefresh(revokeResponse: Promise<void> = Promise.resolve()) {
+    const pending = deferred<typeof tokenResponse>()
+    onTestFinished(() => pending.resolve(tokenResponse))
+    const request = vi.fn((req: {url: string; body: unknown}) =>
+      req.url === '/auth/oauth/token' ? pending.promise : revokeResponse,
+    )
+    const {storageArea} = setup({
+      request,
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+    const refresh = refreshOAuthTokens(instance!)
+    // the request goes out once the Web Lock is granted
+    await vi.waitFor(() => expect(request).toHaveBeenCalled())
+    const respond = async () => {
+      pending.resolve(tokenResponse)
+      await refresh.catch(() => {})
+    }
+    return {respond, request, storageArea}
+  }
+
+  describe('when this tab clears the stored tokens, which fires no storage event', () => {
+    it('logs them out once the response arrives', async () => {
+      const {respond, storageArea} = await startPendingRefresh()
+
+      storageArea.clear()
+      await respond()
+
+      expect(readStored(storageArea)).toBeNull()
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+      expect(getOAuthTokensState(instance!).getCurrent()).toBeNull()
+    })
+
+    it('logs them out when the tokens were cleared before the refresh started', async () => {
+      const {storageArea} = setup({
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_IN})
+
+      storageArea.clear()
+      await refreshOAuthTokens(instance!)
+
+      expect(readStored(storageArea)).toBeNull()
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    })
+  })
+
+  describe('when the user logs out while it is in flight', () => {
+    it('keeps them logged out once the response arrives', async () => {
+      const {respond, storageArea} = await startPendingRefresh()
+
+      await logout(instance!)
+      await respond()
+
+      expect(readStored(storageArea)).toBeNull()
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    })
+
+    it('revokes the refresh token the response issued', async () => {
+      const {respond, request} = await startPendingRefresh()
+
+      await logout(instance!)
+      await respond()
+
+      const revoked = request.mock.calls
+        .filter(([req]) => req.url === '/auth/oauth/revoke')
+        .map(([req]) => parseBody(req.body).get('token'))
+      expect(revoked).toContain('new-refresh')
+    })
+
+    it('keeps them logged out when the response arrives before the logout has revoked their tokens', async () => {
+      const revokeResponse = deferred<void>()
+      onTestFinished(() => revokeResponse.resolve())
+      const {respond, storageArea} = await startPendingRefresh(revokeResponse.promise)
+
+      const loggingOut = logout(instance!)
+      await respond()
+
+      expect(readStored(storageArea)).toMatchObject({accessToken: 'stored-access'})
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+      revokeResponse.resolve()
+      await loggingOut
+    })
+
+    it('revokes the refresh token the response issued before the logout has revoked their tokens', async () => {
+      const revokeResponse = deferred<void>()
+      onTestFinished(() => revokeResponse.resolve())
+      const {respond, request} = await startPendingRefresh(revokeResponse.promise)
+
+      const loggingOut = logout(instance!)
+      await respond()
+      revokeResponse.resolve()
+      await loggingOut
+
+      const revoked = request.mock.calls
+        .filter(([req]) => req.url === '/auth/oauth/revoke')
+        .map(([req]) => parseBody(req.body).get('token'))
+      expect(revoked).toContain('new-refresh')
+    })
+
+    it('keeps them logged out when the logout happened in another tab', async () => {
+      vi.stubGlobal('window', new EventTarget())
+      const {respond, storageArea} = await startPendingRefresh()
+
+      // the other tab revokes and clears the shared key
+      storageArea.removeItem(OAUTH_TOKENS_KEY)
+      window.dispatchEvent(
+        Object.assign(new Event('storage'), {storageArea, key: OAUTH_TOKENS_KEY}),
+      )
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+      await respond()
+
+      expect(readStored(storageArea)).toBeNull()
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    })
+  })
+
   describe('across tabs', () => {
     // Node 22 has no `navigator.locks`; tabs on one origin share one queue per lock name.
     beforeEach(() => {
@@ -862,6 +979,26 @@ describe('refreshOAuthTokens', () => {
       expect(parseBody(request.mock.calls[0][0].body).get('refresh_token')).toBe(
         'other-tab-refresh',
       )
+    })
+
+    it('keeps the session another tab signed in to while its request was out', async () => {
+      vi.stubGlobal('window', new EventTarget())
+      const {respond, storageArea} = await startPendingRefresh()
+
+      storageArea.setItem(
+        OAUTH_TOKENS_KEY,
+        serializeTokens(otherTabTokens(new Date(Date.now() + 3600_000))),
+      )
+      window.dispatchEvent(
+        Object.assign(new Event('storage'), {storageArea, key: OAUTH_TOKENS_KEY}),
+      )
+      await respond()
+
+      expect(readStored(storageArea)).toMatchObject({accessToken: 'other-tab-access'})
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({
+        type: AuthStateType.LOGGED_IN,
+        token: 'other-tab-access',
+      })
     })
   })
 
