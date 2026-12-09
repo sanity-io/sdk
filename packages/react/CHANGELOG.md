@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.20.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.19.0...sdk-v3.20.0)
+
+_2026-12-09_
+
+### Bug Fixes
+
+- **deps:** Accept v7 of `@sanity/types` and `groq` alongside v6 (`^6.27.0 || ^7.0.0`), so apps and Studios on v7 share one copy of each with the SDK instead of installing a second, v6 copy. ([#1723](https://github.com/sanity-io/sdk/pull/1723)) ([a1eaac3](https://github.com/sanity-io/sdk/commit/a1eaac3a80f4e8ebb13277d26edef290ba0d4d85)) by [@stipsan](https://github.com/stipsan)
+
+  New installs now resolve both packages to v7, which requires Node.js 22.21 or later (v6 required 22.12). On earlier Node.js 22 releases, package managers that enforce `engines`, such as Yarn 1, refuse to install v7, so upgrade Node.js or keep v6 in your lockfile.
+- **react:** Hooks that read through the fetcher cache, like `useApplications`, no longer refetch on a re-render once their data is more than 30 seconds old. They keep one subscription while the instance and options are unchanged, including when the options are passed as a new but equal object on each render. A preference that names no organization still follows the Dashboard's current one. ([#1684](https://github.com/sanity-io/sdk/pull/1684)) ([98aac28](https://github.com/sanity-io/sdk/commit/98aac2873ea69326661c355b979bda222fd74018)) by [@annez](https://github.com/annez)
+- **deps:** Update dependencies: `@sanity/id-utils@2.0.0` ([#1693](https://github.com/sanity-io/sdk/pull/1693)) ([1556a4e](https://github.com/sanity-io/sdk/commit/1556a4e46bec39244faf3d7e94ad5cb256fa7741)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@module-federation/runtime@2.9.7` ([#1695](https://github.com/sanity-io/sdk/pull/1695)) ([0e0ab5c](https://github.com/sanity-io/sdk/commit/0e0ab5cb0420c05a8997c7a754428a71b41e8f87)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sanity/client@8.18.0`, `@sanity/pkg-utils@14.3.4`, `@sanity/types@6.27.0` ([#1668](https://github.com/sanity-io/sdk/pull/1668)) ([426e90d](https://github.com/sanity-io/sdk/commit/426e90de17447ac251f77dc5996981c10b2dcdab)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.23.0` ([#1697](https://github.com/sanity-io/sdk/pull/1697)) ([95dab64](https://github.com/sanity-io/sdk/commit/95dab6443fe311d3032ac60422e6fdbbbd9123ee)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.20.0
+
 ## 3.19.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.18.0...sdk-v3.19.0)
