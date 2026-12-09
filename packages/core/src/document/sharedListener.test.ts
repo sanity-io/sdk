@@ -1,4 +1,6 @@
 import {
+  ClientError,
+  ConnectionFailedError,
   type ListenEvent,
   type MutationEvent,
   type ReconnectEvent,
@@ -11,6 +13,8 @@ import {forkJoin, lastValueFrom, of, Subject, throwError} from 'rxjs'
 import {bufferTime, catchError, toArray} from 'rxjs/operators'
 import {afterEach, beforeEach, describe, expect, it, type Mock, vi} from 'vitest'
 
+import {setAuthToken} from '../auth/authStore'
+import {getProjectAccessErrorDetails} from '../auth/projectAccessError'
 import {getClientState} from '../client/clientStore'
 import {createSanityInstance} from '../store/createSanityInstance'
 import {type StateSource} from '../store/createStateSourceAction'
@@ -190,6 +194,178 @@ describe('createSharedListener', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(events).toEqual([welcomeEvent])
     subscription.unsubscribe()
+  })
+})
+
+describe('createSharedListener when the listener is rejected with a 401', () => {
+  const resource = {projectId: 'p', dataset: 'd'}
+  let rejection: ConnectionFailedError
+  let accessCheck: Subject<unknown>
+  let fetch: Mock
+
+  const apiError = (statusCode: number, body: unknown) =>
+    new ClientError({
+      statusCode,
+      headers: {},
+      body,
+      url: 'https://p.api.sanity.io/v2025-05-06/data/query/d',
+      method: 'GET',
+    } as ConstructorParameters<typeof ClientError>[0])
+  const notAMember = (projectID: string) =>
+    apiError(401, {
+      error: {
+        type: 'projectUserNotFoundError',
+        description: `project user not found for user ID "gUser" in project "${projectID}"`,
+        projectID,
+        userID: 'gUser',
+      },
+    })
+
+  const errorOf = (sharedListener: ReturnType<typeof createSharedListener>) => {
+    let error: unknown
+    const subscription = sharedListener.events.subscribe({error: (e) => (error = e)})
+    return {get: () => error, unsubscribe: () => subscription.unsubscribe()}
+  }
+
+  beforeEach(() => {
+    rejection = new ConnectionFailedError('EventSource connection failed', {status: 401})
+    accessCheck = new Subject()
+    fetch = vi.fn(() => accessCheck.asObservable())
+    vi.mocked(getClientState).mockReturnValue({
+      observable: of({
+        listen: vi.fn(() => throwError(() => rejection)),
+        observable: {fetch},
+      } as unknown as SanityClient),
+    } as StateSource<SanityClient>)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.clearAllMocks()
+  })
+
+  it("reports the project's access error when the user isn't a member", () => {
+    const received = errorOf(createSharedListener(instance, resource))
+
+    accessCheck.error(notAMember('p'))
+
+    expect(getProjectAccessErrorDetails(received.get())?.projectId).toBe('p')
+    expect(fetch).toHaveBeenCalledWith(
+      'count(*[false])',
+      {},
+      {tag: 'document-listener.access-check'},
+    )
+  })
+
+  it.each([
+    ['names another project', notAMember('other')],
+    ['is a session error', apiError(401, {message: 'Session not found'})],
+    ['is another status', apiError(500, {message: 'Internal error'})],
+  ])('keeps the rejection when the access check %s', (_, checkError) => {
+    const received = errorOf(createSharedListener(instance, resource))
+
+    accessCheck.error(checkError)
+
+    expect(received.get()).toBe(rejection)
+  })
+
+  it('keeps the rejection when the access check succeeds', () => {
+    const received = errorOf(createSharedListener(instance, resource))
+
+    accessCheck.next({result: 0})
+    accessCheck.complete()
+
+    expect(received.get()).toBe(rejection)
+  })
+
+  it('keeps the rejection when the access check takes too long', async () => {
+    vi.useFakeTimers()
+    const received = errorOf(createSharedListener(instance, resource))
+
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(received.get()).toBeUndefined()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(received.get()).toBe(rejection)
+    expect(accessCheck.observed).toBe(false)
+  })
+
+  it('keeps the rejection and drops the access check when the credential changes', () => {
+    const received = errorOf(createSharedListener(instance, resource))
+    expect(accessCheck.observed).toBe(true)
+
+    setAuthToken(instance, 'renewed-token')
+
+    expect(received.get()).toBe(rejection)
+    expect(accessCheck.observed).toBe(false)
+    accessCheck.error(notAMember('p'))
+    expect(received.get()).toBe(rejection)
+  })
+
+  it('runs one access check per rejected connection, whatever the number of subscribers', () => {
+    const sharedListener = createSharedListener(instance, resource)
+    const first = errorOf(sharedListener)
+    const second = errorOf(sharedListener)
+
+    accessCheck.error(notAMember('p'))
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(getProjectAccessErrorDetails(first.get())?.projectId).toBe('p')
+    expect(getProjectAccessErrorDetails(second.get())?.projectId).toBe('p')
+  })
+
+  it('checks again for each rejected connection, so a refusal never stands in for a later session error', () => {
+    const checks: Subject<unknown>[] = []
+    fetch.mockImplementation(() => {
+      const check = new Subject<unknown>()
+      checks.push(check)
+      return check
+    })
+    const sharedListener = createSharedListener(instance, resource)
+
+    const first = errorOf(sharedListener)
+    checks[0].error(notAMember('p'))
+    expect(getProjectAccessErrorDetails(first.get())?.projectId).toBe('p')
+
+    const second = errorOf(sharedListener)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    checks[1].error(apiError(401, {message: 'Session not found'}))
+    expect(second.get()).toBe(rejection)
+  })
+
+  it('stops the access check once the listener closes after the last subscriber leaves', () => {
+    vi.useFakeTimers()
+    const received = errorOf(createSharedListener(instance, resource))
+    expect(accessCheck.observed).toBe(true)
+
+    received.unsubscribe()
+    vi.advanceTimersByTime(UPSTREAM_CLOSE_DELAY_MS)
+
+    expect(accessCheck.observed).toBe(false)
+  })
+
+  it.each([
+    ['another status', new ConnectionFailedError('EventSource connection failed', {status: 403})],
+    ['no status', new ConnectionFailedError('EventSource connection failed')],
+  ])('makes no access check for a rejection with %s', (_, listenerError) => {
+    vi.mocked(getClientState).mockReturnValue({
+      observable: of({
+        listen: vi.fn(() => throwError(() => listenerError)),
+        observable: {fetch},
+      } as unknown as SanityClient),
+    } as StateSource<SanityClient>)
+
+    const received = errorOf(createSharedListener(instance, resource))
+
+    expect(received.get()).toBe(listenerError)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("makes no access check for a resource that isn't a project's dataset", () => {
+    const received = errorOf(createSharedListener(instance, {mediaLibraryId: 'ml'}))
+
+    expect(received.get()).toBe(rejection)
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 

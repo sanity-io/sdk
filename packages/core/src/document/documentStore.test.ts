@@ -3,6 +3,7 @@ import {
   type BaseMutationOptions,
   ChannelError,
   ClientError,
+  ConnectionFailedError,
   DisconnectError,
   type FilteredResponseQueryOptions,
   type ListenEvent,
@@ -30,6 +31,8 @@ import {
   first,
   firstValueFrom,
   from,
+  ignoreElements,
+  lastValueFrom,
   Observable,
   of,
   ReplaySubject,
@@ -39,6 +42,7 @@ import {
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 
 import {setAuthToken} from '../auth/authStore'
+import {getProjectAccessErrorDetails} from '../auth/projectAccessError'
 import {getClientState} from '../client/clientStore'
 import {createDocumentHandle} from '../config/handles'
 import {type DocumentHandle} from '../config/sanityConfig'
@@ -2455,5 +2459,96 @@ it('resubmits held text edits as soon as the credentials change, in order and on
     unsubscribe()
     unsubscribeEvents()
     vi.mocked(client.action).mockImplementation(actualAction)
+  }
+})
+
+it("shows a non-member the project's access error when the document listener is rejected", async () => {
+  const actual = await vi.importActual<typeof import('./sharedListener')>('./sharedListener')
+  vi.mocked(createSharedListener).mockImplementationOnce(actual.createSharedListener)
+  const connections: Subject<ListenEvent<SanityDocument>>[] = []
+  Object.assign(client, {
+    listen: vi.fn(() => {
+      const connection = new Subject<ListenEvent<SanityDocument>>()
+      connections.push(connection)
+      return connection
+    }),
+  })
+  const actualFetch = vi.mocked(client.fetch).getMockImplementation()
+  vi.mocked(client.fetch).mockRejectedValue(
+    new ClientError({
+      statusCode: 401,
+      headers: {},
+      body: {
+        error: {
+          type: 'projectUserNotFoundError',
+          description: 'project user not found for user ID "gUser" in project "p"',
+          projectID: 'p',
+          userID: 'gUser',
+        },
+      },
+    } as ConstructorParameters<typeof ClientError>[0]),
+  )
+  const nonMemberInstance = createSanityInstance({projectId: 'p', dataset: 'non-member'})
+  const documentState = getDocumentState(
+    nonMemberInstance,
+    createDocumentHandle({documentId: 'rejected-doc', documentType: 'book'}),
+  )
+  const failure = lastValueFrom(documentState.observable.pipe(ignoreElements())).catch(
+    (error: unknown) => error,
+  )
+
+  try {
+    await vi.waitFor(() => expect(connections[0]?.observed).toBe(true))
+    connections[0].error(new ConnectionFailedError('EventSource connection failed', {status: 401}))
+
+    expect(getProjectAccessErrorDetails(await failure)).toMatchObject({projectId: 'p'})
+  } finally {
+    nonMemberInstance.dispose()
+    if (actualFetch) vi.mocked(client.fetch).mockImplementation(actualFetch)
+  }
+})
+
+it('reconnects and loads the document when the credential changes during an access check', async () => {
+  const actual = await vi.importActual<typeof import('./sharedListener')>('./sharedListener')
+  vi.mocked(createSharedListener).mockImplementationOnce(actual.createSharedListener)
+  const connections: Subject<ListenEvent<SanityDocument>>[] = []
+  const listen = vi.fn(() => {
+    const connection = new Subject<ListenEvent<SanityDocument>>()
+    connections.push(connection)
+    return connection
+  })
+  Object.assign(client, {listen})
+  const actualFetch = vi.mocked(client.fetch).getMockImplementation()
+  // The access check never answers, so only the credential change can end it;
+  // later fetches load the document as usual
+  vi.mocked(client.fetch).mockReturnValueOnce(new Promise(() => {}))
+  const renewedInstance = createSanityInstance({projectId: 'p', dataset: 'renewed-session'})
+  const documentState = getDocumentState(
+    renewedInstance,
+    createDocumentHandle({documentId: 'existing-doc', documentType: 'book'}),
+  )
+  const unsubscribeBefore = documentState.subscribe()
+  let unsubscribeAfter = () => {}
+
+  try {
+    await vi.waitFor(() => expect(connections[0]?.observed).toBe(true))
+    connections[0].error(new ConnectionFailedError('EventSource connection failed', {status: 401}))
+    await vi.waitFor(() => expect(client.fetch).toHaveBeenCalledTimes(1))
+
+    setAuthToken(renewedInstance, 'renewed-token')
+    // the app's boundary resets on the new token and reads the document again
+    unsubscribeAfter = documentState.subscribe()
+
+    await vi.waitFor(() => expect(connections[1]?.observed).toBe(true))
+    connections[1].next({type: 'welcome', listenerName: 'l2'} as ListenEvent<SanityDocument>)
+    await vi.waitFor(() =>
+      expect(documentState.getCurrent()).toMatchObject({title: 'existing doc'}),
+    )
+    expect(listen).toHaveBeenCalledTimes(2)
+  } finally {
+    unsubscribeBefore()
+    unsubscribeAfter()
+    renewedInstance.dispose()
+    if (actualFetch) vi.mocked(client.fetch).mockImplementation(actualFetch)
   }
 })
