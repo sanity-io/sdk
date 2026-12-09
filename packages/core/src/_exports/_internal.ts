@@ -50,6 +50,7 @@ export {
   type Fetcher,
   type FetcherDefinition,
   type FetcherSnapshot,
+  getFetcherKey,
   type MutationDefinition,
   type MutationResult,
   type PagedFetcher,
