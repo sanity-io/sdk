@@ -2,6 +2,7 @@ import {ClientError, ConnectionFailedError, isTimeoutError, ServerError} from '@
 
 import {MessageBusError} from '../dashboard/messageBus/bus'
 import {TopicError} from '../dashboard/messageBus/topicStore'
+import {DatasetAccessError} from '../document/datasetAccessError'
 import {DocumentInaccessibleError} from '../document/documentInaccessibleError'
 import {ActionError} from '../document/processActions/shared'
 import {PreferenceError} from '../preferences/preferenceError'
@@ -28,6 +29,7 @@ function isKnownErrorInstance(error: unknown): boolean {
   // Built per call so the classes are read after every module has finished loading
   const knownClasses = [
     ActionError,
+    DatasetAccessError,
     DocumentInaccessibleError,
     MessageBusError,
     PreferenceError,

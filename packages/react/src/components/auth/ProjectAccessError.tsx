@@ -2,17 +2,16 @@ import {type CurrentUser} from '@sanity/sdk'
 import {
   getSignInMethodLabel,
   isDashboardEnvironment,
-  isStudioConfig,
   type ProjectAccessErrorDetails,
 } from '@sanity/sdk/_internal'
-import {Suspense, useCallback} from 'react'
+import {Suspense} from 'react'
 
 import {useCurrentUser} from '../../hooks/auth/useCurrentUser'
-import {useLogOut} from '../../hooks/auth/useLogOut'
 import {useSanityInstance} from '../../hooks/context/useSanityInstance'
 import {Error} from '../errors/Error'
 import styles from '../errors/Error.styles'
 import {DashboardAccessRequest} from './DashboardAccessRequest'
+import {useSwitchAccount} from './useSwitchAccount'
 
 function describeSignedInAccount(user: CurrentUser | null, project: string): string {
   if (!user) return `The account you're signed in with isn't a member of ${project}.`
@@ -55,7 +54,6 @@ export function ProjectAccessError({
   resetErrorBoundary,
 }: ProjectAccessErrorProps): React.ReactNode {
   const currentUser = useCurrentUser()
-  const logout = useLogOut()
   const instance = useSanityInstance()
   const isInDashboard = isDashboardEnvironment(instance)
   // The API names the project it rejected, which can differ from the
@@ -63,17 +61,7 @@ export function ProjectAccessError({
   const projectId = details.projectId ?? instance.config.projectId
   const supportDetails = getSupportDetails(projectId, details)
 
-  const handleSignOut = useCallback(async () => {
-    await logout()
-    resetErrorBoundary()
-  }, [logout, resetErrorBoundary])
-
-  // Signing out only helps when the SDK owns the session. The dashboard and
-  // Studio own theirs, and a static token survives logout.
-  const onSignOut =
-    isInDashboard || isStudioConfig(instance.config) || instance.config.auth?.token
-      ? undefined
-      : handleSignOut
+  const onSignOut = useSwitchAccount(resetErrorBoundary)
 
   return (
     <>

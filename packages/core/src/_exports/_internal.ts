@@ -34,6 +34,7 @@ export {
 export type {ApplicationStatus, ApplicationStatusUpdate} from '../dashboard/messageBus/topics'
 export {getTopicState, resolveTopic} from '../dashboard/messageBus/topicStore'
 export {getWorkerClient, type WorkerConnection} from '../dashboard/messageBus/workerStore'
+export {DatasetAccessError} from '../document/datasetAccessError'
 export {reportError} from '../errorReporting/errorReporter'
 export {markSdkError} from '../errorReporting/sdkErrorOrigin'
 export {getBusFavoriteState, resolveBusFavorite, setBusFavorite} from '../favorites/busFavorites'
