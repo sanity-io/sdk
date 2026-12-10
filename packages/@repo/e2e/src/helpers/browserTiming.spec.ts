@@ -100,22 +100,31 @@ test('preserves action failures and allows a subsequent measurement', async ({pa
   expect(Number.isFinite(duration)).toBe(true)
 })
 
-test('times out even while the action is still pending', async ({page}) => {
-  let finishAction = () => {}
-  const action = new Promise<void>((resolve) => {
-    finishAction = resolve
+for (const matchesDom of [false, true]) {
+  test(`times out while the action is pending and DOM match is ${matchesDom}`, async ({page}) => {
+    let finishAction = () => {}
+    const action = new Promise<void>((resolve) => {
+      finishAction = resolve
+    })
+    try {
+      await expect(
+        measureBrowserTiming({
+          scope: page.locator('html'),
+          target: 'output',
+          expectedText: 'After',
+          timeout: 100,
+          action: async () => {
+            if (matchesDom) {
+              await page.locator('output').evaluate((output) => {
+                output.textContent = 'After'
+              })
+            }
+            await action
+          },
+        }),
+      ).rejects.toThrow(matchesDom ? 'timed out waiting for action to settle' : 'timed out')
+    } finally {
+      finishAction()
+    }
   })
-  try {
-    await expect(
-      measureBrowserTiming({
-        scope: page.locator('html'),
-        target: 'output',
-        expectedText: 'After',
-        timeout: 100,
-        action: () => action,
-      }),
-    ).rejects.toThrow('timed out')
-  } finally {
-    finishAction()
-  }
-})
+}

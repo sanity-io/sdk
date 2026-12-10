@@ -64,11 +64,15 @@ export async function measureBrowserTiming({
       if (startOn) root.querySelector(startOn)
 
       let startedAt: number | undefined
+      let durationMs: number | undefined
+      let actionFinished = false
       let finished = false
       const browser = root.ownerDocument.defaultView!
       const observer = new MutationObserver(() => {
         if (startedAt !== undefined && isMatchingExpectedText()) {
-          finish({durationMs: performance.now() - startedAt})
+          durationMs = performance.now() - startedAt
+          observer.disconnect()
+          if (actionFinished) finish({durationMs})
         }
       })
       const onClick = (event: Event) => {
@@ -94,17 +98,24 @@ export async function measureBrowserTiming({
         resolveResult(outcome)
       }
 
-      const timeoutId = browser.setTimeout(
-        () => finish({error: `Browser timing timed out waiting for ${target}`}),
-        timeoutMs,
-      )
+      const timeoutId = browser.setTimeout(() => {
+        const pending = durationMs === undefined ? target : 'action to settle'
+        finish({error: `Browser timing timed out waiting for ${pending}`})
+      }, timeoutMs)
       observer.observe(root, {subtree: true, childList: true, characterData: true})
       if (startOn) root.addEventListener('click', onClick, true)
       else startedAt = performance.now()
 
       // Resolve failures as data so a timeout during action does not cause an
       // unhandled rejection before the runner reads the result.
-      return {result, cancel: () => finish({error: 'Browser timing cancelled'})}
+      return {
+        result,
+        completeAction: () => {
+          actionFinished = true
+          if (durationMs !== undefined) finish({durationMs})
+        },
+        cancel: () => finish({error: 'Browser timing cancelled'}),
+      }
     },
     {...options, timeoutMs: timeout},
   )
@@ -116,7 +127,9 @@ export async function measureBrowserTiming({
         if ('error' in outcome) throw new Error(outcome.error)
         return outcome.durationMs
       }),
-      Promise.resolve().then(action),
+      Promise.resolve()
+        .then(action)
+        .then(() => timer.evaluate((value) => value.completeAction())),
     ])
     return durationMs
   } finally {
