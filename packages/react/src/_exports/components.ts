@@ -1,4 +1,4 @@
 import '@sanity/ui/styles.css'
 
-export * as AppPanel from '../ui/app-panel/AppPanel'
-export * as AppTile from '../ui/app-tile/AppTile'
+export {AppPanel} from '../ui/app-panel/AppPanel'
+export {AppTile} from '../ui/app-tile/AppTile'

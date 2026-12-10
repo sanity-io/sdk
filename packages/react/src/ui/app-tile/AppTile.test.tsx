@@ -4,7 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'v
 
 import {render, screen, viewApplication} from '../../../test/test-utils'
 import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
-import * as AppTile from './AppTile'
+import {AppTile} from './AppTile'
 
 const MESSAGE_BUS_KEY = Symbol.for('sanity.os.bus')
 const RootContext = getDashboardRootContext()
@@ -49,10 +49,10 @@ describe('AppTile', () => {
   it("shows the view's title as a level 3 heading", () => {
     render(
       <RootContext.Provider value={tileRoot({title: 'Recent apps'})}>
-        <AppTile.Root>
+        <AppTile>
           <AppTile.Header />
           <AppTile.Body>Drop Desk</AppTile.Body>
-        </AppTile.Root>
+        </AppTile>
       </RootContext.Provider>,
     )
 
@@ -63,14 +63,14 @@ describe('AppTile', () => {
   it("sets data-size to the tile's size", () => {
     render(
       <RootContext.Provider value={tileRoot({size: 'small'})}>
-        <AppTile.Root data-testid="tile" />
+        <AppTile data-testid="tile" />
       </RootContext.Provider>,
     )
 
     expect(screen.getByTestId('tile')).toHaveAttribute('data-size', 'small')
   })
 
-  it('throws when AppTile.Root renders in a panel view', () => {
+  it('throws when AppTile renders in a panel view', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
     const panelRoot = {
@@ -82,7 +82,7 @@ describe('AppTile', () => {
     expect(() =>
       render(
         <RootContext.Provider value={panelRoot}>
-          <AppTile.Root />
+          <AppTile />
         </RootContext.Provider>,
       ),
     ).toThrow('useTile must be called inside a tile view, not a panel view')

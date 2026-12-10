@@ -4,7 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'v
 
 import {fireEvent, render, screen, viewApplication} from '../../../test/test-utils'
 import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
-import * as AppPanel from './AppPanel'
+import {AppPanel} from './AppPanel'
 
 const MESSAGE_BUS_KEY = Symbol.for('sanity.os.bus')
 const RootContext = getDashboardRootContext()
@@ -46,10 +46,10 @@ describe('AppPanel', () => {
   it("shows the view's title as the panel heading", () => {
     render(
       <RootContext.Provider value={panelRoot({title: 'Favorites'})}>
-        <AppPanel.Root>
+        <AppPanel>
           <AppPanel.Header />
           <AppPanel.Body>Trailhead Shell Jacket</AppPanel.Body>
-        </AppPanel.Root>
+        </AppPanel>
       </RootContext.Provider>,
     )
 
@@ -62,9 +62,9 @@ describe('AppPanel', () => {
 
     render(
       <RootContext.Provider value={panelRoot({onClose})}>
-        <AppPanel.Root>
+        <AppPanel>
           <AppPanel.Header />
-        </AppPanel.Root>
+        </AppPanel>
       </RootContext.Provider>,
     )
 
@@ -75,9 +75,9 @@ describe('AppPanel', () => {
   it('shows the Header title instead of the view title', () => {
     render(
       <RootContext.Provider value={panelRoot({title: 'Favorites'})}>
-        <AppPanel.Root>
+        <AppPanel>
           <AppPanel.Header title="Starred documents" />
-        </AppPanel.Root>
+        </AppPanel>
       </RootContext.Provider>,
     )
 
@@ -88,9 +88,9 @@ describe('AppPanel', () => {
   it('shows its own actions beside the close button, named by closeLabel', () => {
     render(
       <RootContext.Provider value={panelRoot()}>
-        <AppPanel.Root>
+        <AppPanel>
           <AppPanel.Header actions={<AppPanel.Button text="Clear all" />} closeLabel="Stäng" />
-        </AppPanel.Root>
+        </AppPanel>
       </RootContext.Provider>,
     )
 
@@ -101,10 +101,10 @@ describe('AppPanel', () => {
   it('hides a hidden Body', () => {
     render(
       <RootContext.Provider value={panelRoot()}>
-        <AppPanel.Root>
+        <AppPanel>
           <AppPanel.Body hidden>Trailhead Shell Jacket</AppPanel.Body>
           <AppPanel.Body>Drop Desk</AppPanel.Body>
-        </AppPanel.Root>
+        </AppPanel>
       </RootContext.Provider>,
     )
 
@@ -112,25 +112,25 @@ describe('AppPanel', () => {
     expect(screen.getByText('Drop Desk')).toBeVisible()
   })
 
-  it('tells the developer to render AppPanel.Root inside SanityApp when no provider is above it', () => {
+  it('tells the developer to render AppPanel inside SanityApp when no provider is above it', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
 
     expect(() =>
       render(
         <RootContext.Provider value={panelRoot()}>
-          <AppPanel.Root>
+          <AppPanel>
             <AppPanel.Header />
-          </AppPanel.Root>
+          </AppPanel>
         </RootContext.Provider>,
         {wrapper: Fragment},
       ),
     ).toThrow(
-      'AppPanel.Root needs a SanityApp or ResourceProvider above it. Render AppPanel.Root inside SanityApp in your panel component.',
+      'AppPanel needs a SanityApp or ResourceProvider above it. Render AppPanel inside SanityApp in your panel component.',
     )
   })
 
-  it('throws when AppPanel.Root renders in a tile view', () => {
+  it('throws when AppPanel renders in a tile view', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     onTestFinished(() => consoleError.mockRestore())
     const tileRoot = {
@@ -142,7 +142,7 @@ describe('AppPanel', () => {
     expect(() =>
       render(
         <RootContext.Provider value={tileRoot}>
-          <AppPanel.Root />
+          <AppPanel />
         </RootContext.Provider>,
       ),
     ).toThrow('usePanel must be called inside a panel view, not a tile view')
