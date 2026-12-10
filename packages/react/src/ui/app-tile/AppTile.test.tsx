@@ -1,10 +1,9 @@
 import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
-import {type TileView, type View} from '@sanity/sdk/dashboard'
 import {type ComponentProps} from 'react'
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {render, screen, viewApplication} from '../../../test/test-utils'
-import {getDashboardRootContext} from '../../dashboard/module'
+import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
 import * as AppTile from './AppTile'
 
 const MESSAGE_BUS_KEY = Symbol.for('sanity.os.bus')
@@ -18,19 +17,20 @@ const VIEW_FIXTURE = {
   name: 'inbox',
   title: 'Inbox',
   version: '2',
-} satisfies Omit<View, 'metadata' | 'surface'>
+  surface: 'tile',
+} satisfies Omit<ViewRootProps<'tile'>['view'], 'metadata'>
 
 function tileRoot({
   size = 'large',
   title = 'Inbox',
 }: {
-  size?: TileView['metadata']['size']
+  size?: ViewRootProps<'tile'>['view']['metadata']['size']
   title?: string
 } = {}): ComponentProps<typeof RootContext.Provider>['value'] {
   return {
     signal,
     viewType: 'tile',
-    props: {view: {...VIEW_FIXTURE, title, metadata: {size}, surface: 'tile'}},
+    props: {view: {...VIEW_FIXTURE, title, metadata: {size}}},
   }
 }
 

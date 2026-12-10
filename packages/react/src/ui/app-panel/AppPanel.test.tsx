@@ -1,10 +1,9 @@
 import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
-import {type View} from '@sanity/sdk/dashboard'
 import {type ComponentProps} from 'react'
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {fireEvent, render, screen, viewApplication} from '../../../test/test-utils'
-import {getDashboardRootContext} from '../../dashboard/module'
+import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
 import * as AppPanel from './AppPanel'
 
 const MESSAGE_BUS_KEY = Symbol.for('sanity.os.bus')
@@ -18,7 +17,9 @@ const VIEW_FIXTURE = {
   name: 'inbox',
   title: 'Inbox',
   version: '2',
-} satisfies Omit<View, 'metadata' | 'surface'>
+  metadata: null,
+  surface: 'panel',
+} satisfies ViewRootProps<'panel'>['view']
 
 function panelRoot({onClose = () => {}, title = 'Inbox'} = {}): ComponentProps<
   typeof RootContext.Provider
@@ -26,7 +27,7 @@ function panelRoot({onClose = () => {}, title = 'Inbox'} = {}): ComponentProps<
   return {
     signal,
     viewType: 'panel',
-    props: {onClose, view: {...VIEW_FIXTURE, title, metadata: null, surface: 'panel'}},
+    props: {onClose, view: {...VIEW_FIXTURE, title}},
   }
 }
 
