@@ -2,10 +2,26 @@ import {Box, Flex, Text} from '@sanity/ui'
 import {type ReactNode} from 'react'
 
 export interface ViewHeaderProps {
+  /**
+   * Controls for the whole view, such as refresh. Render at the end of the title row.
+   */
   actions?: ReactNode
+  /**
+   * Content under the title row, such as tabs or a search field.
+   */
   below?: ReactNode
+  /**
+   * Heading level of the title, `h2` to `h4`.
+   */
   level?: 2 | 3 | 4
+  /**
+   * Secondary text after the title, such as a document count.
+   * @remarks Rendered outside the heading, so it isn't part of the title's accessible name.
+   */
   note?: ReactNode
+  /**
+   * Heading text.
+   */
   title: ReactNode
 }
 

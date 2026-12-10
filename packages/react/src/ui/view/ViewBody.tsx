@@ -5,6 +5,13 @@ import {bottomEdge, scrollArea, scrollEdge, scroller, topEdge} from './ViewBody.
 
 type ViewBodyProps = Omit<ComponentProps<typeof Box>, 'as' | 'flexBasis' | 'flexGrow' | 'overflow'>
 
+/**
+ * Renders the view's scrollable content area, between the header and the footer. Shows a shadow
+ * on an edge while content overflows past it.
+ *
+ * @beta
+ * @category Components
+ */
 export function ViewBody({className, hidden, padding = 2, ...props}: ViewBodyProps): ReactNode {
   return (
     <div className={scrollArea}>

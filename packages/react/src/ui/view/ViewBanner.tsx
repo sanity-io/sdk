@@ -8,6 +8,15 @@ type ViewBannerProps = Omit<ComponentProps<typeof Card>, 'children' | 'tone'> & 
   tone?: Exclude<ComponentProps<typeof Card>['tone'], 'default'>
 }
 
+/**
+ * Renders a status message for the whole view, with an optional icon and action.
+ *
+ * @remarks
+ * Place it between `Header` and `Body`. `tone` sets the color and defaults to `neutral`.
+ *
+ * @beta
+ * @category Components
+ */
 export function ViewBanner({
   action,
   children,
