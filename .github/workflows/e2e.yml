@@ -25,6 +25,8 @@ jobs:
     # Browser matrix to parallelise executions.
     strategy:
       fail-fast: false
+      # Run browsers one after another so their e2e jobs never overlap.
+      max-parallel: 1
       matrix:
         browser: [chromium, firefox, webkit]
 
