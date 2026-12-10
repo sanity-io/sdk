@@ -652,6 +652,8 @@ const startFetch = (
     })
       .pipe(
         take(1),
+        // In the chain, so tags that can't be read from the answer fail the fetch like a refusal
+        map((data) => ({data, tags: computeTags(def, data, params)})),
         tap({
           error: (error: unknown) => {
             record.failure = {error}
@@ -678,7 +680,7 @@ const startFetch = (
         }),
       )
       .subscribe({
-        next: (data) => {
+        next: ({data, tags}) => {
           const current = state.get().entries[key]
           // An entry with nothing confirmed, like one showing only a change or a fallback, has
           // nothing newer than this result, so it takes it
@@ -716,7 +718,7 @@ const startFetch = (
                     data,
                     error: undefined,
                     dataUpdatedAt: Date.now(),
-                    tags: computeTags(def, data, params),
+                    tags,
                   },
                   prev.pending,
                 ),
@@ -732,7 +734,7 @@ const startFetch = (
             dataUpdatedAt: Date.now(),
             isFetching: false,
             forcedStale: false,
-            tags: computeTags(def, data, params),
+            tags,
           }))
           resolve(data)
         },

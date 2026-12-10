@@ -343,6 +343,80 @@ describe('fetcherStore', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
 
+  describe('when the fetcher cannot read its tags from an answer', () => {
+    const untaggable = (name: string, ...answers: ({id: string} | undefined)[]) => {
+      const fetchSpy = answerInTurn(...answers.map((answer) => of(answer as {id: string})))
+      return defineFetcher<[], {id: string}>({
+        name,
+        getKey: () => 'k',
+        fetch: () => fetchSpy,
+        tags: (data) => [{type: 'thing', id: data.id}],
+      })
+    }
+
+    const trackUnhandled = () => {
+      const unhandled: unknown[] = []
+      const {onUnhandledError} = config
+      config.onUnhandledError = (error) => unhandled.push(error)
+      onTestFinished(() => void (config.onUnhandledError = onUnhandledError))
+      return unhandled
+    }
+
+    it('rejects a first fetch and shows the error, without an unhandled error', async () => {
+      const unhandled = trackUnhandled()
+      const fetcher = untaggable('untaggable-first', undefined)
+
+      await expect(fetcher.resolveState(instance)).rejects.toBeInstanceOf(TypeError)
+      expect(fetcher.getState(instance).getCurrent()).toMatchObject({
+        status: 'error',
+        error: expect.any(TypeError),
+        isFetching: false,
+      })
+      // rxjs reports an error thrown in a subscriber on a timeout
+      await flush()
+      expect(unhandled.map(String)).toEqual([])
+    })
+
+    it('rejects a refetch and keeps the data with the error, without an unhandled error', async () => {
+      const unhandled = trackUnhandled()
+      const fetcher = untaggable('untaggable-refetch', {id: 'a'}, undefined)
+      await fetcher.resolveState(instance)
+
+      await expect(fetcher.refetch(instance)).rejects.toBeInstanceOf(TypeError)
+      expect(fetcher.getState(instance).getCurrent()).toMatchObject({
+        status: 'success',
+        data: {id: 'a'},
+        error: expect.any(TypeError),
+        isFetching: false,
+      })
+      // rxjs reports an error thrown in a subscriber on a timeout
+      await flush()
+      expect(unhandled.map(String)).toEqual([])
+    })
+  })
+
+  it('refetches an entry when a mutation invalidates a tag read from its answer', async () => {
+    const fetchSpy = answerInTurn(of({id: 'a', version: 1}), of({id: 'a', version: 2}))
+    const fetcher = defineFetcher<[], {id: string; version: number}>({
+      name: 'tagged-by-answer',
+      getKey: () => 'k',
+      fetch: () => fetchSpy,
+      tags: (data) => [{type: 'thing', id: data.id}],
+    })
+    const source = fetcher.getState(instance)
+    onTestFinished(source.subscribe())
+    await vi.waitFor(() => expect(source.getCurrent().data).toEqual({id: 'a', version: 1}))
+
+    const {invalidated} = await defineMutation<void, null>({
+      name: 'change-thing-a',
+      mutationFn: () => () => of(null),
+      invalidates: [{type: 'thing', id: 'a'}],
+    })(instance, undefined)
+    await invalidated
+
+    expect(source.getCurrent().data).toEqual({id: 'a', version: 2})
+  })
+
   it('stops retrying a failed fetch a second after its last subscriber leaves, and fetches again on the next subscribe', async () => {
     vi.useFakeTimers()
     const fetchSpy = answerInTurn(
