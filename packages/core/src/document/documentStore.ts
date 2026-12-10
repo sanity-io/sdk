@@ -46,6 +46,7 @@ import {createStateSourceAction, type StateSource} from '../store/createStateSou
 import {defineStore, type StoreContext} from '../store/defineStore'
 import {type ResolveDocument} from '../typegen/resolve'
 import {type DocumentAction} from './actions'
+import {DatasetAccessError} from './datasetAccessError'
 import {
   ACL_RETRY_BASE_DELAY,
   ACL_RETRY_MAX_DELAY,
@@ -333,7 +334,12 @@ type PermissionsStateOptions = {
 export const getPermissionsState = bindActionByResource(
   documentStore,
   createStateSourceAction({
-    selector: calculatePermissions,
+    selector: (context, options: PermissionsStateOptions) => {
+      const error = getStoreError(context.state)
+      if (error) throw error
+
+      return calculatePermissions(context, options)
+    },
     onSubscribe: (context, {actions}: PermissionsStateOptions) => {
       manageSubscriberIds(context, actions)
     },
@@ -608,6 +614,18 @@ const subscribeToClientAndFetchDatasetAcl = ({
   return clients$
     .pipe(
       switchMap((client) => client.observable.request<DatasetAcl>({url, tag: 'acl.get'})),
+      map((datasetAcl) => {
+        // An empty ACL grants nothing, so a listener would only be rejected with an
+        // untyped 401. Failing here gives readers an error that says what is wrong.
+        // Media library ACL requests already return 401 to users who can't read the
+        // library, so an empty ACL doesn't happen there. Canvas ACLs can be empty
+        // too, but DatasetAccessError only describes a dataset.
+        if (datasetAcl.length === 0 && isDatasetResource(resource)) {
+          throw new DatasetAccessError(resource)
+        }
+
+        return datasetAcl
+      }),
       retryRead(getClientAuthState(instance), (aclError) => state.set('setAclError', {aclError}), {
         baseDelay: ACL_RETRY_BASE_DELAY,
         maxDelay: ACL_RETRY_MAX_DELAY,

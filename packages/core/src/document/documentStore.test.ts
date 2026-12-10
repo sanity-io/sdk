@@ -56,6 +56,7 @@ import {
   unpublishDocument,
 } from './actions'
 import {applyDocumentActions} from './applyDocumentActions'
+import {DatasetAccessError} from './datasetAccessError'
 import {OUT_OF_SYNC_RETRY_COUNT} from './documentConstants'
 import {DocumentInaccessibleError} from './documentInaccessibleError'
 import {
@@ -1185,6 +1186,65 @@ it('surfaces a dataset ACL 401 and refetches the ACL once the token changes', as
 
   await vi.waitFor(() => expect(() => documentState.getCurrent()).not.toThrow())
   expect(aclAttempts).toBe(2)
+
+  unsubscribe()
+})
+
+it('reports an empty dataset ACL as a dataset access error without opening the listener', async () => {
+  const actual = await vi.importActual<typeof import('./sharedListener')>('./sharedListener')
+  vi.mocked(createSharedListener).mockImplementationOnce(actual.createSharedListener)
+  const listen = vi.fn(() => new Subject<ListenEvent<SanityDocument>>())
+  Object.assign(client, {listen})
+  // The ACL request succeeds with no entries when the account can't read the dataset
+  client.observable.request = vi.fn().mockReturnValue(of([]))
+  const emptyAclInstance = createSanityInstance({projectId: 'p', dataset: 'empty-acl'})
+  const doc = createDocumentHandle({documentId: randomUuid(), documentType: 'article'})
+  const documentState = getDocumentState(emptyAclInstance, doc)
+
+  try {
+    const error = await firstValueFrom(documentState.observable).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(DatasetAccessError)
+    expect(error).toMatchObject({projectId: 'p', dataset: 'empty-acl'})
+    expect(listen).not.toHaveBeenCalled()
+  } finally {
+    emptyAclInstance.dispose()
+  }
+})
+
+it('rejects permission checks with the dataset access error when the dataset ACL is empty', async () => {
+  client.observable.request = vi.fn().mockReturnValue(of([]))
+  const emptyAclInstance = createSanityInstance({projectId: 'p', dataset: 'empty-acl'})
+  const doc = createDocumentHandle({documentId: randomUuid(), documentType: 'article'})
+
+  try {
+    await expect(
+      resolvePermissions(emptyAclInstance, {actions: [createDocument(doc)]}),
+    ).rejects.toBeInstanceOf(DatasetAccessError)
+  } finally {
+    emptyAclInstance.dispose()
+  }
+})
+
+it('clears the dataset access error once a new credential gets a non-empty dataset ACL', async () => {
+  const datasetAcl = [{filter: 'true', permissions: ['read', 'update', 'create', 'history']}]
+  let hasAccess = false
+  client.observable.request = vi
+    .fn()
+    .mockImplementation(() => defer(() => of(hasAccess ? datasetAcl : [])))
+
+  const doc = createDocumentHandle({documentId: 'existing-doc', documentType: 'book'})
+  const documentState = getDocumentState(instance, doc)
+  const unsubscribe = documentState.subscribe()
+
+  await vi.waitFor(() => {
+    expect(() => documentState.getCurrent()).toThrow(DatasetAccessError)
+  })
+
+  hasAccess = true
+  setAuthToken(instance, 'account-with-access')
+
+  await vi.waitFor(() => expect(() => documentState.getCurrent()).not.toThrow())
 
   unsubscribe()
 })

@@ -22,6 +22,7 @@ import {
 } from 'rxjs'
 
 import {getClientErrorApiBody, getClientErrorApiType} from '../auth/utils'
+import {DatasetAccessError} from '../document/datasetAccessError'
 import {
   OUT_OF_SYNC_RETRY_BASE_DELAY,
   OUT_OF_SYNC_RETRY_COUNT,
@@ -79,6 +80,7 @@ function isMissingAccess(error: unknown): boolean {
  */
 export function classifyFailure(error: unknown): 'session' | 'access' | 'transient' | 'terminal' {
   if (error instanceof DocumentInaccessibleError) return 'session'
+  if (error instanceof DatasetAccessError) return 'access'
   if (error instanceof OutOfSyncError || isTransientError(error)) return 'transient'
 
   const statusCode = getStatusCode(error)

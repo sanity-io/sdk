@@ -2,6 +2,7 @@ import {ClientError, ConnectionFailedError, CorsOriginError, ServerError} from '
 import {BehaviorSubject, concat, defer, NEVER, Observable, of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {DatasetAccessError} from '../document/datasetAccessError'
 import {OUT_OF_SYNC_RETRY_COUNT, OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
 import {DocumentInaccessibleError} from '../document/documentInaccessibleError'
 import {PreferenceError} from '../preferences/preferenceError'
@@ -125,6 +126,7 @@ describe('retryRead', () => {
   const missingAccess = [
     ['a missing membership', clientError(401, {error: {type: 'projectUserNotFoundError'}})],
     ['a missing grant', clientError(401, {code: 'missing_grant'})],
+    ['an empty dataset ACL', new DatasetAccessError({projectId: 'p', dataset: 'd'})],
   ] as const
 
   it.each(missingAccess)('reports %s once and retries it after a backoff', async (_, error) => {

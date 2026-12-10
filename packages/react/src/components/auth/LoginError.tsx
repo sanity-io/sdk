@@ -1,6 +1,7 @@
 import {ClientError} from '@sanity/client'
 import {AuthError, AuthStateType, PreferenceError} from '@sanity/sdk'
 import {
+  DatasetAccessError,
   getClientErrorApiBody,
   getProjectAccessErrorDetails,
   isDashboardEnvironment,
@@ -33,6 +34,19 @@ export function LoginError({error: thrown, resetErrorBoundary}: LoginErrorProps)
     thrown.cause instanceof ClientError
       ? thrown.cause
       : thrown
+  // The dataset granted this account nothing. Signing in again with the same
+  // account can't fix that, so it gets the project access screen instead of the
+  // automatic sign-out.
+  if (error instanceof DatasetAccessError) {
+    return (
+      <ProjectAccessError
+        details={{projectId: error.projectId}}
+        dataset={error.dataset}
+        resetErrorBoundary={resetErrorBoundary}
+      />
+    )
+  }
+
   if (
     !(
       error instanceof AuthError ||

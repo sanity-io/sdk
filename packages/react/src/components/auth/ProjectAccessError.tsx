@@ -14,13 +14,22 @@ import {Error} from '../errors/Error'
 import styles from '../errors/Error.styles'
 import {DashboardAccessRequest} from './DashboardAccessRequest'
 
-function describeSignedInAccount(user: CurrentUser | null, project: string): string {
-  if (!user) return `The account you're signed in with isn't a member of ${project}.`
+function describeSignedInAccount(
+  user: CurrentUser | null,
+  project: string,
+  dataset: string | undefined,
+): string {
+  // An empty dataset ACL doesn't say whether the account is missing from the
+  // project or has a role without permissions on the dataset, so name neither.
+  const access = dataset
+    ? `can't read dataset ${dataset} in ${project}`
+    : `isn't a member of ${project}`
+  if (!user) return `The account you're signed in with ${access}.`
 
   const identity = [user.name, user.email && `(${user.email})`].filter(Boolean).join(' ')
   const providerLabel = getSignInMethodLabel(user.provider)
   const method = providerLabel ? ` with ${providerLabel}` : ''
-  return `You're signed in as ${identity}${method}. This account isn't a member of ${project}.`
+  return `You're signed in as ${identity}${method}. This account ${access}.`
 }
 
 function getSupportDetails(projectId: string | undefined, details: ProjectAccessErrorDetails) {
@@ -33,12 +42,16 @@ function getSupportDetails(projectId: string | undefined, details: ProjectAccess
 
 interface ProjectAccessErrorProps {
   details: ProjectAccessErrorDetails
+  /** Set when the dataset ACL granted nothing, so membership is unknown. */
+  dataset?: string
   resetErrorBoundary: () => void
 }
 
 /**
  * Explains a `projectUserNotFoundError`: the signed-in account isn't a member
- * of the project.
+ * of the project. With `dataset`, explains a `DatasetAccessError` instead: the
+ * dataset ACL granted the account nothing, which can also mean a member whose
+ * roles don't cover the dataset, so the copy doesn't claim it isn't a member.
  *
  * @remarks
  * The screen only shows facts about the signed-in account and the IDs already
@@ -52,6 +65,7 @@ interface ProjectAccessErrorProps {
  */
 export function ProjectAccessError({
   details,
+  dataset,
   resetErrorBoundary,
 }: ProjectAccessErrorProps): React.ReactNode {
   const currentUser = useCurrentUser()
@@ -62,6 +76,11 @@ export function ProjectAccessError({
   // configured one in apps that read from several projects.
   const projectId = details.projectId ?? instance.config.projectId
   const supportDetails = getSupportDetails(projectId, details)
+
+  const heading = dataset
+    ? "You don't have access to this dataset"
+    : "You don't have access to this project"
+  const adminAsk = dataset ? 'give this account access to the dataset' : 'add this account'
 
   const handleSignOut = useCallback(async () => {
     await logout()
@@ -89,13 +108,14 @@ export function ProjectAccessError({
         </Suspense>
       )}
       <Error
-        heading="You don't have access to this project"
+        heading={heading}
         cta={onSignOut ? {text: 'Sign out and switch account', onClick: onSignOut} : undefined}
       >
         <p style={styles['paragraph']}>
           {describeSignedInAccount(
             currentUser,
             projectId ? `project ${projectId}` : 'this project',
+            dataset,
           )}
         </p>
         <p style={styles['paragraph']}>
@@ -105,7 +125,7 @@ export function ProjectAccessError({
         </p>
         <p style={styles['paragraph']}>
           {onSignOut
-            ? 'Sign out and sign in again with that method, or ask a project administrator to add this account.'
+            ? `Sign out and sign in again with that method, or ask a project administrator to ${adminAsk}.`
             : 'To use another account, sign out of Sanity and sign in again with the method that has access.'}
         </p>
         {supportDetails.length > 0 && (

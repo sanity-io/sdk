@@ -1,6 +1,7 @@
 import {ClientError} from '@sanity/client'
 import {type CurrentUser, getProjectAccessErrorProjectId, PreferenceError} from '@sanity/sdk'
 import {
+  DatasetAccessError,
   installMessageBus,
   isDashboardEnvironment,
   resetMessageBus,
@@ -370,6 +371,52 @@ describe('LoginError', () => {
     expect(mockReset).not.toHaveBeenCalled()
     // Generic 401s should not trigger the dashboard access request flow.
     expect(mockWindowConnectionFetch).not.toHaveBeenCalled()
+  })
+
+  describe('dataset access', () => {
+    const datasetAccessError = () =>
+      new DatasetAccessError({projectId: 'abc123', dataset: 'production'})
+
+    it("explains dataset access on the project access screen without claiming the account isn't a member", () => {
+      render(
+        <ResourceProvider projectId="abc123" dataset="production" fallback={null}>
+          <LoginError error={datasetAccessError()} resetErrorBoundary={vi.fn()} />
+        </ResourceProvider>,
+      )
+
+      expect(screen.getByText("You don't have access to this dataset")).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          "The account you're signed in with can't read dataset production in project abc123.",
+        ),
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/isn't a member/)).not.toBeInTheDocument()
+      expect(
+        screen.getByText(
+          'Sign out and sign in again with that method, or ask a project administrator to give this account access to the dataset.',
+        ),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', {name: 'Sign out and switch account'})).toBeInTheDocument()
+      expect(screen.getByText('Details for support')).toBeInTheDocument()
+      expect(mockLogout).not.toHaveBeenCalled()
+    })
+
+    it('requests access for the project inside the dashboard', async () => {
+      mockIsDashboardEnvironment.mockReturnValue(true)
+
+      render(
+        <ResourceProvider projectId="abc123" dataset="production" fallback={<div>SUSPENDED</div>}>
+          <LoginError error={datasetAccessError()} resetErrorBoundary={vi.fn()} />
+        </ResourceProvider>,
+      )
+
+      await waitFor(() => {
+        expect(mockWindowConnectionFetch).toHaveBeenCalledWith('dashboard/v1/auth/access/request', {
+          resourceType: 'project',
+          resourceId: 'abc123',
+        })
+      })
+    })
   })
 
   it('explains an expired session ID on a 404', () => {
