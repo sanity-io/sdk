@@ -2,7 +2,7 @@ import {List} from '@sanity/ui'
 import {type Decorator, type Meta, type StoryObj} from '@storybook/react-vite'
 
 import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
-import * as AppTile from './AppTile'
+import {AppTile} from './AppTile'
 
 type Size = ViewRootProps<'tile'>['view']['metadata']['size']
 
@@ -78,21 +78,21 @@ function inCell(size: Size): Decorator {
   )
 }
 
-const meta: Meta<typeof AppTile.Root> = {
+const meta: Meta<typeof AppTile> = {
   title: 'Components/AppTile',
-  component: AppTile.Root,
+  component: AppTile,
 }
 
 export default meta
 type Story = StoryObj<typeof meta>
 
 const render: Story['render'] = (args) => (
-  <AppTile.Root {...args}>
+  <AppTile {...args}>
     <AppTile.Header />
     <AppTile.Body paddingTop={0}>
       <Apps />
     </AppTile.Body>
-  </AppTile.Root>
+  </AppTile>
 )
 
 export const Large: Story = {decorators: [inCell('large')], render}
@@ -102,8 +102,8 @@ export const Small: Story = {decorators: [inCell('small')], render}
 export const Banner: Story = {
   decorators: [inCell('banner')],
   render: (args) => (
-    <AppTile.Root {...args}>
+    <AppTile {...args}>
       <AppTile.Header title="Welcome to Fernway's Dashboard" />
-    </AppTile.Root>
+    </AppTile>
   ),
 }

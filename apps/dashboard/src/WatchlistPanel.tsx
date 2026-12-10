@@ -8,7 +8,7 @@ const DOCUMENTS = ['Trailhead Shell Jacket', 'Ridgeline Down Vest', 'Summit Meri
 export default function WatchlistPanel(): JSX.Element {
   return (
     <SanityApp fallback={null}>
-      <AppPanel.Root>
+      <AppPanel>
         <AppPanel.Header />
         <AppPanel.Body>
           <List>
@@ -19,7 +19,7 @@ export default function WatchlistPanel(): JSX.Element {
             ))}
           </List>
         </AppPanel.Body>
-      </AppPanel.Root>
+      </AppPanel>
     </SanityApp>
   )
 }
