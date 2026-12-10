@@ -1,5 +1,5 @@
 import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
-import {type ComponentProps} from 'react'
+import {type ComponentProps, Fragment} from 'react'
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {fireEvent, render, screen, viewApplication} from '../../../test/test-utils'
@@ -110,6 +110,24 @@ describe('AppPanel', () => {
 
     expect(screen.getByText('Trailhead Shell Jacket')).not.toBeVisible()
     expect(screen.getByText('Drop Desk')).toBeVisible()
+  })
+
+  it('tells the developer to render AppPanel.Root inside SanityApp when no provider is above it', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+
+    expect(() =>
+      render(
+        <RootContext.Provider value={panelRoot()}>
+          <AppPanel.Root>
+            <AppPanel.Header />
+          </AppPanel.Root>
+        </RootContext.Provider>,
+        {wrapper: Fragment},
+      ),
+    ).toThrow(
+      'AppPanel.Root needs a SanityApp or ResourceProvider above it. Render AppPanel.Root inside SanityApp in your panel component.',
+    )
   })
 
   it('throws when AppPanel.Root renders in a tile view', () => {
