@@ -373,20 +373,45 @@ describe('LoginError', () => {
     expect(mockWindowConnectionFetch).not.toHaveBeenCalled()
   })
 
-  it("shows the dataset access screen when the dataset's ACL grants the account nothing", () => {
-    const error = new DatasetAccessError({projectId: 'abc123', dataset: 'production'})
+  describe('dataset access', () => {
+    const datasetAccessError = () =>
+      new DatasetAccessError({projectId: 'abc123', dataset: 'production'})
 
-    render(
-      <ResourceProvider projectId="abc123" dataset="production" fallback={null}>
-        <LoginError error={error} resetErrorBoundary={vi.fn()} />
-      </ResourceProvider>,
-    )
+    it("uses the project access screen without claiming the account isn't a member", () => {
+      render(
+        <ResourceProvider projectId="abc123" dataset="production" fallback={null}>
+          <LoginError error={datasetAccessError()} resetErrorBoundary={vi.fn()} />
+        </ResourceProvider>,
+      )
 
-    expect(screen.getByText("You don't have access to this dataset")).toBeInTheDocument()
-    expect(screen.getByText('production')).toBeInTheDocument()
-    expect(screen.getByRole('button', {name: 'Sign out and switch account'})).toBeInTheDocument()
-    expect(screen.queryByText('Authentication Error')).not.toBeInTheDocument()
-    expect(mockLogout).not.toHaveBeenCalled()
+      expect(screen.getByText("You don't have access to this project")).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          "The account you're signed in with can't read dataset production in project abc123.",
+        ),
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/isn't a member/)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', {name: 'Sign out and switch account'})).toBeInTheDocument()
+      expect(screen.getByText('Details for support')).toBeInTheDocument()
+      expect(mockLogout).not.toHaveBeenCalled()
+    })
+
+    it('requests access for the project inside the dashboard', async () => {
+      mockIsDashboardEnvironment.mockReturnValue(true)
+
+      render(
+        <ResourceProvider projectId="abc123" dataset="production" fallback={<div>SUSPENDED</div>}>
+          <LoginError error={datasetAccessError()} resetErrorBoundary={vi.fn()} />
+        </ResourceProvider>,
+      )
+
+      await waitFor(() => {
+        expect(mockWindowConnectionFetch).toHaveBeenCalledWith('dashboard/v1/auth/access/request', {
+          resourceType: 'project',
+          resourceId: 'abc123',
+        })
+      })
+    })
   })
 
   it('explains an expired session ID on a 404', () => {

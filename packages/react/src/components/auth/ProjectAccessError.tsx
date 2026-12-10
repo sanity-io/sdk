@@ -2,24 +2,34 @@ import {type CurrentUser} from '@sanity/sdk'
 import {
   getSignInMethodLabel,
   isDashboardEnvironment,
+  isStudioConfig,
   type ProjectAccessErrorDetails,
 } from '@sanity/sdk/_internal'
-import {Suspense} from 'react'
+import {Suspense, useCallback} from 'react'
 
 import {useCurrentUser} from '../../hooks/auth/useCurrentUser'
+import {useLogOut} from '../../hooks/auth/useLogOut'
 import {useSanityInstance} from '../../hooks/context/useSanityInstance'
 import {Error} from '../errors/Error'
 import styles from '../errors/Error.styles'
 import {DashboardAccessRequest} from './DashboardAccessRequest'
-import {useSwitchAccount} from './useSwitchAccount'
 
-function describeSignedInAccount(user: CurrentUser | null, project: string): string {
-  if (!user) return `The account you're signed in with isn't a member of ${project}.`
+function describeSignedInAccount(
+  user: CurrentUser | null,
+  project: string,
+  dataset: string | undefined,
+): string {
+  // An empty dataset ACL doesn't say whether the account is missing from the
+  // project or has a role without permissions on the dataset, so name neither.
+  const access = dataset
+    ? `can't read dataset ${dataset} in ${project}`
+    : `isn't a member of ${project}`
+  if (!user) return `The account you're signed in with ${access}.`
 
   const identity = [user.name, user.email && `(${user.email})`].filter(Boolean).join(' ')
   const providerLabel = getSignInMethodLabel(user.provider)
   const method = providerLabel ? ` with ${providerLabel}` : ''
-  return `You're signed in as ${identity}${method}. This account isn't a member of ${project}.`
+  return `You're signed in as ${identity}${method}. This account ${access}.`
 }
 
 function getSupportDetails(projectId: string | undefined, details: ProjectAccessErrorDetails) {
@@ -32,6 +42,8 @@ function getSupportDetails(projectId: string | undefined, details: ProjectAccess
 
 interface ProjectAccessErrorProps {
   details: ProjectAccessErrorDetails
+  /** Set when the dataset ACL granted nothing, so membership is unknown. */
+  dataset?: string
   resetErrorBoundary: () => void
 }
 
@@ -51,9 +63,11 @@ interface ProjectAccessErrorProps {
  */
 export function ProjectAccessError({
   details,
+  dataset,
   resetErrorBoundary,
 }: ProjectAccessErrorProps): React.ReactNode {
   const currentUser = useCurrentUser()
+  const logout = useLogOut()
   const instance = useSanityInstance()
   const isInDashboard = isDashboardEnvironment(instance)
   // The API names the project it rejected, which can differ from the
@@ -61,7 +75,17 @@ export function ProjectAccessError({
   const projectId = details.projectId ?? instance.config.projectId
   const supportDetails = getSupportDetails(projectId, details)
 
-  const onSignOut = useSwitchAccount(resetErrorBoundary)
+  const handleSignOut = useCallback(async () => {
+    await logout()
+    resetErrorBoundary()
+  }, [logout, resetErrorBoundary])
+
+  // Signing out only helps when the SDK owns the session. The dashboard and
+  // Studio own theirs, and a static token survives logout.
+  const onSignOut =
+    isInDashboard || isStudioConfig(instance.config) || instance.config.auth?.token
+      ? undefined
+      : handleSignOut
 
   return (
     <>
@@ -84,6 +108,7 @@ export function ProjectAccessError({
           {describeSignedInAccount(
             currentUser,
             projectId ? `project ${projectId}` : 'this project',
+            dataset,
           )}
         </p>
         <p style={styles['paragraph']}>

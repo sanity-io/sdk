@@ -611,8 +611,10 @@ const subscribeToClientAndFetchDatasetAcl = ({
       switchMap((client) => client.observable.request<DatasetAcl>({url, tag: 'acl.get'})),
       map((datasetAcl) => {
         // An empty ACL grants nothing, so a listener would only be rejected with an
-        // untyped 401. Failing here gives readers an error that says what is wrong. Media
-        // library and canvas ACLs keep their existing behaviour.
+        // untyped 401. Failing here gives readers an error that says what is wrong.
+        // Media library ACL requests already return 401 to users who can't read the
+        // library, so an empty ACL doesn't happen there. Canvas ACLs can be empty
+        // too, but DatasetAccessError only describes a dataset.
         if (datasetAcl.length === 0 && isDatasetResource(resource)) {
           throw new DatasetAccessError(resource)
         }
