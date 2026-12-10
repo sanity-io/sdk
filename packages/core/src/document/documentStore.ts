@@ -334,7 +334,12 @@ type PermissionsStateOptions = {
 export const getPermissionsState = bindActionByResource(
   documentStore,
   createStateSourceAction({
-    selector: calculatePermissions,
+    selector: (context, options: PermissionsStateOptions) => {
+      const error = getStoreError(context.state)
+      if (error) throw error
+
+      return calculatePermissions(context, options)
+    },
     onSubscribe: (context, {actions}: PermissionsStateOptions) => {
       manageSubscriberIds(context, actions)
     },

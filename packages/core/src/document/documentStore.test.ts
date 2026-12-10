@@ -1212,6 +1212,20 @@ it('reports an empty dataset ACL as a dataset access error without opening the l
   }
 })
 
+it('rejects permission checks with the dataset access error when the dataset ACL is empty', async () => {
+  client.observable.request = vi.fn().mockReturnValue(of([]))
+  const emptyAclInstance = createSanityInstance({projectId: 'p', dataset: 'empty-acl'})
+  const doc = createDocumentHandle({documentId: randomUuid(), documentType: 'article'})
+
+  try {
+    await expect(
+      resolvePermissions(emptyAclInstance, {actions: [createDocument(doc)]}),
+    ).rejects.toBeInstanceOf(DatasetAccessError)
+  } finally {
+    emptyAclInstance.dispose()
+  }
+})
+
 it('clears the dataset access error once a new credential gets a non-empty dataset ACL', async () => {
   const datasetAcl = [{filter: 'true', permissions: ['read', 'update', 'create', 'history']}]
   let hasAccess = false
