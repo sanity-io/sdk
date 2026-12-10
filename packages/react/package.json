@@ -90,7 +90,7 @@
     "build": "pkg build --strict --clean --check",
     "build:bundle": "vite build --configLoader runner --config package.bundle.ts",
     "build:storybook": "storybook build",
-    "chromatic": "chromatic --build-script-name build:storybook --exit-zero-on-changes --auto-accept-changes main",
+    "chromatic": "chromatic --build-script-name build:storybook --only-changed --exit-zero-on-changes --auto-accept-changes main",
     "clean": "rimraf dist",
     "dev": "pkg watch",
     "docs": "typedoc --json docs/typedoc.json --tsconfig ./tsconfig.dist.json",
