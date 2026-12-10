@@ -1,0 +1,63 @@
+@layer sanity-sdk {
+  .sanity-sdk-scroll-area {
+    display: contents;
+    timeline-scope: --sanity-sdk-scroll;
+  }
+
+  .sanity-sdk-scroller {
+    min-height: 0;
+    scrollbar-width: thin;
+    scroll-timeline: --sanity-sdk-scroll block;
+  }
+
+  .sanity-sdk-scroll-edge {
+    align-self: stretch;
+    flex-shrink: 0;
+    position: relative;
+    z-index: 1;
+    height: 0.5px;
+    background-color: rgb(from var(--sui-gray-500) r g b / 0.2);
+    opacity: 0;
+  }
+
+  .sanity-sdk-scroll-edge[data-edge='top'] {
+    --toward: 1;
+    margin-bottom: -0.5px;
+    clip-path: inset(0 0 -12px 0);
+  }
+
+  .sanity-sdk-scroll-edge[data-edge='bottom'] {
+    --toward: -1;
+    margin-top: -0.5px;
+    clip-path: inset(-12px 0 0 0);
+  }
+
+  @supports (animation-timeline: scroll()) and (animation-range: 0% 100%) {
+    .sanity-sdk-scroll-edge {
+      animation: sanity-sdk-scroll-edge linear both;
+      animation-timeline: --sanity-sdk-scroll;
+    }
+
+    .sanity-sdk-scroll-edge[data-edge='top'] {
+      animation-range: 0 32px;
+    }
+
+    .sanity-sdk-scroll-edge[data-edge='bottom'] {
+      animation-direction: reverse;
+      animation-range: calc(100% - 32px) 100%;
+    }
+  }
+
+  @keyframes sanity-sdk-scroll-edge {
+    from {
+      opacity: 0;
+      box-shadow: none;
+    }
+
+    to {
+      opacity: 1;
+      box-shadow: 0 calc(var(--toward) * 1px) 5px 1px
+        light-dark(rgb(from var(--sui-gray-500) r g b / 0.1), rgb(0 0 0 / 0.25));
+    }
+  }
+}

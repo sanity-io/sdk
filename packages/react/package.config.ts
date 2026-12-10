@@ -7,5 +7,9 @@ export default defineConfig({
   reactCompiler: {
     target: '18',
   },
+  css: {
+    fileName: 'components.css',
+    inject: true,
+  },
   plugins: bundleAnalyzerPlugins(import.meta.url),
 })

@@ -28,7 +28,10 @@
     "src"
   ],
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/_exports/components.js",
+    "./dist/components.css"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -37,10 +40,21 @@
       "source": "./src/_exports/index.ts",
       "default": "./dist/index.js"
     },
+    "./components.css": {
+      "types": "./dist/components-css.d.ts",
+      "browser": "./dist/components.css",
+      "style": "./dist/components.css",
+      "node": "./dist/components-css.js",
+      "default": "./dist/components-css.js"
+    },
     "./package.json": "./package.json",
     "./collaboration": {
       "source": "./src/_exports/collaboration.ts",
       "default": "./dist/_exports/collaboration.js"
+    },
+    "./components": {
+      "source": "./src/_exports/components.ts",
+      "default": "./dist/_exports/components.js"
     },
     "./dashboard": {
       "source": "./src/_exports/dashboard.ts",
@@ -54,8 +68,16 @@
   "publishConfig": {
     "exports": {
       ".": "./dist/index.js",
+      "./components.css": {
+        "types": "./dist/components-css.d.ts",
+        "browser": "./dist/components.css",
+        "style": "./dist/components.css",
+        "node": "./dist/components-css.js",
+        "default": "./dist/components-css.js"
+      },
       "./package.json": "./package.json",
       "./collaboration": "./dist/_exports/collaboration.js",
+      "./components": "./dist/_exports/components.js",
       "./dashboard": "./dist/_exports/dashboard.js",
       "./dashboard/_internal": "./dist/_exports/dashboard-internal.js"
     },
@@ -78,9 +100,11 @@
   "dependencies": {
     "@module-federation/runtime": "^2.9.7",
     "@sanity/client": "catalog:",
+    "@sanity/icons": "^5.4.0",
     "@sanity/message-protocol": "catalog:",
     "@sanity/sdk": "workspace:*",
     "@sanity/types": "catalog:",
+    "@sanity/ui": "5.0.0-alpha.32",
     "react-compiler-runtime": "catalog:",
     "react-error-boundary": "catalog:",
     "rxjs": "catalog:"
@@ -96,6 +120,7 @@
     "@sanity/pkg-utils": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
+    "@tsdown/css": "0.23.8",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

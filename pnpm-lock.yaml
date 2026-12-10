@@ -708,9 +708,14 @@ snapshots:
 					"version": "2.9.7",
 				},
 				"@sanity/client": "catalog:",
+				"@sanity/icons": {
+					"specifier": "^5.4.0",
+					"version": "5.4.0",
+				},
 				"@sanity/message-protocol": "catalog:",
 				"@sanity/sdk": "workspace:*",
 				"@sanity/types": "catalog:",
+				"@sanity/ui": "5.0.0-alpha.32",
 				"react-compiler-runtime": "catalog:",
 				"react-error-boundary": "catalog:",
 				"rxjs": "catalog:",
@@ -726,6 +731,7 @@ snapshots:
 				"@sanity/pkg-utils": "catalog:",
 				"@testing-library/jest-dom": "catalog:",
 				"@testing-library/react": "catalog:",
+				"@tsdown/css": "0.23.8",
 				"@types/node": "catalog:",
 				"@types/react": "catalog:",
 				"@types/react-dom": "catalog:",
@@ -6300,6 +6306,11 @@ snapshots:
 			"engines": {"node": ">=20.19 <22 || >=22.12"},
 		},
 
+		"@sanity-labs/design-tokens@0.0.2-alpha.13": {
+			"integrity": "sha512-DpA8D60iK0I6C2oX7IkV/UlBFnoqJcz5HDpJRSXPZCyu5BKFaoFKIzdw4QrR2R0Pkwxz2CTQEGBqbHSsjTRikA==",
+			"engines": {"node": ">=20.19 <22 || >=22.12"},
+		},
+
 		"@sanity-labs/oclif-plugin-skills-flag@0.2.1": {
 			"integrity": "sha512-DCuefzB+ZcI7pc68up/T0TExeS98MAA2Rcy6vEwQLv86XCku3KHm7v2NNNLQ65PYqNVOil6kPIUefi/6pxQf+w==",
 			"engines": {"node": ">=22"},
@@ -7152,6 +7163,10 @@ snapshots:
 					"version": "8.1.1",
 					"below": true,
 				},
+				"tsdown": {
+					"version": "0.23.8",
+					"below": true,
+				},
 				"typescript": "6.x || 7.x",
 				"vite": {
 					"version": "8.4.0",
@@ -7190,6 +7205,13 @@ snapshots:
 			"snapshots": [
 				{
 					"peerDependencies": {
+						"@tsdown/css": {
+							"version": "0.23.8",
+							"with": {
+								"tsdown": "0.23.8",
+								"typescript": "6.0.3",
+							},
+						},
 						"typescript": {
 							"version": "6.0.3",
 						},
@@ -7197,6 +7219,13 @@ snapshots:
 				},
 				{
 					"peerDependencies": {
+						"@tsdown/css": {
+							"version": "0.23.8",
+							"with": {
+								"tsdown": "0.23.8",
+								"typescript": "7.0.2",
+							},
+						},
 						"typescript": {
 							"version": "7.0.2",
 						},
@@ -7562,9 +7591,17 @@ snapshots:
 			"snapshots": [
 				{
 					"peerDependencies": {
+						"@tsdown/css": {
+							"version": "0.23.8",
+							"with": {
+								"tsdown": "0.23.8",
+								"typescript": "6.0.3",
+							},
+						},
 						"tsdown": {
 							"version": "0.23.8",
 							"with": {
+								"@tsdown/css": "0.23.8",
 								"typescript": "6.0.3",
 							},
 						},
@@ -7575,9 +7612,17 @@ snapshots:
 				},
 				{
 					"peerDependencies": {
+						"@tsdown/css": {
+							"version": "0.23.8",
+							"with": {
+								"tsdown": "0.23.8",
+								"typescript": "7.0.2",
+							},
+						},
 						"tsdown": {
 							"version": "0.23.8",
 							"with": {
+								"@tsdown/css": "0.23.8",
 								"typescript": "7.0.2",
 							},
 						},
@@ -7672,6 +7717,31 @@ snapshots:
 			},
 			"dependencies": {
 				"@sanity-labs/design-tokens": "0.0.2-alpha.12",
+				"@sanity/icons": "5.4.0",
+				"clsx": "2.1.1",
+				"comment-json": "5.0.0",
+				"dialog-closedby-polyfill": "1.3.0",
+				"interestfor": "1.0.10",
+				"react-refractor": "4.0.0",
+			},
+		},
+
+		"@sanity/ui@5.0.0-alpha.32": {
+			"integrity": "sha512-m5nWhZNWv49GmNYGgo1XPYPxPZgeWqMrk4Dyvwf2EEboLtTd9Dw+u7CXdFmWz5NreVMQZ0H3OUrIZSQ8GGhp2w==",
+			"engines": {"node": ">=20.19 <22 || >=22.12"},
+			"hasBin": true,
+			"peerDependencies": {
+				"react": {
+					"specifier": "^19.2",
+					"version": "19.3.1",
+				},
+				"react-dom": {
+					"specifier": "^19.2",
+					"version": "19.3.1",
+				},
+			},
+			"dependencies": {
+				"@sanity-labs/design-tokens": "0.0.2-alpha.13",
 				"@sanity/icons": "5.4.0",
 				"clsx": "2.1.1",
 				"comment-json": "5.0.0",
@@ -8280,6 +8350,74 @@ snapshots:
 			"dependencies": {
 				"@babel/runtime": "7.29.10",
 			},
+		},
+
+		"@tsdown/css@0.23.8": {
+			"integrity": "sha512-GTf2petDUCWj0e5aiX8Iv0Yid5SFpu1xtTe2V/P1TS7zkXstBtgEi+G2l+3ak12BdgwaaWGmNDbx2wLiv7rjfw==",
+			"engines": {"node": "^22.18.0 || ^24.11.0 || >=26.0.0"},
+			"peerDependencies": {
+				"jiti": {
+					"version": "2.7.0",
+					"below": true,
+				},
+				"postcss": {
+					"specifier": "^8.4.0",
+					"version": "8.5.34",
+					"optional": true,
+				},
+				"postcss-import": {
+					"specifier": "^16.0.0 || ^17.0.0",
+					"optional": true,
+				},
+				"postcss-modules": {
+					"specifier": "^6.0.0 || ^7.0.0 || ^8.0.0 || ^9.0.0",
+					"optional": true,
+				},
+				"sass": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"sass-embedded": {
+					"specifier": "*",
+					"optional": true,
+				},
+				"tsdown": {
+					"specifier": "0.23.8",
+					"version": "0.23.8",
+				},
+				"tsx": {
+					"version": "4.23.15",
+					"below": true,
+				},
+				"yaml": {
+					"version": "2.9.1",
+					"below": true,
+				},
+			},
+			"dependencies": {
+				"lightningcss": "1.33.0",
+				"postcss-load-config": "6.0.1",
+				"rolldown": "1.2.13",
+			},
+			"snapshots": [
+				{
+					"peerDependencies": {
+						"typescript": {
+							"version": "6.0.3",
+							"below": true,
+						},
+					},
+					"optional": true,
+				},
+				{
+					"peerDependencies": {
+						"typescript": {
+							"version": "7.0.2",
+							"below": true,
+						},
+					},
+				},
+			],
 		},
 
 		"@turbo/darwin-64@2.11.13": {
@@ -13496,6 +13634,36 @@ snapshots:
 			},
 		},
 
+		"postcss-load-config@6.0.1": {
+			"integrity": "sha512-oPtTM4oerL+UXmx+93ytZVN82RrlY/wPUV8IeDxFrzIjXOLF1pN+EmKPLbubvKHT2HC20xXsCAH2Z+CKV6Oz/g==",
+			"engines": {"node": ">= 18"},
+			"peerDependencies": {
+				"jiti": {
+					"specifier": ">=1.21.0",
+					"version": "2.7.0",
+					"optional": true,
+				},
+				"postcss": {
+					"specifier": ">=8.0.9",
+					"version": "8.5.34",
+					"optional": true,
+				},
+				"tsx": {
+					"specifier": "^4.8.1",
+					"version": "4.23.15",
+					"optional": true,
+				},
+				"yaml": {
+					"specifier": "^2.4.2",
+					"version": "2.9.1",
+					"optional": true,
+				},
+			},
+			"dependencies": {
+				"lilconfig": "3.1.4",
+			},
+		},
+
 		"postcss-value-parser@4.2.0": {
 			"integrity": "sha512-1NNCs6uurfkVbeXG4S8JFT9t19m45ICnif8zWLd5oPSZ50QnwMfK+H3jv408d4jw/7Bttv5axS5IiHoLaVNHeQ==",
 		},
@@ -15005,6 +15173,7 @@ snapshots:
 				},
 				"@tsdown/css": {
 					"specifier": "0.23.8",
+					"version": "0.23.8",
 					"optional": true,
 				},
 				"@tsdown/exe": {
