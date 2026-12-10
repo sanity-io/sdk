@@ -28,6 +28,10 @@
       "dependsOn": ["^ts:check", "@repo/e2e#build"],
       "env": ["TSC"]
     },
+    "@sanity/views-react#ts:check": {
+      "dependsOn": ["^ts:check", "@repo/e2e#build"],
+      "env": ["TSC"]
+    },
     "clean": {},
     "cleanup": {
       "cache": false,
@@ -79,6 +83,19 @@
         "VERCEL_AUTOMATION_BYPASS_SECRET"
       ],
       "dependsOn": ["@repo/e2e#build"],
+      "outputs": ["e2e/test-results/**", "e2e/test-report/**"]
+    },
+    "@sanity/views-react#test:e2e": {
+      "cache": false,
+      "env": [
+        "SDK_E2E_*",
+        "SANITY_APP_E2E_*",
+        "SANITY_INTERNAL_ENV",
+        "RECAPTCHA_E2E_STAGING_KEY",
+        "VERCEL_AUTOMATION_BYPASS_SECRET",
+        "SANITY_AUTH_TOKEN"
+      ],
+      "dependsOn": ["@repo/e2e#build", "^build"],
       "outputs": ["e2e/test-results/**", "e2e/test-report/**"]
     },
     "@repo/e2e#build": {

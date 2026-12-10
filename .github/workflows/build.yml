@@ -43,3 +43,6 @@ jobs:
       # everything in the workspace resolves source TypeScript instead of dist.
       - name: Smoke test packed tarballs
         run: pnpm test:pack
+
+      - name: Build Storybook
+        run: pnpm build:storybook
