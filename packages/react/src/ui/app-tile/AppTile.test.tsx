@@ -1,4 +1,5 @@
 import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
+import {type View} from '@sanity/sdk/dashboard'
 import {type ComponentProps} from 'react'
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
@@ -9,7 +10,7 @@ import * as AppTile from './AppTile'
 const MESSAGE_BUS_KEY = Symbol.for('sanity.os.bus')
 const RootContext = getDashboardRootContext()
 const signal = new AbortController().signal
-const view = {
+const VIEW_FIXTURE = {
   application: viewApplication,
   id: 'notes-inbox',
   entry: 'https://notes--apps--organization-1.sanity.run',
@@ -17,7 +18,7 @@ const view = {
   name: 'inbox',
   title: 'Inbox',
   version: '2',
-}
+} satisfies Omit<View, 'metadata' | 'surface'>
 
 function tileRoot({
   size = 'large',
@@ -29,7 +30,7 @@ function tileRoot({
   return {
     signal,
     viewType: 'tile',
-    props: {view: {...view, title, metadata: {size}, surface: 'tile'}},
+    props: {view: {...VIEW_FIXTURE, title, metadata: {size}, surface: 'tile'}},
   }
 }
 
@@ -75,7 +76,7 @@ describe('AppTile', () => {
     const panelRoot = {
       signal,
       viewType: 'panel',
-      props: {onClose: () => {}, view: {...view, metadata: null, surface: 'panel'}},
+      props: {onClose: () => {}, view: {...VIEW_FIXTURE, metadata: null, surface: 'panel'}},
     } as const
 
     expect(() =>
