@@ -1,10 +1,9 @@
 import {CopyIcon} from '@sanity/icons/Copy'
 import {WarningOutlineIcon} from '@sanity/icons/WarningOutline'
-import {type View} from '@sanity/sdk/dashboard'
 import {List} from '@sanity/ui'
 import {type Meta, type StoryObj} from '@storybook/react-vite'
 
-import {getDashboardRootContext} from '../../dashboard/module'
+import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
 import * as AppPanel from './AppPanel'
 
 const DOCUMENTS = [
@@ -46,7 +45,9 @@ const VIEW_FIXTURE = {
   name: 'favorites',
   title: 'Favorites',
   version: '2',
-} satisfies Omit<View, 'metadata' | 'surface'>
+  metadata: null,
+  surface: 'panel',
+} satisfies ViewRootProps<'panel'>['view']
 
 function Documents({count = DOCUMENTS.length}: {count?: number}) {
   return (
@@ -69,7 +70,7 @@ const meta: Meta<typeof AppPanel.Root> = {
         value={{
           signal: new AbortController().signal,
           viewType: 'panel',
-          props: {onClose: () => {}, view: {...VIEW_FIXTURE, metadata: null, surface: 'panel'}},
+          props: {onClose: () => {}, view: VIEW_FIXTURE},
         }}
       >
         <div style={{boxShadow: 'var(--sui-shadow-1)', height: parameters['height'], width: 320}}>
