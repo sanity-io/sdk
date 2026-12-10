@@ -20,7 +20,6 @@ jobs:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       TURBO_TEAM: ${{ vars.TURBO_TEAM }}
       SANITY_INTERNAL_ENV: staging
-      SANITY_AUTH_TOKEN: ${{ secrets.SDK_E2E_STAGING_DEPLOY_TOKEN }}
       SANITY_APP_E2E_ORGANIZATION_ID: ${{ secrets.SDK_E2E_ORGANIZATION_ID }}
       SANITY_APP_E2E_PROJECT_ID: ${{ secrets.SDK_E2E_PROJECT_ID }}
       SDK_E2E_SESSION_TOKEN: ${{ secrets.SDK_E2E_SESSION_TOKEN }}
@@ -44,10 +43,12 @@ jobs:
 
       - wait: playwright
 
-      - run: pnpm test:e2e:dashboard -- --project chromium
+      - run: pnpm test:e2e:components -- --project chromium
+        env:
+          SANITY_AUTH_TOKEN: ${{ secrets.SDK_E2E_STAGING_DEPLOY_TOKEN }}
 
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: playwright-report-dashboard
+          name: playwright-report-components
           path: apps/dashboard/e2e/test-report
