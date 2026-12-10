@@ -1,5 +1,5 @@
 import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
-import {type View} from '@sanity/sdk/dashboard'
+import {type TileView, type View} from '@sanity/sdk/dashboard'
 import {type ComponentProps} from 'react'
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
@@ -24,7 +24,7 @@ function tileRoot({
   size = 'large',
   title = 'Inbox',
 }: {
-  size?: 'small' | 'large' | 'banner'
+  size?: TileView['metadata']['size']
   title?: string
 } = {}): ComponentProps<typeof RootContext.Provider>['value'] {
   return {

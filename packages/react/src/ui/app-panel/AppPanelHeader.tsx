@@ -5,9 +5,8 @@ import {type ReactNode} from 'react'
 import {usePanel} from '../../hooks/dashboard/usePanel'
 import {ViewHeader, type ViewHeaderProps} from '../view/ViewHeader'
 
-type AppPanelHeaderProps = Omit<ViewHeaderProps, 'title'> & {
+type AppPanelHeaderProps = Partial<ViewHeaderProps> & {
   closeLabel?: string
-  title?: ReactNode
 }
 
 export function AppPanelHeader({
