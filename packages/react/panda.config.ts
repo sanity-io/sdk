@@ -1,7 +1,7 @@
 import {type Config, defineConfig} from '@pandacss/dev'
 
 export default defineConfig({
-  include: ['./src/**/*.css.ts'],
+  include: ['./src/**/*.css.ts', './src/**/*.css.tsx'],
   importMap: '#styled-system',
   hash: true,
   prefix: 'sanity-sdk',
@@ -17,8 +17,7 @@ export default defineConfig({
         from: {opacity: 0, boxShadow: 'none'},
         to: {
           opacity: 1,
-          boxShadow:
-            '0 calc(var(--toward) * 1px) 5px 1px light-dark(rgb(from var(--sui-gray-500) r g b / 0.1), rgb(0 0 0 / 0.25))',
+          boxShadow: '0 calc(var(--toward) * 1px) 5px 1px var(--sui-shadow-umbra-color)',
         },
       },
     },

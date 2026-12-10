@@ -15,7 +15,7 @@ export default defineConfig({
       exports: {nodeCompat: true},
       fileName: 'components.css',
       inject: true,
-      target: false,
+      minify: false,
     }),
   ],
 })
