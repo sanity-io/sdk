@@ -377,20 +377,25 @@ describe('LoginError', () => {
     const datasetAccessError = () =>
       new DatasetAccessError({projectId: 'abc123', dataset: 'production'})
 
-    it("uses the project access screen without claiming the account isn't a member", () => {
+    it("explains dataset access on the project access screen without claiming the account isn't a member", () => {
       render(
         <ResourceProvider projectId="abc123" dataset="production" fallback={null}>
           <LoginError error={datasetAccessError()} resetErrorBoundary={vi.fn()} />
         </ResourceProvider>,
       )
 
-      expect(screen.getByText("You don't have access to this project")).toBeInTheDocument()
+      expect(screen.getByText("You don't have access to this dataset")).toBeInTheDocument()
       expect(
         screen.getByText(
           "The account you're signed in with can't read dataset production in project abc123.",
         ),
       ).toBeInTheDocument()
       expect(screen.queryByText(/isn't a member/)).not.toBeInTheDocument()
+      expect(
+        screen.getByText(
+          'Sign out and sign in again with that method, or ask a project administrator to give this account access to the dataset.',
+        ),
+      ).toBeInTheDocument()
       expect(screen.getByRole('button', {name: 'Sign out and switch account'})).toBeInTheDocument()
       expect(screen.getByText('Details for support')).toBeInTheDocument()
       expect(mockLogout).not.toHaveBeenCalled()
