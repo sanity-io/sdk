@@ -1,3 +1,6 @@
 export default {
-  packages: ['packages/core', 'packages/react'],
+  packages: [
+    'packages/core',
+    {root: 'packages/react', scenarios: {exports: {exclude: ['components', 'components.css']}}},
+  ],
 }
