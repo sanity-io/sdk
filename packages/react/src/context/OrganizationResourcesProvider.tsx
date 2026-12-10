@@ -90,10 +90,30 @@ export function OrganizationResourcesProvider({
   inferMediaLibraryAndCanvas?: boolean
   children: ReactNode
 }): ReactElement {
+  if (!inferMediaLibraryAndCanvas) {
+    return (
+      <ResourcesContext.Provider value={explicitResources}>{children}</ResourcesContext.Provider>
+    )
+  }
+
+  return (
+    <OrganizationInference explicitResources={explicitResources}>{children}</OrganizationInference>
+  )
+}
+
+// Reads the Dashboard's organization only when inferring, as in a Dashboard that read waits for
+// the organization, and every app renders this provider
+function OrganizationInference({
+  explicitResources,
+  children,
+}: {
+  explicitResources: Record<string, DocumentResource>
+  children: ReactNode
+}): ReactElement {
   const instance = useSanityInstance()
   const orgId = useOrganizationId()
 
-  if (!inferMediaLibraryAndCanvas || !orgId) {
+  if (!orgId) {
     return (
       <ResourcesContext.Provider value={explicitResources}>{children}</ResourcesContext.Provider>
     )

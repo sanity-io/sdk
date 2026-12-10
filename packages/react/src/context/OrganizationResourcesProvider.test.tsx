@@ -82,9 +82,14 @@ describe('OrganizationResourcesProvider', () => {
     )
   }
 
-  it('does not suspend when inferMediaLibraryAndCanvas is not set', async () => {
+  it("does not suspend when inferMediaLibraryAndCanvas is not set, even while the Dashboard's organization is unknown", async () => {
+    // In a Dashboard, `useOrganizationId` suspends until the Dashboard publishes the organization
+    mockUseOrganizationId.mockImplementation(() => {
+      throw new Promise(() => {})
+    })
     const {CaptureContexts, capturedResources} = makeCapture()
-    renderProvider(<CaptureContexts />)
+    const {queryByText} = renderProvider(<CaptureContexts />)
+    expect(queryByText('loading')).toBeNull()
     const resources = await capturedResources
     expect(Object.keys(resources)).toHaveLength(0)
     expect(mockResolveOrgResources).not.toHaveBeenCalled()
