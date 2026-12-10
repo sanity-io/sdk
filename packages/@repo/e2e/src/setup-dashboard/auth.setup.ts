@@ -14,8 +14,12 @@ setup('authenticate in the Dashboard', async ({browser, baseURL}) => {
   try {
     await authenticateUser(context, {origin: baseURL!, expectedRedirectUrl: baseURL!})
 
+    const loginUrl = new URL('https://api.sanity.work/v1/auth/login/sanity')
+    loginUrl.searchParams.set('origin', baseURL!)
+    loginUrl.searchParams.set('type', 'token')
+
     const page = await context.newPage()
-    await page.goto(baseURL!)
+    await page.goto(loginUrl.toString())
     const token = await page.waitForFunction(() => localStorage.getItem('__sanity_auth_token'))
     const {token: authToken} = JSON.parse((await token.jsonValue())!) as {token: string}
 
