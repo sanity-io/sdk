@@ -41,7 +41,7 @@ const config: KnipConfig = {
       },
       project,
     },
-    'apps/views-react': {
+    'apps/dashboard': {
       entry: ['src/*Panel.tsx', 'src/*Tile.tsx'],
       playwright: false,
       typescript: {

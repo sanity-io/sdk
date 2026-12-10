@@ -28,7 +28,7 @@
       "dependsOn": ["^ts:check", "@repo/e2e#build"],
       "env": ["TSC"]
     },
-    "@sanity/views-react#ts:check": {
+    "@sanity/dashboard#ts:check": {
       "dependsOn": ["^ts:check", "@repo/e2e#build"],
       "env": ["TSC"]
     },
@@ -85,7 +85,7 @@
       "dependsOn": ["@repo/e2e#build"],
       "outputs": ["e2e/test-results/**", "e2e/test-report/**"]
     },
-    "@sanity/views-react#test:e2e": {
+    "@sanity/dashboard#test:e2e": {
       "cache": false,
       "env": [
         "SDK_E2E_*",

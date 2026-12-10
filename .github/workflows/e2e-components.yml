@@ -39,15 +39,15 @@ jobs:
         uses: ./.github/actions/setup-playwright
         background: true
         with:
-          app: '@sanity/views-react'
+          app: '@sanity/dashboard'
           browser: chromium
 
       - wait: playwright
 
-      - run: pnpm test:e2e:views -- --project chromium
+      - run: pnpm test:e2e:dashboard -- --project chromium
 
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: playwright-report-views
-          path: apps/views-react/e2e/test-report
+          name: playwright-report-dashboard
+          path: apps/dashboard/e2e/test-report
