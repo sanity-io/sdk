@@ -35,6 +35,9 @@
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#styled-system/*": "./styled-system/*/index.js"
+  },
   "exports": {
     ".": {
       "source": "./src/_exports/index.ts",
@@ -91,6 +94,7 @@
     "docs": "typedoc --json docs/typedoc.json --tsconfig ./tsconfig.dist.json",
     "format": "oxfmt",
     "lint": "oxlint",
+    "prepare": "panda codegen",
     "prepublishOnly": "pnpm run build",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -110,6 +114,7 @@
     "rxjs": "catalog:"
   },
   "devDependencies": {
+    "@pandacss/dev": "^2.6.0",
     "@repo/config-oxlint": "workspace:*",
     "@repo/config-test": "workspace:*",
     "@repo/package.bundle": "workspace:*",
@@ -117,10 +122,10 @@
     "@repo/tsconfig": "workspace:*",
     "@sanity/browserslist-config": "catalog:",
     "@sanity/comlink": "catalog:",
+    "@sanity/pandacss-tsdown-plugin": "^0.4.1",
     "@sanity/pkg-utils": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
-    "@tsdown/css": "0.23.8",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

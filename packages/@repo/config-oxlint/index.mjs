@@ -142,6 +142,7 @@ export default {
           '**/vitest.config.mts',
           '**/package.bundle.ts',
           '**/package.config.ts',
+          '**/panda.config.ts',
           '**/playwright.config.ts',
           '**/knip.config.ts',
           '**/scripts/**',
