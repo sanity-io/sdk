@@ -1,0 +1,51 @@
+name: Views E2E Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-views-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+      SANITY_INTERNAL_ENV: staging
+      SANITY_AUTH_TOKEN: ${{ secrets.SDK_E2E_STAGING_DEPLOY_TOKEN }}
+      SANITY_APP_E2E_ORGANIZATION_ID: ${{ secrets.SDK_E2E_ORGANIZATION_ID }}
+      SDK_E2E_USER_ID: ${{ secrets.SDK_E2E_USER_ID }}
+      SDK_E2E_USER_PASSWORD: ${{ secrets.SDK_E2E_USER_PASSWORD }}
+      RECAPTCHA_E2E_STAGING_KEY: ${{ secrets.RECAPTCHA_E2E_STAGING_KEY }}
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup
+        with:
+          node-version: 22
+
+      - id: playwright
+        uses: ./.github/actions/setup-playwright
+        background: true
+        with:
+          app: '@sanity/views-react'
+          browser: chromium
+
+      - wait: playwright
+
+      - run: pnpm test:e2e:views -- --project chromium
+
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-report-views
+          path: apps/views-react/e2e/test-report
