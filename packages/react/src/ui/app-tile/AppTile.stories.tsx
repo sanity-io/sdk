@@ -1,11 +1,10 @@
-import {type TileView, type View} from '@sanity/sdk/dashboard'
 import {List} from '@sanity/ui'
 import {type Decorator, type Meta, type StoryObj} from '@storybook/react-vite'
 
-import {getDashboardRootContext} from '../../dashboard/module'
+import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
 import * as AppTile from './AppTile'
 
-type Size = TileView['metadata']['size']
+type Size = ViewRootProps<'tile'>['view']['metadata']['size']
 
 const CELL: Record<Size, {height: number; width: number}> = {
   small: {height: 200, width: 360},
@@ -37,7 +36,8 @@ const VIEW_FIXTURE = {
   name: 'recent',
   title: 'Recent apps',
   version: '2',
-} satisfies Omit<View, 'metadata' | 'surface'>
+  surface: 'tile',
+} satisfies Omit<ViewRootProps<'tile'>['view'], 'metadata'>
 
 const APPS = [
   'Drop Desk',
@@ -68,7 +68,7 @@ function inCell(size: Size): Decorator {
       value={{
         signal: new AbortController().signal,
         viewType: 'tile',
-        props: {view: {...VIEW_FIXTURE, metadata: {size}, surface: 'tile'}},
+        props: {view: {...VIEW_FIXTURE, metadata: {size}}},
       }}
     >
       <div style={{...CELL[size], maxWidth: '100%', padding: 16}}>
