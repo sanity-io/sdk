@@ -2,6 +2,7 @@ import {type GetUsersOptions, type SanityUser, users} from '@sanity/sdk'
 import {useDeferredValue, useMemo} from 'react'
 
 import {useSanityInstance} from '../context/useSanityInstance'
+import {useOrganizationId} from '../dashboard/useOrganizationId'
 import {createPagedFetcherHook} from '../helpers/createPagedFetcherHook'
 import {useResolvedProjectId} from '../helpers/useResolvedProjectId'
 import {trackHookUsage} from '../helpers/useTrackHookUsage'
@@ -68,6 +69,20 @@ function normalizeUsersOptions(
   return {...resolved, userIds: Array.from(new Set(resolved.userIds)).sort()}
 }
 
+// Whether the users fetcher would list the Dashboard's organization: an organization's list that
+// names none
+function isDashboardOrganizationList(
+  {userIds, userId, organizationId, resourceType, projectId}: GetUsersOptions = {},
+  configProjectId: string | undefined,
+): boolean {
+  if (userIds || userId || organizationId) return false
+  // The fetcher falls back to the instance's project, as `useResolvedProjectId` leaves it to
+  return (
+    (resourceType ?? ((projectId ?? configProjectId) ? 'project' : 'organization')) ===
+    'organization'
+  )
+}
+
 /**
  *
  * @public
@@ -115,6 +130,9 @@ function normalizeUsersOptions(
  * 3. The active resource (`ResourceProvider`/`SDKProvider`)
  * 4. `instance.config`.
  *
+ * An organization's list that names no `organizationId` uses the Dashboard's organization, which
+ * it waits for and follows when it changes, or else the one in `instance.config`.
+ *
  * When `userIds` is provided, users are resolved in batches via the legacy `/users/:ids` endpoint
  * (without `memberships`), and unknown, deleted, or inaccessible IDs are omitted rather than
  * throwing an error.
@@ -123,8 +141,19 @@ export function useUsers(options?: GetUsersOptions): UsersResult {
   const instance = useSanityInstance()
   trackHookUsage(instance, 'useUsers')
   const resolvedProjectId = useResolvedProjectId(options)
+  const dashboardOrganizationId = useOrganizationId()
+  const normalized = normalizeUsersOptions(options, resolvedProjectId)
+  // The fetcher cache only sees a change in the params, so the organization comes in as one
+  const listsDashboardOrganization = isDashboardOrganizationList(
+    normalized,
+    instance.config.projectId,
+  )
+  const withOrganization =
+    listsDashboardOrganization && dashboardOrganizationId
+      ? {...normalized, organizationId: dashboardOrganizationId}
+      : normalized
   // A string, so options written inline don't count as another list on every render
-  const key = JSON.stringify(normalizeUsersOptions(options, resolvedProjectId) ?? {})
+  const key = JSON.stringify(withOrganization ?? {})
   // The users already shown stay on screen while another list loads
   const shownKey = useDeferredValue(key)
   const shown = useMemo<GetUsersOptions>(() => JSON.parse(shownKey), [shownKey])

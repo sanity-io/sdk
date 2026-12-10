@@ -1,5 +1,6 @@
 import {ClientError} from '@sanity/client'
 import {getCurrentUserState} from '@sanity/sdk'
+import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
 import {act} from '@testing-library/react'
 import {type Observable, of, Subject, throwError} from 'rxjs'
 import {beforeEach, expect, it, onTestFinished, vi} from 'vitest'
@@ -9,7 +10,14 @@ import {useUserPreferenceList} from './useUserPreferenceList'
 
 // The hook runs on a real fetcher cache; only the page read behind it is faked
 const {request} = vi.hoisted(() => ({
-  request: vi.fn<(options: {projectId?: string; cursor?: string}) => Observable<unknown>>(),
+  request:
+    vi.fn<
+      (options: {
+        projectId?: string
+        organizationId?: string
+        cursor?: string
+      }) => Observable<unknown>
+    >(),
 }))
 
 vi.mock(import('@sanity/sdk'), async (importOriginal) => {
@@ -22,15 +30,20 @@ vi.mock(import('@sanity/sdk'), async (importOriginal) => {
       [
         userId: string,
         key: string,
-        options?: {projectId?: string; refetchInterval?: number | false},
+        options?: {projectId?: string; organizationId?: string; refetchInterval?: number | false},
       ],
       {data: unknown[]; nextCursor: string | null}
     >({
       name: 'test-paged-list',
-      getKey: (_instance, userId, key, {projectId} = {}) => `${userId}:${key}:${projectId}`,
+      getKey: (_instance, userId, key, {projectId, organizationId} = {}) =>
+        `${userId}:${key}:${projectId}:${organizationId}`,
       refetchInterval: (_instance, _userId, _key, options) => options?.refetchInterval ?? 60_000,
       fetch: () => (cursor, _userId, _key, options) =>
-        request({projectId: options?.projectId, cursor}) as Observable<{
+        request({
+          projectId: options?.projectId,
+          organizationId: options?.organizationId,
+          cursor,
+        }) as Observable<{
           data: unknown[]
           nextCursor: string | null
         }>,
@@ -175,6 +188,30 @@ it('starts again from the first page for another project', async () => {
   await vi.waitFor(() => expect(result.current?.data).toEqual(items(['b'])))
   await act(async () => result.current.loadMore())
   await vi.waitFor(() => expect(result.current?.data).toEqual(items(['b', 'b-2'])))
+})
+
+it('starts again from the first page for another Dashboard organization', async () => {
+  vi.stubGlobal('__SANITY_APP_ID__', 'test-app')
+  const host = installMessageBus({appId: 'host'})
+  onTestFinished(() => {
+    resetMessageBus()
+    delete (globalThis as {[key: symbol]: unknown})[Symbol.for('sanity.os.bus')]
+    vi.unstubAllGlobals()
+  })
+  const publish = (id: string) =>
+    host.connections
+      .subscribe((client) => client.emit('organizations.current', {id, name: id, slug: id}))
+      .unsubscribe()
+  request.mockImplementation(({organizationId = ''}) => page([organizationId], null))
+  const {result} = renderHook(() => useUserPreferenceList(QUERIES))
+  expect(result.current).toBeNull()
+
+  act(() => publish('a'))
+  await vi.waitFor(() => expect(result.current?.data).toEqual(items(['a'])))
+
+  act(() => publish('b'))
+
+  await vi.waitFor(() => expect(result.current?.data).toEqual(items(['b'])))
 })
 
 it('disables polling when refetchInterval is false and supports a custom interval', async () => {

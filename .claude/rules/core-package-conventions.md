@@ -26,3 +26,7 @@ return () => {
   }, STATE_CLEAR_DELAY)
 }
 ```
+
+## Fetcher cache keys
+
+A fetcher's `getKey` and `fetch` read only their params and the instance's config. State that can change while a component is subscribed, like the Dashboard's organization, comes in through the params from the hook, the way a TanStack Query key holds every value its query depends on. Read inside `getKey`, a change leaves subscriptions on the old entry; read inside `fetch`, every value of that state shares one entry.

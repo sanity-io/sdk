@@ -6,6 +6,7 @@ import {
   type UserPreferenceReadOptions,
 } from '@sanity/sdk'
 
+import {useOrganizationId} from '../dashboard/useOrganizationId'
 import {type FetcherHookResult} from '../helpers/createFetcherHook'
 import {
   createPagedFetcherHook,
@@ -70,6 +71,12 @@ export function useUserPreferenceList<K extends PreferenceListKey>(
 ): UserPreferenceListResult<K> {
   const userId = useSignedInUserId()
   const projectId = useResolvedProjectId({projectId: options?.projectId})
-  const {data, ...list} = useUserPreferenceListFetcher(userId, key, {...options, projectId})
+  // The fetcher cache only sees a change in the params, so the organization comes in as one
+  const dashboardOrganizationId = useOrganizationId()
+  const {data, ...list} = useUserPreferenceListFetcher(userId, key, {
+    ...options,
+    projectId,
+    organizationId: options?.organizationId ?? dashboardOrganizationId,
+  })
   return {...list, data: data.data}
 }
