@@ -5,10 +5,10 @@ import {type JSX} from 'react'
 export default function ReleaseStatusTile(): JSX.Element {
   return (
     <SanityApp fallback={null}>
-      <AppTile.Root>
+      <AppTile>
         <AppTile.Header />
         <AppTile.Body>Spring drop: 3 documents left to review</AppTile.Body>
-      </AppTile.Root>
+      </AppTile>
     </SanityApp>
   )
 }

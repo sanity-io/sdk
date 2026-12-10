@@ -4,7 +4,7 @@ import {List} from '@sanity/ui'
 import {type Meta, type StoryObj} from '@storybook/react-vite'
 
 import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
-import * as AppPanel from './AppPanel'
+import {AppPanel} from './AppPanel'
 
 const DOCUMENTS = [
   'Trailhead Shell Jacket',
@@ -61,9 +61,9 @@ function Documents({count = DOCUMENTS.length}: {count?: number}) {
   )
 }
 
-const meta: Meta<typeof AppPanel.Root> = {
+const meta: Meta<typeof AppPanel> = {
   title: 'Components/AppPanel',
-  component: AppPanel.Root,
+  component: AppPanel,
   decorators: [
     (Story, {parameters}) => (
       <RootContext.Provider
@@ -87,18 +87,18 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {
   render: (args) => (
-    <AppPanel.Root {...args}>
+    <AppPanel {...args}>
       <AppPanel.Header />
       <AppPanel.Body paddingTop={0}>
         <Documents count={5} />
       </AppPanel.Body>
-    </AppPanel.Root>
+    </AppPanel>
   ),
 }
 
 export const TitleAndActions: Story = {
   render: (args) => (
-    <AppPanel.Root {...args}>
+    <AppPanel {...args}>
       <AppPanel.Header
         actions={<AppPanel.Button iconStart={CopyIcon} text="Copy" />}
         note="5 documents"
@@ -107,13 +107,13 @@ export const TitleAndActions: Story = {
       <AppPanel.Body paddingTop={0}>
         <Documents count={5} />
       </AppPanel.Body>
-    </AppPanel.Root>
+    </AppPanel>
   ),
 }
 
 export const Banner: Story = {
   render: (args) => (
-    <AppPanel.Root {...args}>
+    <AppPanel {...args}>
       <AppPanel.Header />
       <AppPanel.Banner
         action={<AppPanel.Button level="secondary" text="Review" />}
@@ -125,14 +125,14 @@ export const Banner: Story = {
       <AppPanel.Body>
         <Documents count={5} />
       </AppPanel.Body>
-    </AppPanel.Root>
+    </AppPanel>
   ),
 }
 
 export const Overflowing: Story = {
   parameters: {height: 320},
   render: (args) => (
-    <AppPanel.Root {...args}>
+    <AppPanel {...args}>
       <AppPanel.Header />
       <AppPanel.Body paddingTop={0}>
         <Documents />
@@ -140,7 +140,7 @@ export const Overflowing: Story = {
       <AppPanel.Footer>
         <AppPanel.Button fullWidth level="secondary" text="Clear all" />
       </AppPanel.Footer>
-    </AppPanel.Root>
+    </AppPanel>
   ),
 }
 
