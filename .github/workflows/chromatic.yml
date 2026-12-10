@@ -5,6 +5,8 @@ on:
     types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
+  # chromatic-restack.yml starts this for stacked PRs after their parent's
+  # changes are accepted.
   workflow_dispatch:
 
 permissions:
