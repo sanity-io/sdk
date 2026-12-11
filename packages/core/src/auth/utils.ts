@@ -192,6 +192,7 @@ export type ApiErrorBody = {
   description?: string
   message?: string
   code?: string
+  errorCode?: string
 }
 
 /** @internal Extracts the structured API error body from a ClientError, if present. */

@@ -47,6 +47,7 @@ export function serializeTokens(tokens: OAuthTokens): string {
     expiresIn: tokens.expiresIn,
     expiresAt: tokens.expiresAt.toISOString(),
     ...(tokens.refreshToken !== undefined && {refreshToken: tokens.refreshToken}),
+    ...(tokens.signedInAt !== undefined && {signedInAt: tokens.signedInAt}),
   })
 }
 
@@ -86,6 +87,7 @@ export function deserializeTokens(raw: string | null): OAuthTokens | null {
       expiresIn: value.expiresIn,
       expiresAt,
       ...(value.refreshToken !== undefined && {refreshToken: value.refreshToken}),
+      ...(typeof value.signedInAt === 'number' && {signedInAt: value.signedInAt}),
     }
   } catch {
     return null

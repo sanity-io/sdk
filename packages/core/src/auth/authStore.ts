@@ -18,6 +18,7 @@ import {AuthStateType} from './authStateType'
 import {type AuthStrategyOptions} from './authStrategy'
 import {getDashboardInitialState, initializeDashboardAuth} from './dashboardAuth'
 import {getOauthInitialState, initializeOauthAuth} from './oauth/oauthAuth'
+import {createOAuthRequestHandler} from './oauth/oauthRefresh'
 import {type OAuthTokens} from './oauth/types'
 import {getStandaloneInitialState, initializeStandaloneAuth} from './standaloneAuth'
 import {getStudioInitialState, initializeStudioAuth} from './studioAuth'
@@ -299,6 +300,13 @@ export const getClientAuthState = bindActionGlobally(
   authStore,
   createStateSourceAction(({state}) => selectClientAuth(state)),
 )
+
+/**
+ * The request handler OAuth clients send their requests through, which refreshes a rejected token.
+ *
+ * @internal
+ */
+export const getOAuthRequestHandler = bindActionGlobally(authStore, createOAuthRequestHandler)
 
 /**
  * @internal

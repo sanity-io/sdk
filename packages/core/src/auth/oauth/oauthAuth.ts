@@ -20,7 +20,7 @@ import {type AuthStrategyOptions, type AuthStrategyResult} from '../authStrategy
 import {subscribeToStateAndFetchCurrentUser} from '../subscribeToStateAndFetchCurrentUser'
 import {createLoggedInAuthState, getDefaultStorage, getStorageEvents} from '../utils'
 import {deserializeTokens} from './oauthClient'
-import {runOAuthTokenRefresh} from './oauthRefresh'
+import {createOAuthRequestHandler, runOAuthTokenRefresh} from './oauthRefresh'
 import {type OAuthTokens} from './types'
 
 /** localStorage (or configured `storageArea`) key for persisted OAuth tokens. */
@@ -233,7 +233,12 @@ export function initializeOauthAuth(context: StoreContext<AuthStoreState>): {
   }
 
   subscriptions.push(scheduleOAuthTokenRefresh(context))
-  subscriptions.push(subscribeToStateAndFetchCurrentUser(context, {useProjectHostname: false}))
+  subscriptions.push(
+    subscribeToStateAndFetchCurrentUser(context, {
+      useProjectHostname: false,
+      requestHandler: createOAuthRequestHandler(context),
+    }),
+  )
 
   const storageArea = options?.storageArea
   if (storageArea) {

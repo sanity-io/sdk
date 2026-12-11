@@ -186,7 +186,7 @@ export const handleOAuthCallback = bindActionGlobally(
       appendResourceIndicator(params, options.oauth)
       const response = await postTokenRequest(client, params, 'oauth.token')
 
-      const tokens = toOAuthTokens(response)
+      const tokens = {...toOAuthTokens(response), signedInAt: Date.now()}
       options.storageArea?.setItem(options.storageKey, serializeTokens(tokens))
       const returnTo = getSameOriginReturnTo(session, options.oauth.redirectUri)
       clearOAuthArtifacts(session)
