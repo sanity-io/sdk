@@ -1,4 +1,4 @@
-import {ClientError} from '@sanity/client'
+import {ClientError, type RequestHandler} from '@sanity/client'
 
 import {type StoreContext} from '../../store/defineStore'
 import {resolveRequestTagPrefix} from '../../utils/requestTagPrefix'
@@ -111,6 +111,79 @@ export function runOAuthTokenRefresh(
   return refresh
 }
 
+/**
+ * Refreshes the access token when the API rejects a request's token as an invalid session, and
+ * sends the request again once with the new token. Requests that carried a credential of their
+ * own, or none, are passed on as they are, and so are requests sent in an earlier session, which
+ * may have been someone else's. A token issued less than a minute ago isn't refreshed, so when
+ * the API rejects a token a refresh just produced, the `/users/me` fetch it triggers ends the
+ * session.
+ *
+ * @internal
+ */
+export function createOAuthRequestHandler(context: StoreContext<AuthStoreState>): RequestHandler {
+  return async (request, next) => {
+    const sentWith = context.state.get().oauthTokens
+    try {
+      return await next(request)
+    } catch (error) {
+      const errorCode = error instanceof ClientError && getClientErrorApiBody(error)?.errorCode
+      // An expired session, or none for this token. Other 401s, like a missing grant, aren't
+      // about the session.
+      if (errorCode !== 'SIO-401-AEX' && errorCode !== 'SIO-401-ANF') throw error
+
+      const headers = new Headers(request.headers)
+      if (!sentWith || headers.get('authorization') !== `Bearer ${sentWith.accessToken}`) {
+        throw error
+      }
+      headers.set('authorization', `Bearer ${await accessTokenForRetry(context, sentWith, error)}`)
+      return next({...request, headers: Object.fromEntries(headers)})
+    }
+  }
+}
+
+/** How long after it was issued a token the API rejects isn't refreshed. */
+const FRESH_TOKEN_MS = 60_000
+
+/** The access token to send a request again with after the API rejected the one in `sentWith`. */
+async function accessTokenForRetry(
+  context: StoreContext<AuthStoreState>,
+  sentWith: OAuthTokens,
+  rejection: unknown,
+): Promise<string> {
+  const {state} = context
+  const current = state.get().oauthTokens
+  if (!current) throw rejection
+  // Retrying with a token of another sign-in would send the request as whoever signed in since.
+  // Its rejection says nothing about the current session either, so it isn't passed on as a 401.
+  const sessionEnded = new Error(
+    'This request was sent in an OAuth session that has since ended. Send it again to make it as the user signed in now.',
+    {cause: rejection},
+  )
+  // Without a sign-in time, a token can only be traced to its own sign-in
+  if (
+    current.accessToken !== sentWith.accessToken &&
+    (current.signedInAt === undefined || current.signedInAt !== sentWith.signedInAt)
+  ) {
+    throw sessionEnded
+  }
+  // A request that went out before a refresh only needs the token that replaced its own
+  if (sentWith.accessToken !== current.accessToken && current.expiresAt.getTime() > Date.now()) {
+    return current.accessToken
+  }
+  // Another refresh can't help a token the token endpoint only just issued. Every tab reads the
+  // same issue time from the stored tokens, so tabs can't keep refreshing each other's tokens.
+  if (Date.now() - (sentWith.expiresAt.getTime() - sentWith.expiresIn * 1000) < FRESH_TOKEN_MS) {
+    throw rejection
+  }
+
+  const refreshed = await runOAuthTokenRefresh(context)
+  if (!refreshed) throw rejection
+  // The refresh can take over tokens another tab stored, which may be from a newer sign-in
+  if (refreshed.signedInAt !== sentWith.signedInAt) throw sessionEnded
+  return refreshed.accessToken
+}
+
 /** How long to wait for another tab's refresh before giving up as a transient failure. */
 const REFRESH_LOCK_TIMEOUT_MS = 30_000
 
@@ -181,7 +254,7 @@ async function doRefreshOAuthTokens(
     appendResourceIndicator(params, options.oauth)
     const response = await postTokenRequest(client, params, 'oauth.refresh')
 
-    const tokens = toOAuthTokens(response)
+    const tokens = {...toOAuthTokens(response), signedInAt: current.signedInAt}
     if (!tokens.refreshToken) tokens.refreshToken = current.refreshToken
 
     // A logout, or a sign-in in another tab, ended the session while the request was out.

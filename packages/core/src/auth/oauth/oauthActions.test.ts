@@ -6,7 +6,12 @@ import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'v
 import {createSanityInstance, type SanityInstance} from '../../store/createSanityInstance'
 import {AuthError} from '../authError'
 import {AuthStateType} from '../authStateType'
-import {getAuthState, getClientAuthState, getCurrentUserState} from '../authStore'
+import {
+  getAuthState,
+  getClientAuthState,
+  getCurrentUserState,
+  getOAuthRequestHandler,
+} from '../authStore'
 import {logout} from '../logout'
 import {subscribeToStateAndFetchCurrentUser} from '../subscribeToStateAndFetchCurrentUser'
 import {
@@ -268,7 +273,11 @@ describe('handleOAuthCallback', () => {
     expect(body.get('client_id')).toBe('client-abc')
     expect(body.get('resource')).toBe('urn:io.sanity:organization:org123')
 
-    expect(readStored(storageArea)).toMatchObject({accessToken: 'new-access'})
+    // Other tabs tell this session from a later sign-in by when it started
+    expect(readStored(storageArea)).toMatchObject({
+      accessToken: 'new-access',
+      signedInAt: expect.any(Number),
+    })
     expect(session.getItem(OAUTH_VERIFIER_KEY)).toBeNull()
     expect(session.getItem(OAUTH_STATE_KEY)).toBeNull()
 
@@ -1318,5 +1327,178 @@ describe('getOAuthTokensState', () => {
   it('returns null when there are no OAuth tokens', () => {
     setup()
     expect(getOAuthTokensState(instance!).getCurrent()).toBeNull()
+  })
+})
+
+describe('getOAuthRequestHandler', () => {
+  // Issued half an hour ago, so a rejection of it is refreshed
+  const storedTokens = {...seededTokens, expiresAt: new Date(Date.now() + 30 * 60_000)}
+  const signedInTokens = {...storedTokens, signedInAt: Date.now() - 60 * 60_000}
+  const rejectedAs = (errorCode: string) =>
+    new ClientError({
+      statusCode: 401,
+      headers: {},
+      body: {statusCode: 401, error: 'Unauthorized', message: 'Session not found', errorCode},
+    })
+  const invalidSession = rejectedAs('SIO-401-ANF')
+  const requestWith = (token: string) => ({
+    url: '/data/query/d',
+    headers: {Authorization: `Bearer ${token}`},
+  })
+
+  function setupHandler(tokens: OAuthTokens = signedInTokens) {
+    const {request} = setup({storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(tokens)}})
+    return {request, handler: getOAuthRequestHandler(instance!)}
+  }
+
+  it.each([
+    {rejected: 'a token with no session', tokens: signedInTokens, rejection: invalidSession},
+    {rejected: 'an expired session', tokens: signedInTokens, rejection: rejectedAs('SIO-401-AEX')},
+    {
+      rejected: 'a token stored before sign-in times were recorded',
+      tokens: storedTokens,
+      rejection: invalidSession,
+    },
+  ])(
+    'refreshes $rejected and sends the request again with the new token',
+    async ({tokens, rejection}) => {
+      const {request, handler} = setupHandler(tokens)
+      const next = vi.fn().mockRejectedValueOnce(rejection).mockResolvedValueOnce({ok: true})
+
+      await expect(handler(requestWith('stored-access'), next)).resolves.toEqual({ok: true})
+
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(next).toHaveBeenLastCalledWith(
+        expect.objectContaining({headers: {authorization: 'Bearer new-access'}}),
+      )
+    },
+  )
+
+  it("passes on a rejection the refreshed token gets too, and doesn't refresh it again", async () => {
+    const {request, handler} = setupHandler()
+    const next = vi.fn().mockRejectedValue(invalidSession)
+
+    await expect(handler(requestWith('stored-access'), next)).rejects.toBe(invalidSession)
+    await expect(handler(requestWith('new-access'), next)).rejects.toBe(invalidSession)
+
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't refresh a token issued less than a minute ago, such as one another tab just refreshed", async () => {
+    const {request, handler} = setupHandler({
+      ...signedInTokens,
+      expiresAt: new Date(Date.now() + signedInTokens.expiresIn * 1000),
+    })
+    const next = vi.fn().mockRejectedValue(invalidSession)
+
+    await expect(handler(requestWith('stored-access'), next)).rejects.toBe(invalidSession)
+
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('sends a request rejected after a refresh again with the new token, without refreshing again', async () => {
+    const {request, handler} = setupHandler()
+    const rejected = deferred<unknown>()
+    const next = vi.fn().mockReturnValueOnce(rejected.promise).mockResolvedValueOnce({ok: true})
+
+    const response = handler(requestWith('stored-access'), next)
+    await refreshOAuthTokens(instance!)
+    rejected.reject(invalidSession)
+
+    await expect(response).resolves.toEqual({ok: true})
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(next).toHaveBeenLastCalledWith(
+      expect.objectContaining({headers: {authorization: 'Bearer new-access'}}),
+    )
+  })
+
+  it("doesn't send a request again as whoever signed in while it was out", async () => {
+    const {request} = setup({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens)},
+      sessionSeed: {[OAUTH_STATE_KEY]: 'state-xyz', [OAUTH_VERIFIER_KEY]: 'verifier-1'},
+    })
+    const handler = getOAuthRequestHandler(instance!)
+    const rejected = deferred<unknown>()
+    const next = vi.fn().mockReturnValueOnce(rejected.promise)
+
+    const response = handler(requestWith('stored-access'), next)
+    await handleOAuthCallback(
+      instance!,
+      'https://app.example.com/callback?code=auth-code&state=state-xyz',
+    )
+    rejected.reject(invalidSession)
+
+    await expect(response).rejects.toThrow('sent in an OAuth session that has since ended')
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls.map(([call]) => parseBody(call.body).get('grant_type'))).toEqual([
+      'authorization_code',
+    ])
+  })
+
+  it("doesn't send a request again with a newer sign-in that the refresh takes over from another tab", async () => {
+    const {request, storageArea} = setup({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens)},
+    })
+    const handler = getOAuthRequestHandler(instance!)
+    const next = vi.fn().mockImplementationOnce(() => {
+      // Another tab signs someone else in, which fires no storage event in this one before the refresh
+      storageArea.setItem(
+        OAUTH_TOKENS_KEY,
+        serializeTokens({
+          ...signedInTokens,
+          accessToken: 'other-user-access',
+          signedInAt: signedInTokens.signedInAt + 1,
+        }),
+      )
+      return Promise.reject(invalidSession)
+    })
+
+    await expect(handler(requestWith('stored-access'), next)).rejects.toThrow(
+      'sent in an OAuth session that has since ended',
+    )
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it("doesn't send a request again with another token when neither says when the user signed in", async () => {
+    // A tab on an older SDK can sign someone else in without recording when
+    const {handler} = setupHandler(storedTokens)
+    const rejected = deferred<unknown>()
+    const next = vi.fn().mockReturnValueOnce(rejected.promise)
+
+    const response = handler(requestWith('stored-access'), next)
+    await refreshOAuthTokens(instance!)
+    rejected.reject(invalidSession)
+
+    await expect(response).rejects.toThrow('sent in an OAuth session that has since ended')
+    expect(next).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    {carried: "the caller's own token", request: requestWith('callers-own-token')},
+    {carried: 'no token', request: {url: '/data/query/d'}},
+  ])('passes on the rejection of a request that carried $carried', async ({request: sent}) => {
+    const {request, handler} = setupHandler()
+    const next = vi.fn().mockRejectedValue(invalidSession)
+
+    await expect(handler(sent, next)).rejects.toBe(invalidSession)
+
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it("passes on a 401 that says the user isn't a project member", async () => {
+    const {request, handler} = setupHandler()
+    const notAMember = new ClientError({
+      statusCode: 401,
+      headers: {},
+      body: {error: {type: 'projectUserNotFoundError', projectID: 'p'}},
+    })
+    const next = vi.fn().mockRejectedValue(notAMember)
+
+    await expect(handler(requestWith('stored-access'), next)).rejects.toBe(notAMember)
+
+    expect(request).not.toHaveBeenCalled()
   })
 })

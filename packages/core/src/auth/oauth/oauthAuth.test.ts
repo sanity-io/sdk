@@ -18,7 +18,7 @@ import {
   subscribeToOAuthStorageEvents,
 } from './oauthAuth'
 import {deserializeTokens, serializeTokens} from './oauthClient'
-import {runOAuthTokenRefresh} from './oauthRefresh'
+import {createOAuthRequestHandler, runOAuthTokenRefresh} from './oauthRefresh'
 import {type OAuthTokens} from './types'
 
 vi.mock('../subscribeToStateAndFetchCurrentUser')
@@ -83,6 +83,11 @@ describe('serialize/deserialize tokens', () => {
     const raw = serializeTokens(tokens)
     expect(JSON.parse(raw).expiresAt).toBe('2030-01-01T00:00:00.000Z')
     expect(deserializeTokens(raw)).toEqual(tokens)
+  })
+
+  it('keeps when the user signed in', () => {
+    const signedIn = {...tokens, signedInAt: 1_700_000_000_000}
+    expect(deserializeTokens(serializeTokens(signedIn))).toEqual(signedIn)
   })
 
   it('omits refreshToken when absent', () => {
@@ -315,6 +320,19 @@ describe('initializeOauthAuth', () => {
   it('subscribes without a storage area without throwing', () => {
     const result = initializeOauthAuth(makeContext(undefined).context)
     expect(() => result.dispose()).not.toThrow()
+  })
+
+  it('fetches the current user through the OAuth request handler', () => {
+    const requestHandler = vi.fn()
+    vi.mocked(createOAuthRequestHandler).mockReturnValue(requestHandler)
+    const {context} = makeContext(createMemoryStorage())
+
+    initializeOauthAuth(context).dispose()
+
+    expect(subscribeToStateAndFetchCurrentUser).toHaveBeenCalledWith(context, {
+      useProjectHostname: false,
+      requestHandler,
+    })
   })
 
   it('does not refresh when the persisted tokens are still valid', () => {
