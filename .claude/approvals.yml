@@ -20,9 +20,9 @@ rules:
     nested: inherit
     use: ["@claude_closes_findings"]
     verdict: { claude: comments, seats: [{ count: 1, from: [sanity-io/sdk, "!pr/authors"] }] }
-  - purpose: "A change written by anybody outside sanity-io/sdk, bots aside: Claude never approves, and a codeowner who isn't an author must"
+  - purpose: "A change written by anybody outside sanity-io/sdk other than Renovate (squiggler-app) or Claude, other bots included: Claude never approves, and a codeowner who isn't an author must"
     paths: ["**"]
-    if: "ANY pr/authors != [sanity-io/sdk, bots]"
+    if: "ANY pr/authors != [sanity-io/sdk, bot:squiggler-app, bot:claude]"
     nested: inherit
     use: ["@claude_closes_findings"]
     verdict: { claude: comments, seats: [{ count: 1, from: [sanity-io/sdk, "!pr/authors"] }] }
