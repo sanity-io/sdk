@@ -1,5 +1,4 @@
 version: 1
-mode: observe
 # Approvals wants double quotes on every purpose, pattern, condition and "!" item; oxfmt would make them single.
 # prettier-ignore
 locals:
