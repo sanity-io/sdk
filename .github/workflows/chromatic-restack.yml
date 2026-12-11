@@ -1,0 +1,39 @@
+name: Chromatic restack
+
+# A Chromatic build takes its baselines when it is created, and skips changes
+# its parent branch has not accepted yet. So a PR stacked on another keeps
+# showing the parent's changes after they are accepted. When a branch's UI Tests
+# turn green, rebuild the PRs stacked on it that are still waiting for review.
+on: status
+
+permissions:
+  actions: write
+  pull-requests: read
+  statuses: read
+
+jobs:
+  rebuild-stacked-prs:
+    if: github.event.context == 'UI Tests' && github.event.state == 'success'
+    timeout-minutes: 5
+    name: Rebuild stacked PRs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Rebuild stacked PRs still waiting for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCHES: ${{ toJSON(github.event.branches.*.name) }}
+        run: |
+          for parent in $(jq -r '.[]' <<<"$BRANCHES"); do
+            gh pr list --base "$parent" --state open --label trigger:chromatic --json headRefName,headRefOid \
+              --jq '.[] | "\(.headRefName) \(.headRefOid)"' |
+            while read -r branch sha; do
+              state=$(gh api "repos/$GH_REPO/commits/$sha/status" \
+                --jq '.statuses[] | select(.context == "UI Tests") | .state')
+              if [ "$state" = "pending" ]; then
+                echo "Rebuilding $branch, stacked on $parent"
+                gh workflow run chromatic.yml --ref "$branch"
+              fi
+            done
+          done

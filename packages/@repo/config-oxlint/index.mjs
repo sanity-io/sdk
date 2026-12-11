@@ -146,6 +146,8 @@ export default {
           '**/playwright.config.ts',
           '**/knip.config.ts',
           '**/scripts/**',
+          '**/.storybook/**',
+          '**/*.stories.tsx',
         ],
         optionalDependencies: false,
         includeTypes: false,

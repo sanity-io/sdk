@@ -41,6 +41,14 @@ const config: KnipConfig = {
       },
       project,
     },
+    'apps/dashboard': {
+      entry: ['src/*Panel.tsx', 'src/*Tile.tsx'],
+      playwright: false,
+      typescript: {
+        config: 'tsconfig.json',
+      },
+      project,
+    },
     'apps/*': {
       typescript: {
         config: 'tsconfig.json',
@@ -77,7 +85,12 @@ const config: KnipConfig = {
         config: 'tsconfig.json',
       },
       project,
-      entry: ['src/setup/**/*.ts', 'src/setup-standalone/**/*.ts', 'src/teardown/**/*.ts'],
+      entry: [
+        'src/setup/**/*.ts',
+        'src/setup-standalone/**/*.ts',
+        'src/setup-dashboard/**/*.ts',
+        'src/teardown/**/*.ts',
+      ],
     },
     'packages/core': {
       typescript: {
