@@ -29,6 +29,16 @@ describe('getTelemetryEnvironment', () => {
       expect(getTelemetryEnvironment()).toBe('production')
     })
 
+    it('returns "production" on <organization>.sanity.run (Dashboard)', () => {
+      vi.stubGlobal('window', {location: {hostname: 'acme.sanity.run'}})
+      expect(getTelemetryEnvironment()).toBe('production')
+    })
+
+    it('returns null on *.run.sanity.work (the staging Dashboard)', () => {
+      vi.stubGlobal('window', {location: {hostname: 'acme.run.sanity.work'}})
+      expect(getTelemetryEnvironment()).toBeNull()
+    })
+
     it('returns null on *.sanity.work (staging is intentionally not allowlisted)', () => {
       vi.stubGlobal('window', {location: {hostname: 'www.sanity.work'}})
       expect(getTelemetryEnvironment()).toBeNull()

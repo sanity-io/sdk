@@ -119,6 +119,25 @@ describe('initTelemetry', () => {
     instance.dispose()
   })
 
+  it('starts without a projectId for an instance with an organization, as the Dashboard has', async () => {
+    vi.mocked(getTelemetryEnvironment).mockReturnValue('production')
+
+    const instance = createSanityInstance({organizationId: 'org-1'})
+    initTelemetry(instance)
+    await flushPromises()
+
+    expect(createTelemetryManager).toHaveBeenCalledWith(
+      expect.objectContaining({projectId: undefined, environment: 'production'}),
+    )
+    const manager = vi.mocked(createTelemetryManager).mock.results[0].value
+    expect(manager.logSessionStarted).toHaveBeenCalledWith({
+      projectId: undefined,
+      organizationId: 'org-1',
+      perspective: 'published',
+    })
+    instance.dispose()
+  })
+
   it('initializes telemetry in development mode with a projectId', async () => {
     vi.mocked(getTelemetryEnvironment).mockReturnValue('development')
 
@@ -370,6 +389,22 @@ describe('initTelemetry', () => {
       )
       const manager = vi.mocked(createTelemetryManager).mock.results[0].value
       expect(manager.logSessionStarted).toHaveBeenCalled()
+
+      instance.dispose()
+    })
+
+    it("sends only while the auth store holds a token, since an OAuth client's config has none", async () => {
+      const handle = createControlledTokenState({initial: 'oauth-token'})
+      vi.mocked(getTokenState).mockReturnValue(handle.tokenState)
+
+      const instance = createSanityInstance()
+      initTelemetry(instance, 'abc123')
+      await flushPromises()
+
+      const [[{hasToken}]] = vi.mocked(createTelemetryManager).mock.calls
+      expect(hasToken()).toBe(true)
+      handle.emit(null)
+      expect(hasToken()).toBe(false)
 
       instance.dispose()
     })

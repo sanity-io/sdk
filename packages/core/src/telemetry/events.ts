@@ -18,7 +18,9 @@ interface TelemetryAttribution {
 export const SDKSessionStarted = defineEvent<
   TelemetryAttribution & {
     version: string
-    projectId: string
+    /** Missing for an instance with only an organization, such as the Dashboard's own. */
+    projectId?: string
+    organizationId?: string
     perspective: string
   }
 >({

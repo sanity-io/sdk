@@ -46,7 +46,7 @@ export interface TelemetryManager {
   checkConsent(): Promise<boolean>
 
   /** Log a "SDK Session Started" event */
-  logSessionStarted(data: {projectId: string; perspective: string}): void
+  logSessionStarted(data: {projectId?: string; organizationId?: string; perspective: string}): void
 
   /** Log a "SDK Hook Mounted" event (deduplicated per hook name) */
   logHookFirstUsed(hookName: string): void
@@ -67,7 +67,9 @@ export interface TelemetryManager {
 interface TelemetryManagerOptions {
   sessionId: string
   getClient: () => SanityClient
-  projectId: string
+  /** Whether the user has a token now. OAuth clients hold theirs outside their config. */
+  hasToken: () => boolean
+  projectId?: string
   environment: TelemetryEnvironment
   authMethod: string
   runtimeContext: TelemetryRuntimeContext
@@ -83,7 +85,8 @@ interface TelemetryManagerOptions {
  * @internal
  */
 export function createTelemetryManager(options: TelemetryManagerOptions): TelemetryManager {
-  const {sessionId, getClient, projectId, environment, authMethod, runtimeContext} = options
+  const {sessionId, getClient, hasToken, projectId, environment, authMethod, runtimeContext} =
+    options
   const startedAt = Date.now()
   const emittedHooks = new Set<string>()
 
@@ -125,6 +128,9 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
     })
 
   const sendEvents = async (batch: TelemetryEvent[]): Promise<unknown> => {
+    // The API refuses token-less requests from the Dashboard. A failed send stays buffered until
+    // the next event's flush, by when the user may have signed in again.
+    if (!hasToken()) throw new Error('Telemetry needs a token to send events')
     const client = getClient()
     log.debug('sending event batch', {batchSize: batch.length, environment})
     return client.request({
@@ -155,6 +161,7 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
     logSessionStarted(data) {
       log.debug('event: SDK Session Started', {
         projectId: data.projectId,
+        organizationId: data.organizationId,
         perspective: data.perspective,
         authMethod,
         runtimeContext,
