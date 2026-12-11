@@ -113,6 +113,11 @@ export interface AuthStoreState {
    * settles, so clients hold requests instead of sending the outgoing token.
    */
   pendingCredential?: Promise<ClientAuth>
+  /**
+   * The last OAuth sign-out's revoke requests, settled whatever their outcome, so the next
+   * sign-in can wait for them before leaving the page.
+   */
+  pendingRevoke?: Promise<void>
 }
 
 // ---------------------------------------------------------------------------

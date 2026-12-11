@@ -324,12 +324,9 @@ async function doRefreshOAuthTokens(
     if (!tokens.refreshToken) tokens.refreshToken = current.refreshToken
 
     // A logout, or a sign-in in another tab, ended the session while the request was out.
-    // Logout keeps the old tokens until its own revoke request returns, so one in progress counts.
     const latest = state.get()
     const stored = deserializeTokens(options.storageArea?.getItem(options.storageKey) ?? null)
     if (
-      (latest.authState.type === AuthStateType.LOGGED_OUT &&
-        latest.authState.isDestroyingSession) ||
       latest.oauthTokens?.refreshToken !== current.refreshToken ||
       (options.storageArea && stored?.refreshToken !== current.refreshToken)
     ) {

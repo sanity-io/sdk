@@ -23,10 +23,10 @@ export interface LogoutOptions {
 }
 
 /**
- * Logs the current user out. In OAuth mode this revokes the OAuth tokens
- * instead of calling the legacy `/auth/logout` endpoint; revocation is
- * best-effort, so the OAuth path resolves even if the revoke request fails,
- * whereas the legacy path rejects when `/auth/logout` fails. Local state and
+ * Logs the current user out. In OAuth mode this clears the OAuth tokens and
+ * revokes them in the background instead of calling the legacy `/auth/logout`
+ * endpoint, so it resolves without waiting for the revoke requests, and even if
+ * they fail. The legacy path rejects when `/auth/logout` fails. Local state and
  * storage are cleared in both cases.
  *
  * @public
@@ -63,9 +63,6 @@ export const logout = bindActionGlobally(
           data: {reason: 'user-signed-out', ...sessionAgeOf(state.get().oauthTokens?.signedInAt)},
         })
       }
-      state.set('loggingOut', {
-        authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: true},
-      })
       await revokeOAuthTokens(instance, options)
       return
     }

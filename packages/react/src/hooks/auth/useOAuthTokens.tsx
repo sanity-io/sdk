@@ -47,8 +47,9 @@ export interface UseOAuthTokensResult {
    */
   refresh: () => Promise<Omit<OAuthTokens, 'refreshToken'> | null>
   /**
-   * Revoke the tokens at the OAuth server, clear them locally, and log out. The next sign-in shows
-   * the login form, so the user can switch accounts.
+   * Clear the tokens locally and log out, then revoke them at the OAuth server in the background.
+   * Resolves without waiting for the revoke. The next sign-in shows the login form, so the user
+   * can switch accounts.
    */
   revoke: () => Promise<void>
 }
