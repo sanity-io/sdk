@@ -5,6 +5,7 @@ import {getAuthLogger} from './authLogger'
 import {AuthStateType} from './authStateType'
 import {authStore} from './authStore'
 import {revokeOAuthTokens} from './oauth/oauthActions'
+import {keepOAuthEvent, sessionAgeOf} from './oauth/oauthTelemetry'
 
 /**
  * Options for {@link logout}.
@@ -54,6 +55,14 @@ export const logout = bindActionGlobally(
 
     if (oauth) {
       logger.debug('OAuth mode - revoking tokens instead of calling /auth/logout')
+      // Only a sign-out without a reason, while signed in, is the user's choice. From the error
+      // screen, the session had already failed.
+      if (authState.type === AuthStateType.LOGGED_IN && !options?.reason) {
+        keepOAuthEvent(storageArea, {
+          name: 'SDK OAuth Session Ended',
+          data: {reason: 'user-signed-out', ...sessionAgeOf(state.get().oauthTokens?.signedInAt)},
+        })
+      }
       state.set('loggingOut', {
         authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: true},
       })

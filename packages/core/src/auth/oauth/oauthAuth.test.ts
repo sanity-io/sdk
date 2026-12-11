@@ -355,7 +355,7 @@ describe('initializeOauthAuth', () => {
       oauthTokens: expiredTokens,
     })
     initializeOauthAuth(context).dispose()
-    expect(runOAuthTokenRefresh).toHaveBeenCalledWith(context)
+    expect(runOAuthTokenRefresh).toHaveBeenCalledWith(context, 'expired')
   })
 
   it('surfaces a failed startup refresh as an auth error', async () => {
@@ -411,6 +411,7 @@ describe('scheduleOAuthTokenRefresh', () => {
     expect(runOAuthTokenRefresh).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(1)
+    expect(runOAuthTokenRefresh).toHaveBeenCalledWith(context, 'scheduled')
     subscription.unsubscribe()
   })
 
@@ -526,6 +527,7 @@ describe('scheduleOAuthTokenRefresh', () => {
     tab.show()
 
     expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(1)
+    expect(runOAuthTokenRefresh).toHaveBeenCalledWith(expect.anything(), 'tab-visible')
     subscription.unsubscribe()
   })
 

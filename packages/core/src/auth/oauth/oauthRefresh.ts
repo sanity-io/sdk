@@ -18,6 +18,19 @@ import {
   serializeTokens,
   toOAuthTokens,
 } from './oauthClient'
+import {
+  failureOf,
+  keepOAuthEvent,
+  type OAuthFailure,
+  type OAuthRenewalOutcome,
+  type OAuthRenewalTrigger,
+  type OAuthSessionEndReason,
+  type OAuthTokenLifetime,
+  sessionAgeOf,
+  sessionEndReasonOf,
+  tokenLifetimeBucket,
+  unusableRefreshTokenReason,
+} from './oauthTelemetry'
 import {type OAuthTokens} from './types'
 
 /**
@@ -71,6 +84,7 @@ let refreshInFlight: Promise<Omit<OAuthTokens, 'refreshToken'> | null> | null = 
  */
 export function runOAuthTokenRefresh(
   context: StoreContext<AuthStoreState>,
+  trigger: OAuthRenewalTrigger,
 ): Promise<Omit<OAuthTokens, 'refreshToken'> | null> {
   if (refreshInFlight) return refreshInFlight
   const {state} = context
@@ -81,20 +95,32 @@ export function runOAuthTokenRefresh(
     return Promise.reject(error)
   }
   const startedWith = state.get().oauthTokens?.accessToken
+  const startedAt = Date.now()
+  const report: RenewalReport = {outcome: 'failed'}
   // Only one tab on this origin spends a refresh token at a time. Without Web
   // Locks (server, insecure contexts) the refresh runs directly.
-  const locked =
-    typeof navigator !== 'undefined' && navigator.locks
-      ? navigator.locks.request(
-          `sanity-oauth-refresh:${oauth.clientId}`,
-          {signal: AbortSignal.timeout(REFRESH_LOCK_TIMEOUT_MS)},
-          () => doRefreshOAuthTokens(context, startedWith),
-        )
-      : doRefreshOAuthTokens(context, startedWith)
-  const refresh = locked.finally(() => {
-    refreshInFlight = null
-    state.set('oauthRefreshSettled', {pendingCredential: undefined})
-  })
+  const lockAvailable = typeof navigator !== 'undefined' && Boolean(navigator.locks)
+  const locked = lockAvailable
+    ? navigator.locks.request(
+        `sanity-oauth-refresh:${oauth.clientId}`,
+        {signal: AbortSignal.timeout(REFRESH_LOCK_TIMEOUT_MS)},
+        () => doRefreshOAuthTokens(context, startedWith, report),
+      )
+    : doRefreshOAuthTokens(context, startedWith, report)
+  const refresh = locked
+    .catch((error: unknown) => {
+      // A lock that timed out never reached the request
+      report.failure ??= failureOf(error)
+      throw error
+    })
+    .finally(() => {
+      refreshInFlight = null
+      state.set('oauthRefreshSettled', {pendingCredential: undefined})
+      keepOAuthEvent(state.get().options.storageArea, {
+        name: 'SDK OAuth Token Renewed',
+        data: {trigger, durationMs: Date.now() - startedAt, lockAvailable, ...report},
+      })
+    })
   refreshInFlight = refresh
   // Clients hold requests until the refresh settles, then send whatever it
   // left behind: the new token, the old one after a transient failure, or
@@ -137,8 +163,21 @@ export function createOAuthRequestHandler(context: StoreContext<AuthStoreState>)
       if (!sentWith || headers.get('authorization') !== `Bearer ${sentWith.accessToken}`) {
         throw error
       }
-      headers.set('authorization', `Bearer ${await accessTokenForRetry(context, sentWith, error)}`)
-      return next({...request, headers: Object.fromEntries(headers)})
+      const {accessToken, renewed} = await accessTokenForRetry(context, sentWith, error)
+      headers.set('authorization', `Bearer ${accessToken}`)
+      const reportRetry = (recovered: boolean) =>
+        keepOAuthEvent(context.state.get().options.storageArea, {
+          name: 'SDK OAuth Request Retried',
+          data: {renewed, recovered},
+        })
+      try {
+        const response = await next({...request, headers: Object.fromEntries(headers)})
+        reportRetry(true)
+        return response
+      } catch (retryError) {
+        reportRetry(false)
+        throw retryError
+      }
     }
   }
 }
@@ -146,12 +185,15 @@ export function createOAuthRequestHandler(context: StoreContext<AuthStoreState>)
 /** How long after it was issued a token the API rejects isn't refreshed. */
 const FRESH_TOKEN_MS = 60_000
 
-/** The access token to send a request again with after the API rejected the one in `sentWith`. */
+/**
+ * The access token to send a request again with after the API rejected the one in `sentWith`, and
+ * whether it took a refresh.
+ */
 async function accessTokenForRetry(
   context: StoreContext<AuthStoreState>,
   sentWith: OAuthTokens,
   rejection: unknown,
-): Promise<string> {
+): Promise<{accessToken: string; renewed: boolean}> {
   const {state} = context
   const current = state.get().oauthTokens
   if (!current) throw rejection
@@ -170,7 +212,7 @@ async function accessTokenForRetry(
   }
   // A request that went out before a refresh only needs the token that replaced its own
   if (sentWith.accessToken !== current.accessToken && current.expiresAt.getTime() > Date.now()) {
-    return current.accessToken
+    return {accessToken: current.accessToken, renewed: false}
   }
   // Another refresh can't help a token the token endpoint only just issued. Every tab reads the
   // same issue time from the stored tokens, so tabs can't keep refreshing each other's tokens.
@@ -178,11 +220,11 @@ async function accessTokenForRetry(
     throw rejection
   }
 
-  const refreshed = await runOAuthTokenRefresh(context)
+  const refreshed = await runOAuthTokenRefresh(context, 'rejected-request')
   if (!refreshed) throw rejection
   // The refresh can take over tokens another tab stored, which may be from a newer sign-in
   if (refreshed.signedInAt !== sentWith.signedInAt) throw sessionEnded
-  return refreshed.accessToken
+  return {accessToken: refreshed.accessToken, renewed: true}
 }
 
 /** How long to wait for another tab's refresh before giving up as a transient failure. */
@@ -217,15 +259,33 @@ function adoptTokensFromOtherTab(
   return stored
 }
 
+/** How a renewal ended, filled in as it runs, for its `SDK OAuth Token Renewed` event. */
+interface RenewalReport {
+  outcome: OAuthRenewalOutcome
+  accessTokenLifetime?: OAuthTokenLifetime
+  failure?: OAuthFailure
+}
+
 async function doRefreshOAuthTokens(
   {state, instance}: StoreContext<AuthStoreState>,
   startedWith: string | undefined,
+  report: RenewalReport,
 ): Promise<Omit<OAuthTokens, 'refreshToken'> | null> {
   const logger = getAuthLogger(instance)
   const options = getOAuthOptions(state.get())
+  const reportSessionEnded = (reason: OAuthSessionEndReason, tokens: OAuthTokens | undefined) => {
+    // A refresh while nobody is signed in has no session to end
+    if (!tokens) return
+    report.outcome = 'session-ended'
+    keepOAuthEvent(options.storageArea, {
+      name: 'SDK OAuth Session Ended',
+      data: {reason, ...sessionAgeOf(tokens?.signedInAt)},
+    })
+  }
 
   const adopted = adoptTokensFromOtherTab(state, options, startedWith)
   if (adopted) {
+    report.outcome = 'adopted-other-tab'
     logger.info('OAuth tokens already refreshed by another tab')
     const {refreshToken: _refreshToken, ...publicTokens} = adopted
     return publicTokens
@@ -243,6 +303,7 @@ async function doRefreshOAuthTokens(
       authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
       oauthTokens: undefined,
     })
+    reportSessionEnded(unusableRefreshTokenReason(current), current)
     return null
   }
 
@@ -273,6 +334,8 @@ async function doRefreshOAuthTokens(
       (options.storageArea && stored?.refreshToken !== current.refreshToken)
     ) {
       logger.info('Session ended during the OAuth token refresh — discarding the new tokens')
+      // What ended it, a sign-out or a new sign-in, reports itself
+      report.outcome = 'session-ended'
       // Best-effort, so the lock and the waiting requests don't hold for it
       void postRevokeRequest(client, tokens.refreshToken, options.oauth.clientId).catch((error) =>
         logger.warn('Revoking the discarded OAuth tokens failed', {error}),
@@ -293,6 +356,8 @@ async function doRefreshOAuthTokens(
 
     options.storageArea?.setItem(options.storageKey, serializeTokens(tokens))
     logger.info('OAuth tokens refreshed')
+    report.outcome = 'renewed'
+    report.accessTokenLifetime = tokenLifetimeBucket(tokens.expiresIn * 1000)
     // A refresh is the same session, so the user stays and nothing waits for `/users/me` again
     state.set('oauthRefreshed', ({authState}) => ({
       authState: createLoggedInAuthState(
@@ -304,6 +369,7 @@ async function doRefreshOAuthTokens(
     const {refreshToken: _refreshToken, ...publicTokens} = tokens
     return publicTokens
   } catch (error) {
+    report.failure = failureOf(error)
     if (!isUnrecoverableRefreshError(error, current.expiresAt.getTime() <= Date.now())) {
       logger.warn('OAuth token refresh failed — keeping session for retry', {error})
       throw error
@@ -314,6 +380,7 @@ async function doRefreshOAuthTokens(
       authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
       oauthTokens: undefined,
     })
+    reportSessionEnded(sessionEndReasonOf(report.failure), current)
     throw error
   }
 }

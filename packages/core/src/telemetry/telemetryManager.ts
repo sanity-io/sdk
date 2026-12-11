@@ -8,12 +8,18 @@ import {
   type TelemetryStore,
 } from '@sanity/telemetry'
 
+import {type KeptOAuthEvent} from '../auth/oauth/oauthTelemetry'
 import {createLogger} from '../utils/logger'
 import {CORE_SDK_VERSION} from '../version'
 import {type TelemetryEnvironment} from './environment'
 import {
   SDKError,
   SDKHookMounted,
+  SDKOAuthCodeExchangeCompleted,
+  SDKOAuthRequestRetried,
+  SDKOAuthSessionEnded,
+  SDKOAuthSignInStarted,
+  SDKOAuthTokenRenewed,
   SDKSessionEnded,
   SDKSessionStarted,
   type TelemetryRuntimeContext,
@@ -24,6 +30,14 @@ const CONSENT_TAG = 'telemetry-consent.sdk'
 const BATCH_TAG = 'telemetry.batch'
 
 const log = createLogger('telemetry')
+
+const OAUTH_EVENTS = {
+  [SDKOAuthSignInStarted.name]: SDKOAuthSignInStarted,
+  [SDKOAuthCodeExchangeCompleted.name]: SDKOAuthCodeExchangeCompleted,
+  [SDKOAuthTokenRenewed.name]: SDKOAuthTokenRenewed,
+  [SDKOAuthSessionEnded.name]: SDKOAuthSessionEnded,
+  [SDKOAuthRequestRetried.name]: SDKOAuthRequestRetried,
+}
 
 /**
  * Manages telemetry for a single SDK instance.
@@ -53,6 +67,12 @@ export interface TelemetryManager {
 
   /** Log a "SDK Error" event */
   logError(errorType: string, hookName: string): void
+
+  /**
+   * Send kept OAuth events, with the time they happened. Resolves once the intake has them, so
+   * the caller can stop keeping them; rejects when they weren't sent, such as without a token.
+   */
+  sendOAuthEvents(events: KeptOAuthEvent[]): Promise<void>
 
   /** Log a "SDK Session Ended" event and tear down the store */
   endSession(): void
@@ -186,6 +206,21 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
     logError(errorType: string, hookName: string) {
       log.debug('event: SDK Error', {errorType, hookName})
       logger.log(SDKError, {errorType, hookName})
+    },
+
+    // Sent here rather than through the batched store, which only holds a failed batch in memory
+    async sendOAuthEvents(events) {
+      log.debug('events: SDK OAuth', {count: events.length})
+      await sendEvents(
+        events.map(({name, data, createdAt}) => ({
+          type: 'log',
+          name,
+          version: OAUTH_EVENTS[name].version,
+          sessionId,
+          createdAt,
+          data,
+        })),
+      )
     },
 
     endSession() {

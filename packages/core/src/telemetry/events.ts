@@ -1,5 +1,7 @@
 import {defineEvent} from '@sanity/telemetry'
 
+import {type OAuthEvent} from '../auth/oauth/oauthTelemetry'
+
 /**
  * Whether the instance has Studio configuration. Apps include Dashboard and standalone apps.
  * This describes instance configuration, not credential source or who authored a hook call.
@@ -60,4 +62,43 @@ export const SDKError = defineEvent<{
   name: 'SDK Error',
   version: 1,
   description: 'Runtime error caught in the SDK',
+})
+
+type OAuthEventData<Name extends OAuthEvent['name']> = Extract<OAuthEvent, {name: Name}>['data']
+
+/** @internal */
+export const SDKOAuthSignInStarted = defineEvent<OAuthEventData<'SDK OAuth Sign-In Started'>>({
+  name: 'SDK OAuth Sign-In Started',
+  version: 1,
+  description: 'The user started signing in with OAuth',
+})
+
+/** @internal */
+export const SDKOAuthCodeExchangeCompleted = defineEvent<
+  OAuthEventData<'SDK OAuth Code Exchange Completed'>
+>({
+  name: 'SDK OAuth Code Exchange Completed',
+  version: 1,
+  description: 'Result of an OAuth sign-in returning to the app, and its exchange of the code',
+})
+
+/** @internal */
+export const SDKOAuthTokenRenewed = defineEvent<OAuthEventData<'SDK OAuth Token Renewed'>>({
+  name: 'SDK OAuth Token Renewed',
+  version: 1,
+  description: 'Result of a renewal of the OAuth access token',
+})
+
+/** @internal */
+export const SDKOAuthSessionEnded = defineEvent<OAuthEventData<'SDK OAuth Session Ended'>>({
+  name: 'SDK OAuth Session Ended',
+  version: 1,
+  description: 'An OAuth session ended, and why',
+})
+
+/** @internal */
+export const SDKOAuthRequestRetried = defineEvent<OAuthEventData<'SDK OAuth Request Retried'>>({
+  name: 'SDK OAuth Request Retried',
+  version: 1,
+  description: 'A request rejected as an invalid session was sent again with a newer token',
 })

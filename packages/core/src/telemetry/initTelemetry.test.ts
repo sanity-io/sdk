@@ -1,6 +1,12 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {getTokenState} from '../auth/authStore'
+import {
+  forgetSentOAuthEvents,
+  getKeptOAuthEvents,
+  recordOAuthTelemetryConsent,
+} from '../auth/oauth/oauthActions'
+import {type KeptOAuthEvent} from '../auth/oauth/oauthTelemetry'
 import {type SanityConfig} from '../config/sanityConfig'
 import {createSanityInstance} from '../store/createSanityInstance'
 import {getTelemetryEnvironment} from './environment'
@@ -18,6 +24,7 @@ vi.mock('./telemetryManager', () => ({
     logSessionStarted: vi.fn(),
     logHookFirstUsed: vi.fn(),
     logError: vi.fn(),
+    sendOAuthEvents: vi.fn(() => Promise.resolve()),
     endSession: vi.fn(),
     dispose: vi.fn(),
     hooksUsed: new Set(),
@@ -26,6 +33,12 @@ vi.mock('./telemetryManager', () => ({
 
 vi.mock('../client/clientStore', () => ({
   getClient: vi.fn(() => ({})),
+}))
+
+vi.mock('../auth/oauth/oauthActions', () => ({
+  getKeptOAuthEvents: vi.fn((): KeptOAuthEvent[] => []),
+  forgetSentOAuthEvents: vi.fn(),
+  recordOAuthTelemetryConsent: vi.fn(),
 }))
 
 vi.mock('../auth/authStore', () => ({
@@ -212,6 +225,32 @@ describe('initTelemetry', () => {
     }
   })
 
+  it("leaves the auth store alone when the instance is disposed while consent is checked, since it may be the store's last user", async () => {
+    vi.mocked(getTelemetryEnvironment).mockReturnValue('development')
+    let answerConsent!: (granted: boolean) => void
+    const consent = new Promise<boolean>((resolve) => (answerConsent = resolve))
+    vi.mocked(createTelemetryManager).mockReturnValueOnce({
+      checkConsent: vi.fn(() => consent),
+      logSessionStarted: vi.fn(),
+      logHookFirstUsed: vi.fn(),
+      logError: vi.fn(),
+      sendOAuthEvents: vi.fn(() => Promise.resolve()),
+      endSession: vi.fn(),
+      dispose: vi.fn(),
+      hooksUsed: new Set(),
+    })
+
+    const instance = createSanityInstance()
+    initTelemetry(instance, 'abc123')
+    await flushPromises()
+    instance.dispose()
+    answerConsent(true)
+    await consent
+    await flushPromises()
+
+    expect(recordOAuthTelemetryConsent).not.toHaveBeenCalled()
+  })
+
   it('calls endSession and removes manager on instance dispose', async () => {
     vi.mocked(getTelemetryEnvironment).mockReturnValue('development')
 
@@ -239,6 +278,7 @@ describe('initTelemetry', () => {
       logSessionStarted: vi.fn(),
       logHookFirstUsed: vi.fn(),
       logError: vi.fn(),
+      sendOAuthEvents: vi.fn(() => Promise.resolve()),
       endSession: vi.fn(),
       dispose: vi.fn(),
       hooksUsed: new Set(),
@@ -405,6 +445,32 @@ describe('initTelemetry', () => {
       expect(hasToken()).toBe(true)
       handle.emit(null)
       expect(hasToken()).toBe(false)
+
+      instance.dispose()
+    })
+
+    it('sends the OAuth events kept while signed out once telemetry starts, and forgets them once sent', async () => {
+      const signedOut: KeptOAuthEvent = {
+        name: 'SDK OAuth Session Ended',
+        data: {reason: 'user-signed-out'},
+        createdAt: '2026-12-11T10:00:00.000Z',
+      }
+      vi.mocked(getKeptOAuthEvents).mockReturnValue([signedOut])
+      const handle = createControlledTokenState({initial: null})
+      vi.mocked(getTokenState).mockReturnValue(handle.tokenState)
+
+      const instance = createSanityInstance()
+      initTelemetry(instance, 'abc123')
+      await flushPromises()
+      expect(getKeptOAuthEvents).not.toHaveBeenCalled()
+      handle.emit('oauth-token')
+      await flushPromises()
+
+      const manager = vi.mocked(createTelemetryManager).mock.results[0].value
+      expect(manager.sendOAuthEvents).toHaveBeenCalledExactlyOnceWith([signedOut])
+      await vi.waitFor(() =>
+        expect(forgetSentOAuthEvents).toHaveBeenCalledExactlyOnceWith(instance, [signedOut]),
+      )
 
       instance.dispose()
     })

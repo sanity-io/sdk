@@ -23,6 +23,15 @@ import {
 } from './oauthClient'
 import {OAuthError} from './oauthError'
 import {runOAuthTokenRefresh} from './oauthRefresh'
+import {
+  exchangeFailureReason,
+  keepOAuthEvent,
+  type KeptOAuthEvent,
+  readKeptOAuthEvents,
+  removeSentOAuthEvents,
+  setOAuthTelemetryConsent,
+  toOAuthErrorCode,
+} from './oauthTelemetry'
 import {generateCodeChallenge, generateCodeVerifier, generateState} from './pkce'
 import {type OAuthTokens} from './types'
 
@@ -110,6 +119,7 @@ export const startOAuthAuthorization = bindActionGlobally(authStore, async ({sta
   }
 
   logger.info('Starting OAuth authorization')
+  keepOAuthEvent(options.storageArea, {name: 'SDK OAuth Sign-In Started', data: {}})
   if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
     window.location.assign(authorizeUrl.toString())
   }
@@ -139,6 +149,16 @@ export const handleOAuthCallback = bindActionGlobally(
   ): Promise<string | false> => {
     const logger = getAuthLogger(instance)
     const options = getOAuthOptions(state.get())
+    const startedAt = Date.now()
+    const reportExchange = (failureReason?: string) =>
+      keepOAuthEvent(options.storageArea, {
+        name: 'SDK OAuth Code Exchange Completed',
+        data: {
+          success: failureReason === undefined,
+          durationMs: Date.now() - startedAt,
+          ...(failureReason === undefined ? {} : {failureReason}),
+        },
+      })
 
     const {authState} = state.get()
     if (authState.type === AuthStateType.LOGGING_IN && authState.isExchangingToken) {
@@ -163,6 +183,7 @@ export const handleOAuthCallback = bindActionGlobally(
     const rejectCallback = (
       name: string,
       callbackError: AuthError,
+      failureReason: string,
       askForLoginForm = false,
     ): string => {
       if (authState.type === AuthStateType.LOGGED_IN) {
@@ -171,6 +192,7 @@ export const handleOAuthCallback = bindActionGlobally(
         return cleanedUrl
       }
       logger.error(`${callbackError.message} — rejecting callback`)
+      reportExchange(failureReason)
       // Signing in again with the same sanity.io session would get the same answer
       if (askForLoginForm) askForLoginFormOnNextSignIn(options.storageArea, logger)
       clearOAuthArtifacts(session)
@@ -182,6 +204,7 @@ export const handleOAuthCallback = bindActionGlobally(
       return rejectCallback(
         'oauthCallbackError',
         new OAuthError(error, errorDescription || undefined),
+        toOAuthErrorCode(error),
         // Only a refusal of this tab's own sign-in: a crafted callback URL says nothing about it
         ACCOUNT_REFUSALS.has(error) &&
           returnedState !== null &&
@@ -196,12 +219,20 @@ export const handleOAuthCallback = bindActionGlobally(
 
     const storedState = session?.getItem(OAUTH_STATE_KEY) ?? null
     if (!returnedState || !storedState || returnedState !== storedState) {
-      return rejectCallback('oauthStateMismatch', new AuthError('OAuth state mismatch'))
+      return rejectCallback(
+        'oauthStateMismatch',
+        new AuthError('OAuth state mismatch'),
+        'state-mismatch',
+      )
     }
 
     const codeVerifier = session?.getItem(OAUTH_VERIFIER_KEY) ?? null
     if (!codeVerifier) {
-      return rejectCallback('oauthVerifierMissing', new AuthError('OAuth code verifier missing'))
+      return rejectCallback(
+        'oauthVerifierMissing',
+        new AuthError('OAuth code verifier missing'),
+        'verifier-missing',
+      )
     }
 
     logger.info('Exchanging OAuth code for tokens')
@@ -231,6 +262,7 @@ export const handleOAuthCallback = bindActionGlobally(
       clearOAuthArtifacts(session)
 
       logger.info('OAuth tokens obtained, user logged in')
+      reportExchange()
       state.set('oauthLoggedIn', {
         authState: createLoggedInAuthState(tokens.accessToken, null),
         oauthTokens: tokens,
@@ -238,6 +270,7 @@ export const handleOAuthCallback = bindActionGlobally(
       return returnTo ?? cleanedUrl
     } catch (exchangeError) {
       logger.error('Failed to exchange OAuth code for tokens', {error: exchangeError})
+      reportExchange(exchangeFailureReason(exchangeError))
       clearOAuthArtifacts(session)
       state.set('oauthExchangeError', {
         authState: {type: AuthStateType.ERROR, error: toAuthError(exchangeError)},
@@ -266,7 +299,9 @@ export const handleOAuthCallback = bindActionGlobally(
  *
  * @beta
  */
-export const refreshOAuthTokens = bindActionGlobally(authStore, runOAuthTokenRefresh)
+export const refreshOAuthTokens = bindActionGlobally(authStore, (context) =>
+  runOAuthTokenRefresh(context, 'requested'),
+)
 
 /**
  * Revokes the OAuth tokens then clears local storage and transitions to `LOGGED_OUT`.
@@ -306,6 +341,36 @@ export const revokeOAuthTokens = bindActionGlobally(
       })
     }
   },
+)
+
+/**
+ * The OAuth events kept for telemetry, oldest first.
+ *
+ * @internal
+ */
+export const getKeptOAuthEvents = bindActionGlobally(authStore, ({state}) =>
+  readKeptOAuthEvents(state.get().options.storageArea),
+)
+
+/**
+ * Records whether the signed-in user allowed telemetry, which decides whether OAuth events are
+ * kept for it.
+ *
+ * @internal
+ */
+export const recordOAuthTelemetryConsent = bindActionGlobally(
+  authStore,
+  ({state}, granted: boolean) => setOAuthTelemetryConsent(state.get().options.storageArea, granted),
+)
+
+/**
+ * Stops keeping the OAuth events telemetry has sent.
+ *
+ * @internal
+ */
+export const forgetSentOAuthEvents = bindActionGlobally(
+  authStore,
+  ({state}, sent: KeptOAuthEvent[]) => removeSentOAuthEvents(state.get().options.storageArea, sent),
 )
 
 // Memoised so `getCurrent()` keeps returning the same object while

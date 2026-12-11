@@ -1,3 +1,22 @@
+import {
+  catchError,
+  concatMap,
+  debounceTime,
+  defer,
+  EMPTY,
+  finalize,
+  from,
+  merge,
+  of,
+  tap,
+} from 'rxjs'
+
+import {
+  forgetSentOAuthEvents,
+  getKeptOAuthEvents,
+  recordOAuthTelemetryConsent,
+} from '../auth/oauth/oauthActions'
+import {oauthEventKept$} from '../auth/oauth/oauthTelemetry'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {createLogger} from '../utils/logger'
 import {getTelemetryEnvironment} from './environment'
@@ -6,6 +25,15 @@ import {type TelemetryManager} from './telemetryManager'
 const DEFAULT_TELEMETRY_API_VERSION = '2024-11-12'
 
 const logger = createLogger('telemetry')
+
+/**
+ * How long a kept OAuth event waits before it is sent. A sign-out or a redirect to sign-in takes
+ * the token away in that time, so the event stays kept for the next sign-in rather than going out
+ * without a token.
+ */
+const OAUTH_EVENT_SEND_DELAY_MS = 1000
+/** Every instance in a page reads the same kept events, so one sends them at a time. */
+let sendingOAuthEvents = false
 
 /**
  * Per-instance map of active telemetry managers. Allows the React
@@ -142,13 +170,19 @@ export function initTelemetry(instance: SanityInstance, projectId?: string): voi
 
       const consented = await manager.checkConsent()
       logger.debug('consent check complete', {consented})
-      if (!consented || instance.isDisposed()) {
-        initInFlight.delete(instance)
+      initInFlight.delete(instance)
+      // Checked before recording consent: a disposed instance may have been the auth store's last
+      // user, and an action would rebuild the store for it
+      if (instance.isDisposed()) {
+        manager.dispose()
+        return
+      }
+      recordOAuthTelemetryConsent(instance, consented)
+      if (!consented) {
         manager.dispose()
         return
       }
 
-      initInFlight.delete(instance)
       telemetryManagers.set(instance, manager)
 
       const buffered = pendingHooks.get(instance)
@@ -174,7 +208,37 @@ export function initTelemetry(instance: SanityInstance, projectId?: string): voi
         perspective,
       })
 
+      // OAuth events stay kept in storage until the intake has them. Those kept while signed out
+      // go once the next sign-in starts telemetry, in any tab, and the rest shortly after they
+      // happen. They're read as each send starts, so a send waiting for another doesn't repeat it,
+      // and what one instance is sending isn't sent by another.
+      const oauthEvents = merge(
+        of(undefined),
+        oauthEventKept$.pipe(debounceTime(OAUTH_EVENT_SEND_DELAY_MS)),
+      )
+        .pipe(
+          concatMap(() =>
+            defer(() => {
+              if (sendingOAuthEvents || !getTokenState(instance).getCurrent()) return EMPTY
+              const events = getKeptOAuthEvents(instance)
+              if (!events.length) return EMPTY
+              sendingOAuthEvents = true
+              return from(manager.sendOAuthEvents(events)).pipe(
+                tap(() => forgetSentOAuthEvents(instance, events)),
+                finalize(() => {
+                  sendingOAuthEvents = false
+                }),
+              )
+            }).pipe(
+              // Still kept, for the next sign-in or the next event
+              catchError(() => EMPTY),
+            ),
+          ),
+        )
+        .subscribe()
+
       instance.onDispose(() => {
+        oauthEvents.unsubscribe()
         manager.endSession()
         telemetryManagers.delete(instance)
         logger.debug('telemetry session ended')

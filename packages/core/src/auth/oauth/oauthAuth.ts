@@ -1,3 +1,4 @@
+import {ClientError} from '@sanity/client'
 import {
   defer,
   distinctUntilChanged,
@@ -8,6 +9,7 @@ import {
   ignoreElements,
   map,
   merge,
+  pairwise,
   retry,
   share,
   type Subscription,
@@ -23,9 +25,15 @@ import {AuthStateType} from '../authStateType'
 import {type AuthStoreState} from '../authStore'
 import {type AuthStrategyOptions, type AuthStrategyResult} from '../authStrategy'
 import {subscribeToStateAndFetchCurrentUser} from '../subscribeToStateAndFetchCurrentUser'
-import {createLoggedInAuthState, getDefaultStorage, getStorageEvents} from '../utils'
+import {
+  createLoggedInAuthState,
+  getClientErrorApiBody,
+  getDefaultStorage,
+  getStorageEvents,
+} from '../utils'
 import {deserializeTokens, hasUsableRefreshToken} from './oauthClient'
 import {createOAuthRequestHandler, runOAuthTokenRefresh} from './oauthRefresh'
+import {keepOAuthEvent, sessionAgeOf, unusableRefreshTokenReason} from './oauthTelemetry'
 import {type OAuthTokens} from './types'
 
 /** localStorage (or configured `storageArea`) key for persisted OAuth tokens. */
@@ -58,6 +66,13 @@ function readPersistedTokens(
   const tokens = deserializeTokens(raw)
   const expired = tokens !== null && tokens.expiresAt.getTime() <= Date.now()
   if (tokens && (!expired || hasUsableRefreshToken(tokens))) return {tokens, expired}
+  // The session ended while the app was closed, and nothing else sees it end
+  if (tokens) {
+    keepOAuthEvent(storageArea, {
+      name: 'SDK OAuth Session Ended',
+      data: {reason: unusableRefreshTokenReason(tokens), ...sessionAgeOf(tokens.signedInAt)},
+    })
+  }
   if (raw) storageArea?.removeItem(OAUTH_TOKENS_KEY)
   return null
 }
@@ -220,11 +235,14 @@ export function scheduleOAuthTokenRefresh(context: StoreContext<AuthStoreState>)
         // Timers don't run while the machine sleeps, so the scheduled refresh can still be
         // pending when the tab is shown with the token already expired
         const overdueWhenShown$ = shown$.pipe(filter(() => Date.now() >= refreshAt))
-        return merge(scheduled$, overdueWhenShown$).pipe(
-          exhaustMap(() =>
+        return merge(
+          scheduled$.pipe(map(() => 'scheduled' as const)),
+          overdueWhenShown$.pipe(map(() => 'tab-visible' as const)),
+        ).pipe(
+          exhaustMap((trigger) =>
             // An unrecoverable failure logs out, which clears the tokens and
             // cancels these retries through the `switchMap` above.
-            defer(() => runOAuthTokenRefresh(context)).pipe(
+            defer(() => runOAuthTokenRefresh(context, trigger)).pipe(
               retry({
                 delay: (_, attempt) => timer(Math.min(1000 * 2 ** attempt, MAX_RETRY_DELAY_MS)),
               }),
@@ -234,6 +252,41 @@ export function scheduleOAuthTokenRefresh(context: StoreContext<AuthStoreState>)
       }),
     ),
   ).subscribe()
+}
+
+const REJECTED_SESSION_REASONS = {
+  'SIO-401-AEX': 'session-expired',
+  'SIO-401-ANF': 'session-not-found',
+} as const
+
+/**
+ * Reports a session the API rejected as expired or not found, which a renewal didn't fix or wasn't
+ * tried for: the current-user fetch then moves a signed-in user to `ERROR`.
+ */
+function reportRejectedSessions({state}: StoreContext<AuthStoreState>): Subscription {
+  return state.observable
+    .pipe(
+      map((s) => s.authState),
+      pairwise(),
+      map(([previous, next]) =>
+        previous.type === AuthStateType.LOGGED_IN &&
+        next.type === AuthStateType.ERROR &&
+        next.error instanceof ClientError
+          ? getClientErrorApiBody(next.error)?.errorCode
+          : undefined,
+      ),
+      filter((code) => code === 'SIO-401-AEX' || code === 'SIO-401-ANF'),
+      tap((code) =>
+        keepOAuthEvent(state.get().options.storageArea, {
+          name: 'SDK OAuth Session Ended',
+          data: {
+            reason: REJECTED_SESSION_REASONS[code],
+            ...sessionAgeOf(state.get().oauthTokens?.signedInAt),
+          },
+        }),
+      ),
+    )
+    .subscribe()
 }
 
 /**
@@ -258,7 +311,7 @@ export function initializeOauthAuth(context: StoreContext<AuthStoreState>): {
     // getOauthInitialState handed us expired tokens with a refresh token.
     // Unrecoverable failures already end in LOGGED_OUT; a transient one is
     // surfaced rather than leaving the app stuck in LOGGING_IN.
-    runOAuthTokenRefresh(context).catch((error) => {
+    runOAuthTokenRefresh(context, 'expired').catch((error) => {
       if (context.state.get().authState.type === AuthStateType.LOGGED_OUT) return
       context.state.set('oauthStartupRefreshError', {
         authState: {type: AuthStateType.ERROR, error: toAuthError(error)},
@@ -267,6 +320,7 @@ export function initializeOauthAuth(context: StoreContext<AuthStoreState>): {
   }
 
   subscriptions.push(scheduleOAuthTokenRefresh(context))
+  subscriptions.push(reportRejectedSessions(context))
   subscriptions.push(
     subscribeToStateAndFetchCurrentUser(context, {
       useProjectHostname: false,
