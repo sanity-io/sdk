@@ -255,9 +255,12 @@ export const handleOAuthCallback = bindActionGlobally(
  * that means the session can't be renewed (`invalid_grant`, `invalid_client`,
  * `unauthorized_client`), or a 4xx once the access token has expired, clears
  * the tokens and transitions to `LOGGED_OUT`; any other failure leaves the
- * session intact and rethrows so the caller can retry. A
- * refresh that lands after the session ended (a logout, or a sign-in in another
- * tab) revokes the tokens it received and resolves `null`. The resolved tokens
+ * session intact and rethrows so the caller can retry. Without a refresh
+ * token, or once it has passed the `refresh_token_timeout` the token endpoint
+ * gave it, no request is sent: the tokens are cleared, the state transitions
+ * to `LOGGED_OUT`, and this resolves `null`. A refresh that lands after the
+ * session ended (a logout, or a sign-in in another tab) revokes the tokens it
+ * received and resolves `null`. The resolved tokens
  * omit the refresh token, which core retains internally for subsequent
  * refreshes.
  *

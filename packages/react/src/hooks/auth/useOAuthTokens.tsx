@@ -33,7 +33,9 @@ export interface UseOAuthTokensResult {
   isExpired: () => boolean
   /**
    * Refresh via the OAuth `refresh_token` grant. When there is no refresh token,
-   * core clears the stored tokens, logs the user out, and this resolves `null`.
+   * or it has passed the `refresh_token_timeout` the token endpoint gave it,
+   * core clears the stored tokens, logs the user out, and this resolves `null`
+   * without sending a request.
    * Also resolves `null` when the session ended or was replaced while the
    * refresh was in flight (a logout, or a sign-in in another tab), so check
    * `tokens` to see whether the user is still signed in. Rejects when the
