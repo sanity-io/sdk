@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.21.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.20.0...sdk-v3.21.0)
+
+_2026-12-11_
+
+### Features
+
+- **react:** Add `AppPanel` and `AppTile` components, exported from `@sanity/sdk-react/components`. ([#1728](https://github.com/sanity-io/sdk/pull/1728)) ([4417bb6](https://github.com/sanity-io/sdk/commit/4417bb636d445dc6924759ce89c9efbb8eb7e2c2)) by [@gu-stav](https://github.com/gu-stav)
+
+### Bug Fixes
+
+- When the dataset ACL request returns no entries, document hooks now throw a `DatasetAccessError` instead of opening a listener that the API rejects. `AuthBoundary` shows the project access screen for it, saying the signed-in account can't read the dataset, in place of the generic "EventSource connection failed" error. ([#1725](https://github.com/sanity-io/sdk/pull/1725)) ([28d3eb1](https://github.com/sanity-io/sdk/commit/28d3eb1f9235cbf2c84216e2dd3484d53629b5f6)) by [@joshuaellis](https://github.com/joshuaellis)
+- **react:** `useUserPreference`, `useUserPreferenceList` and `useUsers` follow the Dashboard's organization when the call names none. When the organization changes, they show the new organization's data even if nothing else re-renders the component. Before, `useUsers` kept showing the first organization's users. ([#1733](https://github.com/sanity-io/sdk/pull/1733)) ([35fc383](https://github.com/sanity-io/sdk/commit/35fc38368ec519db72da4a6b9f64883e92f0341d)) by [@joshuaellis](https://github.com/joshuaellis)
+
+  In the Dashboard, `useOrganizationId` now suspends until the Dashboard publishes its organization, like the other Dashboard hooks, instead of returning `undefined` first.
+- After a user signs out of an OAuth app, or Sanity refuses or they decline the sign-in (`invalid_target`, `access_denied`), the next sign-in shows Sanity's login form, so they can sign in with another account. Before, their sanity.io session signed them straight back in with the same account. `logout()` and `revokeOAuthTokens()` take an optional `reason` for a sign-out the user didn't ask for, such as an expired session or retrying a failed sign-in; that one signs them back in as before. ([#1741](https://github.com/sanity-io/sdk/pull/1741)) ([05599a0](https://github.com/sanity-io/sdk/commit/05599a0bc5267bf74b4d367bf0d846ebf5b0da5d)) by [@joshuaellis](https://github.com/joshuaellis)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.21.0
+
 ## 3.20.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.19.0...sdk-v3.20.0)
