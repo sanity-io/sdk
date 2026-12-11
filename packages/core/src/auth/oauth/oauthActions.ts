@@ -2,12 +2,14 @@ import {createSelector} from 'reselect'
 
 import {bindActionGlobally} from '../../store/createActionBinder'
 import {createStateSourceAction} from '../../store/createStateSourceAction'
+import {type Logger} from '../../utils/logger'
 import {resolveRequestTagPrefix} from '../../utils/requestTagPrefix'
 import {DEFAULT_BASE} from '../authConstants'
 import {AuthError, toAuthError} from '../authError'
 import {getAuthLogger} from '../authLogger'
 import {AuthStateType} from '../authStateType'
 import {authStore, type AuthStoreState} from '../authStore'
+import {type LogoutOptions} from '../logout'
 import {createLoggedInAuthState, getDefaultLocation} from '../utils'
 import {isCallbackRoute, OAUTH_STATE_KEY} from './oauthAuth'
 import {
@@ -29,6 +31,28 @@ export const OAUTH_VERIFIER_KEY = '__sanity_oauth_verifier'
 
 /** sessionStorage key for the location to return to after the callback. */
 export const OAUTH_RETURN_TO_KEY = '__sanity_oauth_return_to'
+
+/**
+ * Key, in the storage the OAuth tokens use, that makes the next sign-in ask for the login form.
+ * Signing out leaves the user's sanity.io session, which would sign them straight back in.
+ * Shared by every tab, so another open tab can't sign the same user back in either.
+ */
+const OAUTH_LOGIN_PROMPT_KEY = '__sanity_oauth_login_prompt'
+
+/**
+ * Refusals that can be about the account the user signed in with: no access to the resource, or
+ * declined. Another account can fix these; the other codes are about the app or the server.
+ */
+const ACCOUNT_REFUSALS = new Set(['invalid_target', 'access_denied'])
+
+/** Best-effort: storage that refuses the write only costs the login form, never a sign-out. */
+function askForLoginFormOnNextSignIn(storageArea: Storage | undefined, logger: Logger): void {
+  try {
+    storageArea?.setItem(OAUTH_LOGIN_PROMPT_KEY, '1')
+  } catch (error) {
+    logger.warn('Could not record that the next OAuth sign-in should show the login form', {error})
+  }
+}
 
 const OAUTH_CALLBACK_PARAMS = ['code', 'state', 'error', 'error_description']
 
@@ -80,6 +104,10 @@ export const startOAuthAuthorization = bindActionGlobally(authStore, async ({sta
   authorizeUrl.searchParams.set('code_challenge', codeChallenge)
   authorizeUrl.searchParams.set('code_challenge_method', 'S256')
   appendResourceIndicator(authorizeUrl.searchParams, options.oauth)
+  // Kept until a sign-in completes, since the user may abandon this one and start again
+  if (options.storageArea?.getItem(OAUTH_LOGIN_PROMPT_KEY)) {
+    authorizeUrl.searchParams.set('prompt', 'login')
+  }
 
   logger.info('Starting OAuth authorization')
   if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
@@ -132,13 +160,19 @@ export const handleOAuthCallback = bindActionGlobally(
     // established: a stale callback URL (e.g. remount before the params were
     // stripped, after the artifacts were cleared) or a denied re-authorization
     // must not clobber LOGGED_IN.
-    const rejectCallback = (name: string, callbackError: AuthError): string => {
+    const rejectCallback = (
+      name: string,
+      callbackError: AuthError,
+      askForLoginForm = false,
+    ): string => {
       if (authState.type === AuthStateType.LOGGED_IN) {
         // Leave PKCE artifacts alone: a re-authorization may be in flight.
         logger.warn(`${callbackError.message} — ignoring callback, session already established`)
         return cleanedUrl
       }
       logger.error(`${callbackError.message} — rejecting callback`)
+      // Signing in again with the same sanity.io session would get the same answer
+      if (askForLoginForm) askForLoginFormOnNextSignIn(options.storageArea, logger)
       clearOAuthArtifacts(session)
       state.set(name, {authState: {type: AuthStateType.ERROR, error: callbackError}})
       return cleanedUrl
@@ -148,6 +182,10 @@ export const handleOAuthCallback = bindActionGlobally(
       return rejectCallback(
         'oauthCallbackError',
         new OAuthError(error, errorDescription || undefined),
+        // Only a refusal of this tab's own sign-in: a crafted callback URL says nothing about it
+        ACCOUNT_REFUSALS.has(error) &&
+          returnedState !== null &&
+          returnedState === session?.getItem(OAUTH_STATE_KEY),
       )
     }
 
@@ -188,6 +226,7 @@ export const handleOAuthCallback = bindActionGlobally(
 
       const tokens = {...toOAuthTokens(response), signedInAt: Date.now()}
       options.storageArea?.setItem(options.storageKey, serializeTokens(tokens))
+      options.storageArea?.removeItem(OAUTH_LOGIN_PROMPT_KEY)
       const returnTo = getSameOriginReturnTo(session, options.oauth.redirectUri)
       clearOAuthArtifacts(session)
 
@@ -228,37 +267,43 @@ export const refreshOAuthTokens = bindActionGlobally(authStore, runOAuthTokenRef
 
 /**
  * Revokes the OAuth tokens then clears local storage and transitions to `LOGGED_OUT`.
- * Local state is cleared even if the revoke request fails.
+ * Local state is cleared even if the revoke request fails. Without a `reason`, the next sign-in
+ * shows the login form, as after {@link logout}.
  *
  * @beta
  */
-export const revokeOAuthTokens = bindActionGlobally(authStore, async ({state, instance}) => {
-  const logger = getAuthLogger(instance)
-  const options = getOAuthOptions(state.get())
+export const revokeOAuthTokens = bindActionGlobally(
+  authStore,
+  async ({state, instance}, {reason}: LogoutOptions = {}) => {
+    const logger = getAuthLogger(instance)
+    const options = getOAuthOptions(state.get())
+    // Written before the tokens are removed, so a tab that sees them go also sees the flag
+    if (!reason) askForLoginFormOnNextSignIn(options.storageArea, logger)
 
-  const current = state.get().oauthTokens
-  const token = current?.refreshToken ?? current?.accessToken
+    const current = state.get().oauthTokens
+    const token = current?.refreshToken ?? current?.accessToken
 
-  try {
-    if (token) {
-      const client = createOAuthClient(
-        options,
-        resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
-      )
-      await postRevokeRequest(client, token, options.oauth.clientId)
-      logger.info('OAuth tokens revoked')
+    try {
+      if (token) {
+        const client = createOAuthClient(
+          options,
+          resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
+        )
+        await postRevokeRequest(client, token, options.oauth.clientId)
+        logger.info('OAuth tokens revoked')
+      }
+    } catch (error) {
+      // Revocation is best-effort — local state is cleared regardless.
+      logger.warn('OAuth revoke request failed — clearing local state anyway', {error})
+    } finally {
+      options.storageArea?.removeItem(options.storageKey)
+      state.set('oauthRevoked', {
+        authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+        oauthTokens: undefined,
+      })
     }
-  } catch (error) {
-    // Revocation is best-effort — local state is cleared regardless.
-    logger.warn('OAuth revoke request failed — clearing local state anyway', {error})
-  } finally {
-    options.storageArea?.removeItem(options.storageKey)
-    state.set('oauthRevoked', {
-      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
-      oauthTokens: undefined,
-    })
-  }
-})
+  },
+)
 
 // Memoised so `getCurrent()` keeps returning the same object while
 // `oauthTokens` is unchanged; `useSyncExternalStore` loops on a snapshot

@@ -108,6 +108,8 @@ let instance: SanityInstance | undefined
 interface SetupOptions {
   request?: ReturnType<typeof vi.fn>
   storageSeed?: Record<string, string>
+  /** Storage another instance used, as a second tab on the same origin would share it. */
+  storageArea?: Storage
   sessionSeed?: Record<string, string>
   initialLocationHref?: string
   withOAuthConfig?: boolean
@@ -119,7 +121,7 @@ interface SetupOptions {
 function setup(options: SetupOptions = {}) {
   const request = options.request ?? vi.fn().mockResolvedValue(tokenResponse)
   const clientFactory = vi.fn((_config: ClientConfig) => ({request}) as unknown as SanityClient)
-  const storageArea = createMemoryStorage(options.storageSeed)
+  const storageArea = options.storageArea ?? createMemoryStorage(options.storageSeed)
   const session = createMemoryStorage(options.sessionSeed)
   vi.stubGlobal('sessionStorage', session)
 
@@ -239,6 +241,199 @@ describe('startOAuthAuthorization', () => {
   it('throws when OAuth is not configured', async () => {
     setup({withOAuthConfig: false})
     await expect(startOAuthAuthorization(instance!)).rejects.toThrow(/OAuth is not configured/)
+  })
+
+  describe('asking for the login form', () => {
+    const signedIn = {storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)}}
+    const callbackWith = (params: string) =>
+      `https://app.example.com/callback?${params}&state=state-xyz`
+    const pendingSignIn = {[OAUTH_STATE_KEY]: 'state-xyz', [OAUTH_VERIFIER_KEY]: 'verifier-1'}
+
+    async function nextSignInPrompt(): Promise<string | null> {
+      const assign = vi.fn()
+      vi.stubGlobal('window', {location: {assign}})
+      await startOAuthAuthorization(instance!)
+      return new URL(assign.mock.calls[0][0]).searchParams.get('prompt')
+    }
+
+    async function endSessionOnItsOwn(request: ReturnType<typeof vi.fn>) {
+      request.mockRejectedValueOnce(
+        new ClientError({statusCode: 400, headers: {}, body: {error: 'invalid_grant'}}),
+      )
+      await refreshOAuthTokens(instance!).catch(() => {})
+      expect(getAuthState(instance!).getCurrent().type).toBe(AuthStateType.LOGGED_OUT)
+    }
+
+    it('asks for it on the first sign-in after the user signs out', async () => {
+      setup(signedIn)
+
+      await logout(instance!)
+
+      expect(await nextSignInPrompt()).toBe('login')
+    })
+
+    it.each(['invalid_target', 'access_denied'])(
+      'asks for it on the next sign-in after the server refuses the account with %s',
+      async (refusal) => {
+        const href = callbackWith(`error=${refusal}`)
+        setup({sessionSeed: pendingSignIn, initialLocationHref: href})
+
+        await handleOAuthCallback(instance!, href)
+
+        expect(await nextSignInPrompt()).toBe('login')
+      },
+    )
+
+    it("doesn't ask for it on a first sign-in", async () => {
+      setup()
+
+      expect(await nextSignInPrompt()).toBeNull()
+    })
+
+    it.each(['invalid_request', 'server_error'])(
+      "doesn't ask for it after the server refuses the sign-in with %s, which another account can't fix",
+      async (refusal) => {
+        const href = callbackWith(`error=${refusal}`)
+        setup({sessionSeed: pendingSignIn, initialLocationHref: href})
+
+        await handleOAuthCallback(instance!, href)
+
+        expect(await nextSignInPrompt()).toBeNull()
+      },
+    )
+
+    it('asks for it in another tab after the user signs out in this one', async () => {
+      const {storageArea} = setup(signedIn)
+      await logout(instance!)
+      instance!.dispose()
+
+      setup({storageArea})
+
+      expect(await nextSignInPrompt()).toBe('login')
+    })
+
+    it('keeps asking for it until a sign-in completes, since the user may abandon one', async () => {
+      setup(signedIn)
+      await logout(instance!)
+
+      expect(await nextSignInPrompt()).toBe('login')
+      expect(await nextSignInPrompt()).toBe('login')
+    })
+
+    it('asks for it after the user signs out by revoking the tokens', async () => {
+      setup(signedIn)
+
+      await revokeOAuthTokens(instance!)
+
+      expect(await nextSignInPrompt()).toBe('login')
+    })
+
+    it.each(['session-expired', 'retry'] as const)(
+      "doesn't ask for it when the user is signed out with the reason %s",
+      async (reason) => {
+        setup(signedIn)
+
+        await logout(instance!, {reason})
+
+        expect(await nextSignInPrompt()).toBeNull()
+      },
+    )
+
+    it.each([
+      {callback: "another sign-in's", query: 'state=state-other', pending: pendingSignIn},
+      {callback: 'a stateless', query: '', pending: undefined},
+    ])(
+      "doesn't ask for it after $callback callback URL says the account was refused",
+      async ({query, pending}) => {
+        const href = `https://app.example.com/callback?error=access_denied&${query}`
+        setup({sessionSeed: pending, initialLocationHref: href})
+
+        await handleOAuthCallback(instance!, href)
+
+        expect(await nextSignInPrompt()).toBeNull()
+      },
+    )
+
+    it("doesn't ask for it after a refusal arrives while the user is still signed in", async () => {
+      const href = callbackWith('error=access_denied')
+      setup({...signedIn, sessionSeed: pendingSignIn, initialLocationHref: href})
+
+      await handleOAuthCallback(instance!, href)
+
+      expect(await nextSignInPrompt()).toBeNull()
+    })
+
+    it('keeps asking for it after a sign-out when the next sign-in ends in a server error', async () => {
+      setup({...signedIn, sessionSeed: pendingSignIn})
+      await logout(instance!)
+
+      await handleOAuthCallback(instance!, callbackWith('error=server_error'))
+
+      expect(await nextSignInPrompt()).toBe('login')
+    })
+
+    it('keeps asking for it after a sign-out when the next code exchange fails', async () => {
+      const {request} = setup({...signedIn, sessionSeed: pendingSignIn})
+      await logout(instance!)
+      request.mockRejectedValueOnce(
+        new ClientError({statusCode: 400, headers: {}, body: {error: 'invalid_grant'}}),
+      )
+
+      await handleOAuthCallback(instance!, callbackWith('code=auth-code'))
+
+      expect(await nextSignInPrompt()).toBe('login')
+    })
+
+    // Like a full localStorage: the flag can't be written, but reads and removals still work
+    function storageRefusingWrites(seed?: Record<string, string>): Storage {
+      const storage = createMemoryStorage(seed)
+      storage.setItem = () => {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+      }
+      return storage
+    }
+
+    it('still signs the user out when storage refuses the login-form flag', async () => {
+      const storageArea = storageRefusingWrites({[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)})
+      setup({storageArea})
+
+      await logout(instance!)
+
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+      expect(readStored(storageArea)).toBeNull()
+    })
+
+    it('still shows the refusal when storage refuses the login-form flag', async () => {
+      const href = callbackWith('error=access_denied')
+      setup({
+        storageArea: storageRefusingWrites(),
+        sessionSeed: pendingSignIn,
+        initialLocationHref: href,
+      })
+
+      await handleOAuthCallback(instance!, href)
+
+      expect(getAuthState(instance!).getCurrent().type).toBe(AuthStateType.ERROR)
+    })
+
+    it("doesn't ask for it when the session ends without the user signing out", async () => {
+      const {request} = setup(signedIn)
+
+      await endSessionOnItsOwn(request)
+
+      expect(await nextSignInPrompt()).toBeNull()
+    })
+
+    it('stops asking for it once a sign-in completes', async () => {
+      const {request} = setup({...signedIn, sessionSeed: pendingSignIn})
+      await logout(instance!)
+      await handleOAuthCallback(instance!, callbackWith('code=auth-code'))
+      expect(getAuthState(instance!).getCurrent().type).toBe(AuthStateType.LOGGED_IN)
+
+      await endSessionOnItsOwn(request)
+
+      expect(await nextSignInPrompt()).toBeNull()
+    })
   })
 })
 

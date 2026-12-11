@@ -20,9 +20,10 @@ vi.mock('@sanity/sdk/_internal', async () => {
   return {...actual, isDashboardEnvironment: vi.fn(() => false)}
 })
 
-const mockLogout = vi.fn(async () => {})
-vi.mock('../../hooks/auth/useLogOut', () => ({
-  useLogOut: vi.fn(() => mockLogout),
+const mockLogout = vi.fn(async (..._args: unknown[]) => {})
+vi.mock('@sanity/sdk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sanity/sdk')>()),
+  logout: (...args: unknown[]) => mockLogout(...args),
 }))
 
 const mockUseCurrentUser = vi.fn((): CurrentUser | null => null)
@@ -75,6 +76,9 @@ describe('LoginError', () => {
     await waitFor(() => {
       expect(mockReset).toHaveBeenCalled()
     })
+    // A retry signs back in with the user's sanity.io session; a refused account gets the login
+    // form from the callback instead
+    expect(mockLogout).toHaveBeenCalledWith(expect.anything(), {reason: 'retry'})
   })
 
   it('throws an error if the error is not an instance of AuthError', () => {
@@ -278,8 +282,9 @@ describe('LoginError', () => {
 
     expect(screen.getByText('Authentication Error')).toBeInTheDocument()
     expect(await screen.findByText('Signing you out and returning to login...')).toBeInTheDocument()
+    // The user didn't ask to sign out, so an OAuth sign-in can use their sanity.io session again
     await waitFor(() => {
-      expect(mockLogout).toHaveBeenCalled()
+      expect(mockLogout).toHaveBeenCalledWith(expect.anything(), {reason: 'session-expired'})
     })
     await waitFor(() => {
       expect(mockReset).toHaveBeenCalled()
@@ -541,7 +546,8 @@ describe('LoginError', () => {
       fireEvent.click(screen.getByRole('button', {name: 'Sign out and switch account'}))
 
       await waitFor(() => {
-        expect(mockLogout).toHaveBeenCalled()
+        // The user asked to switch accounts, so the next OAuth sign-in shows the login form
+        expect(mockLogout).toHaveBeenCalledWith(expect.anything())
         expect(mockReset).toHaveBeenCalled()
       })
     })
