@@ -3,10 +3,12 @@ import {
   getProjectionState,
   isDatasetResource,
   isMediaLibraryResource,
+  type ProjectionValuePending,
   resolveProjection,
   type ResolveProjectionResult,
+  type StateSource,
 } from '@sanity/sdk'
-import {useCallback, useMemo, useSyncExternalStore} from 'react'
+import {useCallback, useMemo, useState, useSyncExternalStore} from 'react'
 import {distinctUntilChanged, EMPTY, Observable, startWith, switchMap} from 'rxjs'
 
 import {type DocumentHandle} from '../../config/handles'
@@ -39,7 +41,10 @@ export interface useDocumentProjectionOptions<
  * @category Documents
  */
 export interface useDocumentProjectionResults<TData> {
-  /** The projected data, plus the document's `_status` */
+  /**
+   * The projected data, plus the document's `_status`.
+   * `null` at runtime when the document doesn't exist or can't be read.
+   */
   data: TData & {_status?: DocumentStatus}
   /** True if the projection is currently being resolved */
   isPending: boolean
@@ -60,7 +65,7 @@ export interface useDocumentProjectionResults<TData> {
  * - Using explicit type parameter: Allows specifying a custom return type `TData`.
  *
  * @param options - An object containing the `DocumentHandle` properties (`documentId`, `documentType`, etc.), the `projection` string, optional `params`, and an optional `ref`.
- * @returns An object containing the projection results (`data`) and a boolean indicating whether the resolution is pending (`isPending`). Note: Suspense handles initial loading states; `data` being `undefined` after initial loading means the document doesn't exist or the projection yielded no result.
+ * @returns An object containing the projection results (`data`) and a boolean indicating whether the resolution is pending (`isPending`). Note: Suspense handles initial loading states; after that, `data` is `null` when the document doesn't exist or can't be read, so check for it before reading fields.
  */
 
 // Overload 1: Relies on Typegen
@@ -103,7 +108,10 @@ export interface useDocumentProjectionResults<TData> {
  *     projection: myProjection,
  *   })
  *
- *   // Suspense handles initial load, check for data existence after
+ *   // Suspense handles the initial load. After that, `data` is null when the document
+ *   // doesn't exist or can't be read.
+ *   if (!data) return <article ref={ref}>Book not found</article>
+ *
  *   return (
  *     <article ref={ref}>
  *       <h2>{data.title ?? 'Untitled'}</h2>
@@ -161,6 +169,9 @@ export function useDocumentProjection<
  *     ref,
  *     projection: `{ title, 'authorName': author->name }`
  *   })
+ *
+ *   // `data` is null when the document doesn't exist or can't be read
+ *   if (!data) return <div ref={ref}>Not found</div>
  *
  *   return (
  *     <div ref={ref}>
@@ -227,9 +238,7 @@ export function useDocumentProjection<TData extends object>({
     [instance, projectionOptions],
   )
 
-  if (stateSource.getCurrent()?.data === null) {
-    throw resolveProjection(instance, projectionOptions)
-  }
+  useSuspendUntilSettled(stateSource, () => resolveProjection(instance, projectionOptions))
 
   // Create subscribe function for useSyncExternalStore
   const subscribe = useCallback(
@@ -283,4 +292,21 @@ export function useDocumentProjection<TData extends object>({
     subscribe,
     stateSource.getCurrent,
   ) as useDocumentProjectionResults<TData>
+}
+
+/**
+ * Suspends until the state source's first fetch settles. `data: null` with `isPending: false`
+ * means the document doesn't exist or isn't readable, so that renders instead of suspending
+ * forever. Once a state source has settled, a later refetch (for example after the element
+ * scrolls back into view) renders as pending rather than suspending a mounted component.
+ */
+function useSuspendUntilSettled(
+  stateSource: StateSource<ProjectionValuePending<object> | undefined>,
+  resolve: () => Promise<unknown>,
+): void {
+  const [settledSource, setSettledSource] = useState<unknown>(null)
+  if (settledSource === stateSource) return
+  const current = stateSource.getCurrent()
+  if (current?.data === null && current.isPending) throw resolve()
+  setSettledSource(stateSource)
 }
