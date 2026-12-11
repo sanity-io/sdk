@@ -28,3 +28,5 @@ docs
 .env
 
 .fallow
+
+packages/react/styled-system
