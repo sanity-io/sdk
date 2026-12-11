@@ -40,18 +40,20 @@ const initInFlight = new WeakSet<SanityInstance>()
  *
  * The `projectId` must be passed explicitly because the resource
  * configuration is typically set by the React layer after the
- * instance has already been created.
+ * instance has already been created. An instance configured with an
+ * `organizationId` can start without one, as the Dashboard's own
+ * instance does.
  *
  * @internal
  */
-export function initTelemetry(instance: SanityInstance, projectId: string): void {
+export function initTelemetry(instance: SanityInstance, projectId?: string): void {
   const environment = getTelemetryEnvironment()
   if (!environment) {
     logger.trace('initTelemetry skipped: environment not eligible', {internal: true})
     return
   }
-  if (!projectId) {
-    logger.trace('initTelemetry skipped: no projectId', {internal: true})
+  if (!projectId && !instance.config.organizationId) {
+    logger.trace('initTelemetry skipped: no projectId or organizationId', {internal: true})
     return
   }
   if (telemetryManagers.has(instance) || initInFlight.has(instance)) {
@@ -118,6 +120,7 @@ export function initTelemetry(instance: SanityInstance, projectId: string): void
       }
 
       const config = instance.config
+      const {organizationId} = config
       const perspective = typeof config.perspective === 'string' ? config.perspective : 'published'
       // Studio instances can use explicit tokens. Keep runtime context independent of auth.
       const runtimeContext = isStudioConfig(config) ? 'studio' : 'app'
@@ -130,6 +133,7 @@ export function initTelemetry(instance: SanityInstance, projectId: string): void
       const manager = createTelemetryManager({
         sessionId: instance.instanceId,
         getClient: () => getClient(instance, {apiVersion: DEFAULT_TELEMETRY_API_VERSION}),
+        hasToken: () => Boolean(getTokenState(instance).getCurrent()),
         projectId,
         environment,
         authMethod,
@@ -158,6 +162,7 @@ export function initTelemetry(instance: SanityInstance, projectId: string): void
 
       logger.info('telemetry session started', {
         projectId,
+        organizationId,
         perspective,
         authMethod,
         runtimeContext,
@@ -165,6 +170,7 @@ export function initTelemetry(instance: SanityInstance, projectId: string): void
       })
       manager.logSessionStarted({
         projectId,
+        organizationId,
         perspective,
       })
 
