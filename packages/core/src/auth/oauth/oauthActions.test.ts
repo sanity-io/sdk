@@ -652,7 +652,7 @@ describe('refreshOAuthTokens', () => {
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
   })
 
-  // Today schengen sends its generic error shape, with the code only at the start of `message`
+  // Today the token endpoint sends its generic error shape, with the code only at the start of `message`
   it.each([
     ['a refused refresh token in the RFC 6749 body', 400, {error: 'invalid_grant'}],
     // RFC 6749 lets a token endpoint answer invalid_client with a 401
@@ -695,7 +695,7 @@ describe('refreshOAuthTokens', () => {
     },
   )
 
-  // The 400s are what schengen's token endpoint sends; a 403 or 404 can come from a proxy in front of it
+  // The 400s are what the token endpoint sends; a 403 or 404 can come from a proxy in front of it
   it.each([
     [
       'a missing parameter (invalid_request)',
@@ -1155,8 +1155,9 @@ describe('scheduled refresh', () => {
   })
 
   it('signs out at the next retry when the organization refuses the new session', async () => {
-    // schengen revokes the refresh token before populus refuses the new session, and that
-    // refusal's message doesn't start with "Invalid grant:", so only the retry shows it
+    // the token endpoint revokes the refresh token before the organization refuses the new
+    // session, and that refusal's message doesn't start with "Invalid grant:", so only the retry
+    // shows it
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
     })
@@ -1195,44 +1196,64 @@ describe('scheduled refresh', () => {
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
   })
 
-  it('signs out at the next retry when the organization refuses the new session at startup', async () => {
+  it('signs out once the access token expires while renewals keep failing with a 4xx', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
     })
     onTestFinished(() => {
       vi.useRealTimers()
     })
-    const refused = (message: string) =>
+    const expiresInAnHour = {
+      ...seededTokens,
+      expiresIn: 3600,
+      expiresAt: new Date(Date.now() + 3600_000),
+    }
+    const request = vi.fn().mockRejectedValue(
       new ClientError({
-        statusCode: 400,
+        statusCode: 403,
         headers: {},
-        body: {statusCode: 400, error: 'Bad Request', message},
-      })
-    // still out when the scheduled refresh fires, as over a real network, so it joins this one
-    const firstAnswer = deferred<never>()
-    const request = vi
-      .fn()
-      .mockReturnValueOnce(firstAnswer.promise)
-      .mockRejectedValue(refused('Invalid grant: refresh token is invalid'))
+        body: {statusCode: 403, error: 'Forbidden', message: 'Forbidden'},
+      }),
+    )
     const {storageArea} = setup({
       request,
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(expiresInAnHour)},
+    })
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'stored-access'})
+
+    // the renewal a minute before expiry, then retries 2, 6, 14 and 30 seconds after it
+    await vi.advanceTimersByTimeAsync(3540_000 + 61_999)
+    expect(request).toHaveBeenCalledTimes(5)
+    expect(readStored(storageArea)).toMatchObject({accessToken: 'stored-access'})
+
+    // the retry 62 seconds after it comes after expiry
+    await vi.advanceTimersByTimeAsync(1)
+    expect(request).toHaveBeenCalledTimes(6)
+    expect(readStored(storageArea)).toBeNull()
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+  })
+
+  it('signs out at startup when renewing the expired access token fails with a 4xx', async () => {
+    const {storageArea} = setup({
+      request: vi.fn().mockRejectedValue(
+        new ClientError({
+          statusCode: 404,
+          headers: {},
+          body: {statusCode: 404, error: 'Not Found', message: 'Not Found'},
+        }),
+      ),
       storageSeed: {
         [OAUTH_TOKENS_KEY]: serializeTokens({...seededTokens, expiresAt: new Date(Date.now() - 1)}),
       },
     })
+
     // reading the store starts it, which sends the startup refresh
     getAuthState(instance!).getCurrent()
 
-    await vi.advanceTimersByTimeAsync(0)
-    firstAnswer.reject(refused('The requested resource is not available'))
-    await vi.advanceTimersByTimeAsync(0)
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(readStored(storageArea)).toMatchObject({refreshToken: 'stored-refresh'})
-
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(request).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() =>
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT}),
+    )
     expect(readStored(storageArea)).toBeNull()
-    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
   })
 })
 

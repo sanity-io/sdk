@@ -25,14 +25,16 @@ import {type OAuthTokens} from './types'
  * sessions and refresh tokens), or an admin removed its `refresh_token` grant.
  * Anything else, such as a malformed request, a proxy's 403 or 404, a 5xx or a
  * network failure, leaves the refresh token usable, so the session is kept for
- * the caller to retry.
+ * the caller to retry while the access token still works.
  */
 const SESSION_ENDING_ERRORS = ['invalid_grant', 'invalid_client', 'unauthorized_client']
 // The API sends its generic error shape for now, with the code only at the start of `message`
 const SESSION_ENDING_MESSAGE = /^(Invalid grant|Invalid client|Unauthorized client):/
 
-function isUnrecoverableRefreshError(error: unknown): boolean {
+function isUnrecoverableRefreshError(error: unknown, accessTokenExpired: boolean): boolean {
   if (!(error instanceof ClientError)) return false
+  // Requests with an expired access token wait for a new one, so a 4xx that may never clear ends the session
+  if (accessTokenExpired && error.statusCode !== 408 && error.statusCode !== 429) return true
   const body = getClientErrorApiBody(error)
   const code: unknown = body?.error
   return (
@@ -53,8 +55,9 @@ let refreshInFlight: Promise<Omit<OAuthTokens, 'refreshToken'> | null> | null = 
  * turns through a Web Lock: a tab that waited adopts the tokens the other tab
  * stored instead of spending a refresh token that has been rotated. A failure
  * that means the session can't be renewed (`invalid_grant`, `invalid_client`,
- * `unauthorized_client`) clears the tokens and transitions to `LOGGED_OUT`; any
- * other failure leaves the session intact and rethrows so the caller can retry. A
+ * `unauthorized_client`), or a 4xx once the access token has expired, clears
+ * the tokens and transitions to `LOGGED_OUT`; any other failure leaves the
+ * session intact and rethrows so the caller can retry. A
  * refresh that lands after the session ended (a logout, or a sign-in in another
  * tab) revokes the tokens it received and resolves `null`. The resolved tokens
  * omit the refresh token, which core retains internally for subsequent
@@ -223,7 +226,7 @@ async function doRefreshOAuthTokens(
     const {refreshToken: _refreshToken, ...publicTokens} = tokens
     return publicTokens
   } catch (error) {
-    if (!isUnrecoverableRefreshError(error)) {
+    if (!isUnrecoverableRefreshError(error, current.expiresAt.getTime() <= Date.now())) {
       logger.warn('OAuth token refresh failed — keeping session for retry', {error})
       throw error
     }
