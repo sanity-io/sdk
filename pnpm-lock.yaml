@@ -426,15 +426,15 @@ snapshots:
 
 		"apps/kitchensink-react": {
 			"dependencies": {
-				"@portabletext/editor": "8.2.15",
+				"@portabletext/editor": "8.2.17",
 				"@portabletext/keyboard-shortcuts": {
-					"specifier": "^3.0.1",
+					"specifier": "^3.0.2",
 					"version": "3.0.2",
 				},
 				"@portabletext/plugin-sdk-value": "8.1.21",
 				"@portabletext/toolbar": {
-					"specifier": "^9.0.29",
-					"version": "9.0.29",
+					"specifier": "^9.0.31",
+					"version": "9.0.31",
 				},
 				"@sanity/icons": {
 					"specifier": "^5.4.0",
@@ -443,7 +443,7 @@ snapshots:
 				"@sanity/sdk": "workspace:*",
 				"@sanity/sdk-react": "workspace:*",
 				"@sanity/ui": {
-					"specifier": "^4.4.12",
+					"specifier": "^4.4.14",
 					"version": "4.4.14",
 				},
 				"groq": "catalog:",
@@ -464,19 +464,19 @@ snapshots:
 					"version": "4.0.0",
 				},
 				"react-router": {
-					"specifier": "^8.5.2",
-					"version": "8.5.2",
+					"specifier": "^8.5.3",
+					"version": "8.5.3",
 				},
 				"refractor": {
 					"specifier": "^5.0.0",
 					"version": "5.0.0",
 				},
 				"styled-components": {
-					"specifier": "^6.6.0",
-					"version": "6.6.0",
+					"specifier": "^6.7.0",
+					"version": "6.7.0",
 				},
 				"typescript": "catalog:",
-				"ui5": "npm:@sanity/ui@5.0.0-alpha.28",
+				"ui5": "npm:@sanity/ui@5.0.0-alpha.30",
 			},
 			"devDependencies": {
 				"@playwright/test": "catalog:",
@@ -5634,34 +5634,6 @@ snapshots:
 			},
 		},
 
-		"@portabletext/editor@8.2.15": {
-			"integrity": "sha512-VerHYc5nA68yjKr8W1jmg0PQ8Dymqj4aF5PYvEzkbZQVakRJmtrX+dUUxN9/NSIwzeCq76cwN9DdsqUINFx94A==",
-			"engines": {"node": ">=22.12"},
-			"peerDependencies": {
-				"@types/react": {
-					"version": "19.3.3",
-					"below": true,
-				},
-				"react": {
-					"specifier": "^19.3.1",
-					"version": "19.3.1",
-				},
-			},
-			"dependencies": {
-				"@portabletext/html": "2.0.4",
-				"@portabletext/keyboard-shortcuts": "3.0.2",
-				"@portabletext/patches": "3.0.6",
-				"@portabletext/repair": "1.0.6",
-				"@portabletext/schema": "3.1.2",
-				"@portabletext/to-html": "6.0.0",
-				"@sanity/diff-match-patch": "3.2.1",
-				"@xstate/react": "6.1.0",
-				"obug": "3.0.0",
-				"scroll-into-view-if-needed": "3.2.1",
-				"xstate": "5.33.4",
-			},
-		},
-
 		"@portabletext/editor@8.2.17": {
 			"integrity": "sha512-Cp3ylvj9sOmk57LDkeDR3+oXZb3r/O6EWi8V/zpWN3LAv0fiBK1dg4BCjHqZAxNQjfs9FwnQoKz04YPHBqhZtQ==",
 			"engines": {"node": ">=22.12"},
@@ -5854,7 +5826,7 @@ snapshots:
 			"peerDependencies": {
 				"@portabletext/editor": {
 					"specifier": "^8.2.12",
-					"version": "8.2.15",
+					"version": "8.2.17",
 				},
 				"@sanity/sdk-react": {
 					"specifier": "^2.20.1 || ^3",
@@ -5986,13 +5958,13 @@ snapshots:
 			},
 		},
 
-		"@portabletext/toolbar@9.0.29": {
-			"integrity": "sha512-p+wbceGshBcZbcz1VySIcPGWUyGpltbHc9WZaMNmw7/eGBlQRQyR/0Rls16MjEwRwuINaN8YGW6/IvcO+gdAIg==",
+		"@portabletext/toolbar@9.0.31": {
+			"integrity": "sha512-Kz5TG6VC5BqyElipVQzM5Y71QX7R8D21K2jQvPip8KUhu56vFS2ao3JsQMbWvuZuByq1BDEku1z5BZYzfDbTNg==",
 			"engines": {"node": ">=22.12"},
 			"peerDependencies": {
 				"@portabletext/editor": {
-					"specifier": "^8.2.15",
-					"version": "8.2.15",
+					"specifier": "^8.2.17",
+					"version": "8.2.17",
 				},
 				"@types/react": {
 					"version": "19.3.3",
@@ -6324,7 +6296,7 @@ snapshots:
 					"below": true,
 				},
 				"styled-components": {
-					"version": "6.6.0",
+					"version": "6.7.0",
 					"below": true,
 				},
 				"vitest": {
@@ -7640,7 +7612,7 @@ snapshots:
 				},
 				"styled-components": {
 					"specifier": "^6.1 || ^7.0.0-0",
-					"version": "6.6.0",
+					"version": "6.7.0",
 				},
 			},
 			"dependencies": {
@@ -7658,6 +7630,31 @@ snapshots:
 
 		"@sanity/ui@5.0.0-alpha.28": {
 			"integrity": "sha512-QWdGhu6vIzT5MXcb6nNDihLtZAb8BXiPfM7B5AeEorIW/J3QqNECVBTZRgce+sI8MCM5GdGTRTlRynG+4at+KQ==",
+			"engines": {"node": ">=20.19 <22 || >=22.12"},
+			"hasBin": true,
+			"peerDependencies": {
+				"react": {
+					"specifier": "^19.2",
+					"version": "19.3.1",
+				},
+				"react-dom": {
+					"specifier": "^19.2",
+					"version": "19.3.1",
+				},
+			},
+			"dependencies": {
+				"@sanity-labs/design-tokens": "0.0.2-alpha.12",
+				"@sanity/icons": "5.4.0",
+				"clsx": "2.1.1",
+				"comment-json": "5.0.0",
+				"dialog-closedby-polyfill": "1.3.0",
+				"interestfor": "1.0.10",
+				"react-refractor": "4.0.0",
+			},
+		},
+
+		"@sanity/ui@5.0.0-alpha.30": {
+			"integrity": "sha512-AQ5xZ3HXRuPLt1zhozGeg1Az/Q3gmU7fnNqsIKBOQHoVi5Jb3X9eAZ9eO/LhfyoMA99q/UspKtRbJd803M18jQ==",
 			"engines": {"node": ">=20.19 <22 || >=22.12"},
 			"hasBin": true,
 			"peerDependencies": {
@@ -8016,7 +8013,7 @@ snapshots:
 				},
 				"react-router": {
 					"specifier": "6.x || 7.x || 8.x",
-					"version": "8.5.2",
+					"version": "8.5.3",
 					"optional": true,
 				},
 			},
@@ -13806,8 +13803,8 @@ snapshots:
 			},
 		},
 
-		"react-router@8.5.2": {
-			"integrity": "sha512-luPXqNUAIZAmCHbeBysc2KO7VJjckIMZk4ByEetS7Jotit8R6lLSVVeC76UE//AYK6QD6tAnVAPGkvmqMd+b1w==",
+		"react-router@8.5.3": {
+			"integrity": "sha512-oPYDMFH4CFeJ8n2dKvKHPAByYQhEikuvUf6OruNMuxgrq2hvZn7jz0cO/IdFW//EH1a/Vcwi84v405B2Q/gxTw==",
 			"engines": {"node": ">=22.22.0"},
 			"peerDependencies": {
 				"@types/react": {
@@ -14278,7 +14275,7 @@ snapshots:
 					"version": "19.3.1",
 				},
 				"react-router": {
-					"version": "8.5.2",
+					"version": "8.5.3",
 					"below": true,
 				},
 				"rolldown": {
@@ -14287,7 +14284,7 @@ snapshots:
 				},
 				"styled-components": {
 					"specifier": "^6.1.15",
-					"version": "6.6.0",
+					"version": "6.7.0",
 				},
 				"supports-color": {
 					"version": "8.1.1",
@@ -14753,8 +14750,8 @@ snapshots:
 			},
 		},
 
-		"styled-components@6.6.0": {
-			"integrity": "sha512-drKKsqvDBxVRn4ySU67iQ5nQBuo/1xyYeBfdhDde112PkqrS3+95KPnpDs5hFRcmrW+q6+gbyywYYYR14oWFtw==",
+		"styled-components@6.7.0": {
+			"integrity": "sha512-bXQPHHWVSyNtLfCd8GM4yg4i5Cq+y7pDuj5gs/hm5+3vQ3G4QieAQ9QybKl4p1THR3qqEiDa/w4kqVDjZ/sO5Q==",
 			"engines": {"node": ">= 16"},
 			"peerDependencies": {
 				"css-to-react-native": {
