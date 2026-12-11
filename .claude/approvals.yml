@@ -4,24 +4,38 @@ mode: observe
 # prettier-ignore
 locals:
   claude_closes_findings:
-    findings: { resolution: { claude/code_review: ["bot:claude"] } }
+    findings: { resolution: { claude/code_review: [sanity-io/sdk, "!pr/authors"] } }
 # prettier-ignore
 rules:
-  - purpose: "Review, agent and CI setup: Claude never approves, and a person with write access who isn't an author must"
+  - purpose: "Nobody may dismiss a Code Review finding on review config: a failed review there stays failed until fixed or withdrawn by a new review"
+    paths: ["**/.claude/**", "**/REVIEW.md", "**/.gitattributes", "**/.gitmodules"]
+    findings: { resolution: nobody }
+  - purpose: "Review, agent and CI setup: Claude never approves, and a codeowner (sanity-io/sdk) who isn't an author must"
     paths: ["**/REVIEW.md", "**/CLAUDE.md", "**/AGENTS.md", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/.cursor/**", ".github/**", ".circleci/**", ".husky/**", ".fallowrc.json", "fallow-baselines/**"]
     nested: inherit
     use: ["@claude_closes_findings"]
-    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
-  - purpose: "Every change takes one person who isn't an author, unless Code Review passes, and then Claude approves"
+    verdict: { claude: comments, seats: [{ count: 1, from: [sanity-io/sdk, "!pr/authors"] }] }
+  - purpose: "Auth and permissions code: Claude never approves, and a codeowner (sanity-io/sdk) who isn't an author must"
+    paths: ["packages/core/src/auth/**", "packages/core/src/access/**", "packages/react/src/hooks/auth/**", "packages/react/src/hooks/access/**", "packages/react/src/components/auth/**"]
+    nested: inherit
+    use: ["@claude_closes_findings"]
+    verdict: { claude: comments, seats: [{ count: 1, from: [sanity-io/sdk, "!pr/authors"] }] }
+  - purpose: "A change written by anybody outside sanity-io/sdk, bots aside: Claude never approves, and a codeowner who isn't an author must"
+    paths: ["**"]
+    if: "ANY pr/authors != [sanity-io/sdk, bots]"
+    nested: inherit
+    use: ["@claude_closes_findings"]
+    verdict: { claude: comments, seats: [{ count: 1, from: [sanity-io/sdk, "!pr/authors"] }] }
+  - purpose: "Every change is blocked until Code Review passes, and then Claude approves; a failed, errored or missing review blocks"
     paths: ["**"]
     nested: inherit
     use: ["@claude_closes_findings"]
     advisory: [claude/code_review]
-    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
+    verdict: { claude: blocks }
     override:
       - { if: "claude/code_review = pass", verdict: { claude: approves, seats: 0 } }
-  - purpose: "A release, where Changesets writes the changelogs or enters prerelease mode, takes one person who isn't an author"
+  - purpose: "A release, where Changesets writes the changelogs or enters prerelease mode, takes a codeowner (sanity-io/sdk) who isn't an author"
     paths: ["**/CHANGELOG.md", ".changeset/pre.json"]
     nested: inherit
     use: ["@claude_closes_findings"]
-    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
+    verdict: { claude: comments, seats: [{ count: 1, from: [sanity-io/sdk, "!pr/authors"] }] }
