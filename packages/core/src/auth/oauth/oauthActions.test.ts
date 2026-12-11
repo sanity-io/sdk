@@ -652,22 +652,86 @@ describe('refreshOAuthTokens', () => {
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
   })
 
-  it('clears tokens and logs out on an unrecoverable (4xx) refresh failure', async () => {
-    const invalidGrant = new ClientError({
-      statusCode: 400,
-      headers: {},
-      body: {error: 'invalid_grant'},
-    })
-    const request = vi.fn().mockRejectedValue(invalidGrant)
-    const {storageArea} = setup({
-      request,
-      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
-    })
+  // Today schengen sends its generic error shape, with the code only at the start of `message`
+  it.each([
+    ['a refused refresh token in the RFC 6749 body', 400, {error: 'invalid_grant'}],
+    // RFC 6749 lets a token endpoint answer invalid_client with a 401
+    ['a deleted client in the RFC 6749 body', 401, {error: 'invalid_client'}],
+    ['a client that may no longer renew in the RFC 6749 body', 400, {error: 'unauthorized_client'}],
+    [
+      'a refused refresh token (invalid_grant)',
+      400,
+      {statusCode: 400, error: 'Bad Request', message: 'Invalid grant: refresh token is invalid'},
+    ],
+    [
+      // deleting a client destroys its sessions and refresh tokens
+      'a deleted client (invalid_client)',
+      400,
+      {statusCode: 400, error: 'Bad Request', message: 'Invalid client: client is invalid'},
+    ],
+    [
+      // an admin removed the refresh_token grant to stop renewals
+      'a client that may no longer renew (unauthorized_client)',
+      400,
+      {
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Unauthorized client: `grant_type` is invalid',
+      },
+    ],
+  ])(
+    'clears tokens and logs out when the token endpoint answers with %s',
+    async (_, statusCode, body) => {
+      const refused = new ClientError({statusCode, headers: {}, body})
+      const request = vi.fn().mockRejectedValue(refused)
+      const {storageArea} = setup({
+        request,
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
 
-    await expect(refreshOAuthTokens(instance!)).rejects.toBe(invalidGrant)
-    expect(readStored(storageArea)).toBeNull()
-    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
-  })
+      await expect(refreshOAuthTokens(instance!)).rejects.toBe(refused)
+      expect(readStored(storageArea)).toBeNull()
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    },
+  )
+
+  // The 400s are what schengen's token endpoint sends; a 403 or 404 can come from a proxy in front of it
+  it.each([
+    [
+      'a missing parameter (invalid_request)',
+      400,
+      'Bad Request',
+      'Missing parameter: `refresh_token`',
+    ],
+    [
+      'a grant type it does not support (unsupported_grant_type)',
+      400,
+      'Bad Request',
+      'Unsupported grant type: `grant_type` is invalid',
+    ],
+    ['a 403', 403, 'Forbidden', 'Forbidden'],
+    ['a 404', 404, 'Not Found', 'Not Found'],
+  ])(
+    'keeps the session when the token endpoint answers with %s',
+    async (_, statusCode, error, message) => {
+      const body = {statusCode, error, message}
+      const failure = new ClientError({statusCode, headers: {}, body})
+      const request = vi.fn().mockRejectedValue(failure)
+      const {storageArea} = setup({
+        request,
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
+
+      await expect(refreshOAuthTokens(instance!)).rejects.toBe(failure)
+      expect(readStored(storageArea)).toMatchObject({accessToken: 'stored-access'})
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'stored-access'})
+
+      // the next renewal spends the same refresh token again
+      await expect(refreshOAuthTokens(instance!)).rejects.toBe(failure)
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(request.mock.calls[1]![0].body).toContain('refresh_token=stored-refresh')
+    },
+  )
 
   it('keeps the signed-in user through a refresh, so nothing waits for /users/me again', async () => {
     fakeCurrentUserFetch()
@@ -1048,7 +1112,11 @@ describe('refreshOAuthTokens', () => {
     })
 
     it('sends client requests anonymously after a refresh logs the user out', async () => {
-      const invalidGrant = new ClientError({statusCode: 400, headers: {}, body: {}})
+      const invalidGrant = new ClientError({
+        statusCode: 400,
+        headers: {},
+        body: {error: 'invalid_grant'},
+      })
       setup({
         request: vi.fn().mockRejectedValue(invalidGrant),
         storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
@@ -1084,6 +1152,87 @@ describe('scheduled refresh', () => {
 
     expect(request).toHaveBeenCalledTimes(1)
     expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'new-access'})
+  })
+
+  it('signs out at the next retry when the organization refuses the new session', async () => {
+    // schengen revokes the refresh token before populus refuses the new session, and that
+    // refusal's message doesn't start with "Invalid grant:", so only the retry shows it
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const expiresInAnHour = {
+      ...seededTokens,
+      expiresIn: 3600,
+      expiresAt: new Date(Date.now() + 3600_000),
+    }
+    const refused = (message: string) =>
+      new ClientError({
+        statusCode: 400,
+        headers: {},
+        body: {statusCode: 400, error: 'Bad Request', message},
+      })
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(refused('The requested resource is not available'))
+      .mockRejectedValue(refused('Invalid grant: refresh token is invalid'))
+    const {storageArea} = setup({
+      request,
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(expiresInAnHour)},
+    })
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'stored-access'})
+
+    await vi.advanceTimersByTimeAsync(3540_000)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'stored-access'})
+
+    // the first retry waits two seconds
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(readStored(storageArea)).toBeNull()
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+  })
+
+  it('signs out at the next retry when the organization refuses the new session at startup', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const refused = (message: string) =>
+      new ClientError({
+        statusCode: 400,
+        headers: {},
+        body: {statusCode: 400, error: 'Bad Request', message},
+      })
+    // still out when the scheduled refresh fires, as over a real network, so it joins this one
+    const firstAnswer = deferred<never>()
+    const request = vi
+      .fn()
+      .mockReturnValueOnce(firstAnswer.promise)
+      .mockRejectedValue(refused('Invalid grant: refresh token is invalid'))
+    const {storageArea} = setup({
+      request,
+      storageSeed: {
+        [OAUTH_TOKENS_KEY]: serializeTokens({...seededTokens, expiresAt: new Date(Date.now() - 1)}),
+      },
+    })
+    // reading the store starts it, which sends the startup refresh
+    getAuthState(instance!).getCurrent()
+
+    await vi.advanceTimersByTimeAsync(0)
+    firstAnswer.reject(refused('The requested resource is not available'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(readStored(storageArea)).toMatchObject({refreshToken: 'stored-refresh'})
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(readStored(storageArea)).toBeNull()
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
   })
 })
 
