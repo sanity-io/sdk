@@ -75,7 +75,8 @@ function stripOAuthParams(href: string): string {
 /**
  * Starts the OAuth authorization-code + PKCE flow: generates a `code_verifier`,
  * `code_challenge` and `state`, persists the verifier and state to
- * `sessionStorage`, then navigates the browser to the authorize endpoint.
+ * `sessionStorage`, then navigates the browser to the authorize endpoint. Right after a
+ * sign-out, it first waits up to 2 seconds for the sign-out's revoke requests to answer.
  *
  * @beta
  */
@@ -116,6 +117,16 @@ export const startOAuthAuthorization = bindActionGlobally(authStore, async ({sta
   // Kept until a sign-in completes, since the user may abandon this one and start again
   if (options.storageArea?.getItem(OAUTH_LOGIN_PROMPT_KEY)) {
     authorizeUrl.searchParams.set('prompt', 'login')
+  }
+
+  // Leaving the page cancels a sign-out's revoke requests, which would leave its tokens valid on
+  // the server. Capped, so a slow revoke only delays the sign-in.
+  const {pendingRevoke} = state.get()
+  if (pendingRevoke) {
+    await Promise.race([pendingRevoke, new Promise((resolve) => setTimeout(resolve, 2_000))])
+    // A sign-in started while this one waited has replaced the stored `state`, so leaving with
+    // this one's would fail the callback's state check
+    if (session && session.getItem(OAUTH_STATE_KEY) !== oauthState) return
   }
 
   logger.info('Starting OAuth authorization')
@@ -304,9 +315,10 @@ export const refreshOAuthTokens = bindActionGlobally(authStore, (context) =>
 )
 
 /**
- * Revokes the OAuth tokens then clears local storage and transitions to `LOGGED_OUT`.
- * Local state is cleared even if the revoke request fails. Without a `reason`, the next sign-in
- * shows the login form, as after {@link logout}.
+ * Clears the stored OAuth tokens, transitions to `LOGGED_OUT`, then revokes the access and
+ * refresh tokens in the background. It resolves without waiting for the revoke requests, and
+ * a failed revoke is only logged. Without a `reason`, the next sign-in shows the login form, as
+ * after {@link logout}.
  *
  * @beta
  */
@@ -319,27 +331,38 @@ export const revokeOAuthTokens = bindActionGlobally(
     if (!reason) askForLoginFormOnNextSignIn(options.storageArea, logger)
 
     const current = state.get().oauthTokens
-    const token = current?.refreshToken ?? current?.accessToken
 
-    try {
-      if (token) {
+    // Cleared before revoking, so other tabs sign out at once and a tab closed while the revoke
+    // is out leaves no tokens behind for the next person using the browser.
+    options.storageArea?.removeItem(options.storageKey)
+    state.set('oauthRevoked', {
+      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+      oauthTokens: undefined,
+    })
+    if (!current) return
+
+    const tokens = [current.accessToken, current.refreshToken].filter(
+      (token) => token !== undefined,
+    )
+    // Not awaited: a slow revoke must not keep the user signed in. The next sign-in waits for it
+    // instead, since leaving the page cancels it. The client is made inside each request so a
+    // throwing `clientFactory` only fails the revoke, not the sign-out.
+    const pendingRevoke = Promise.allSettled(
+      tokens.map(async (token) => {
         const client = createOAuthClient(
           options,
           resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
         )
         await postRevokeRequest(client, token, options.oauth.clientId)
-        logger.info('OAuth tokens revoked')
+      }),
+    ).then((results) => {
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          logger.warn('OAuth revoke request failed', {error: result.reason})
+        }
       }
-    } catch (error) {
-      // Revocation is best-effort — local state is cleared regardless.
-      logger.warn('OAuth revoke request failed — clearing local state anyway', {error})
-    } finally {
-      options.storageArea?.removeItem(options.storageKey)
-      state.set('oauthRevoked', {
-        authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
-        oauthTokens: undefined,
-      })
-    }
+    })
+    state.set('oauthRevokeStarted', {pendingRevoke})
   },
 )
 

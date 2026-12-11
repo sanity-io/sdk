@@ -195,7 +195,7 @@ describe('logout', () => {
     expect(removeItem).toHaveBeenCalledWith('__sanity_auth_token')
   })
 
-  it('revokes OAuth tokens instead of calling /auth/logout in OAuth mode', async () => {
+  function setupOAuth(mockRequest: ReturnType<typeof vi.fn>) {
     const oauthTokens: OAuthTokens = {
       accessToken: 'oauth-access',
       tokenType: 'bearer',
@@ -210,7 +210,6 @@ describe('logout', () => {
       removeItem: (k: string) => void map.delete(k),
     } as Storage
 
-    const mockRequest = vi.fn().mockResolvedValue(undefined)
     const clientFactory = vi.fn().mockReturnValue({request: mockRequest})
 
     instance = createSanityInstance({
@@ -229,19 +228,39 @@ describe('logout', () => {
 
     // Boots logged in with the persisted OAuth tokens exposed on the store.
     expect(getOAuthTokensState(instance).getCurrent()).toMatchObject({accessToken: 'oauth-access'})
+    return {map}
+  }
 
-    const first = logout(instance)
-    // Session is marked as destroying so a concurrent call is a no-op
-    expect(getAuthState(instance).getCurrent()).toMatchObject({isDestroyingSession: true})
-    await logout(instance)
+  it('revokes OAuth tokens instead of calling /auth/logout in OAuth mode', async () => {
+    const mockRequest = vi.fn().mockResolvedValue(undefined)
+    const {map} = setupOAuth(mockRequest)
+
+    // A second logout while the first is running sends nothing more
+    const first = logout(instance!)
+    await logout(instance!)
     await first
 
-    expect(mockRequest).toHaveBeenCalledTimes(1)
-    expect(mockRequest).toHaveBeenCalledWith(
-      expect.objectContaining({url: '/auth/oauth/revoke', tag: 'oauth.revoke'}),
-    )
-    expect(getOAuthTokensState(instance).getCurrent()).toBeNull()
-    expect(getAuthState(instance).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    expect(mockRequest).toHaveBeenCalledTimes(2)
+    for (const [call] of mockRequest.mock.calls) {
+      expect(call).toMatchObject({url: '/auth/oauth/revoke', tag: 'oauth.revoke'})
+    }
+    expect(getOAuthTokensState(instance!).getCurrent()).toBeNull()
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    expect(map.get(OAUTH_TOKENS_KEY)).toBeUndefined()
+  })
+
+  it('signs out in OAuth mode without waiting for the revoke request', async () => {
+    const mockRequest = vi.fn(() => new Promise<never>(() => {}))
+    const {map} = setupOAuth(mockRequest)
+
+    await logout(instance!)
+
+    expect(mockRequest).toHaveBeenCalled()
+    expect(getAuthState(instance!).getCurrent()).toEqual({
+      type: AuthStateType.LOGGED_OUT,
+      isDestroyingSession: false,
+    })
+    expect(getOAuthTokensState(instance!).getCurrent()).toBeNull()
     expect(map.get(OAUTH_TOKENS_KEY)).toBeUndefined()
   })
 

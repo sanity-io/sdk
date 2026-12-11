@@ -211,6 +211,20 @@ describe('startOAuthAuthorization', () => {
     expect(url.searchParams.getAll('resource')).toEqual(['urn:io.sanity:organization:org123'])
   })
 
+  it('leaves straight away when no sign-out is still revoking its tokens', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const assign = vi.fn()
+    vi.stubGlobal('window', {location: {assign}})
+    setup()
+
+    await startOAuthAuthorization(instance!)
+
+    expect(assign).toHaveBeenCalledTimes(1)
+  })
+
   it('stashes the current location to return to, keeping app params intact', async () => {
     const href = 'https://app.example.com/documents/abc?state=draft&code=x#h'
     vi.stubGlobal('window', {location: {assign: vi.fn(), href}})
@@ -439,6 +453,67 @@ describe('startOAuthAuthorization', () => {
       await endSessionOnItsOwn(request)
 
       expect(await nextSignInPrompt()).toBeNull()
+    })
+  })
+
+  describe('right after a sign-out, whose revoke requests leaving the page would cancel', () => {
+    async function signOut(revokeResponse: Promise<void>) {
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      const assign = vi.fn()
+      vi.stubGlobal('window', {location: {assign}})
+      const {session} = setup({
+        request: vi.fn().mockReturnValue(revokeResponse),
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
+      await logout(instance!)
+      return {assign, session}
+    }
+
+    it('waits for them to answer before leaving', async () => {
+      const revokeResponse = deferred<void>()
+      const {assign, session} = await signOut(revokeResponse.promise)
+
+      const authorizing = startOAuthAuthorization(instance!)
+      // Stored once the code challenge is ready, just before the page would leave
+      await vi.waitFor(() => expect(session.getItem(OAUTH_STATE_KEY)).toBeTruthy())
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(assign).not.toHaveBeenCalled()
+
+      revokeResponse.resolve()
+      await authorizing
+      expect(assign).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves after 2 seconds when they have not answered', async () => {
+      const {assign, session} = await signOut(new Promise<never>(() => {}))
+
+      const authorizing = startOAuthAuthorization(instance!)
+      await vi.waitFor(() => expect(session.getItem(OAUTH_STATE_KEY)).toBeTruthy())
+      await vi.advanceTimersByTimeAsync(2_000)
+      await authorizing
+
+      expect(assign).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves only for the latest sign-in when one is started twice', async () => {
+      const {assign, session} = await signOut(new Promise<never>(() => {}))
+
+      const first = startOAuthAuthorization(instance!)
+      await vi.waitFor(() => expect(session.getItem(OAUTH_STATE_KEY)).toBeTruthy())
+      const firstState = session.getItem(OAUTH_STATE_KEY)
+      const second = startOAuthAuthorization(instance!)
+      await vi.waitFor(() => expect(session.getItem(OAUTH_STATE_KEY)).not.toBe(firstState))
+      await vi.advanceTimersByTimeAsync(2_000)
+      await Promise.all([first, second])
+
+      // An earlier sign-in's `state` would no longer match the one stored for the callback
+      expect(assign).toHaveBeenCalledTimes(1)
+      expect(new URL(assign.mock.calls[0][0]).searchParams.get('state')).toBe(
+        session.getItem(OAUTH_STATE_KEY),
+      )
     })
   })
 })
@@ -1148,7 +1223,7 @@ describe('refreshOAuthTokens', () => {
       const loggingOut = logout(instance!)
       await respond()
 
-      expect(readStored(storageArea)).toMatchObject({accessToken: 'stored-access'})
+      expect(readStored(storageArea)).toBeNull()
       expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
       revokeResponse.resolve()
       await loggingOut
@@ -1553,22 +1628,52 @@ describe('scheduled refresh', () => {
 })
 
 describe('revokeOAuthTokens', () => {
-  it('revokes with token and client_id, then clears local state', async () => {
+  const revokedTokens = (request: ReturnType<typeof vi.fn>) =>
+    request.mock.calls
+      .filter(([req]) => req.url === '/auth/oauth/revoke')
+      .map(([req]) => parseBody(req.body).get('token'))
+
+  it('revokes the access token and the refresh token with the client_id, then clears local state', async () => {
     const {request, storageArea} = setup({
       storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
     })
 
     await revokeOAuthTokens(instance!)
 
-    expect(request).toHaveBeenCalledTimes(1)
-    const call = request.mock.calls[0][0]
-    expect(call).toMatchObject({method: 'POST', url: '/auth/oauth/revoke', tag: 'oauth.revoke'})
-    const body = parseBody(call.body)
-    expect(body.get('token')).toBe('stored-refresh')
-    expect(body.get('client_id')).toBe('client-abc')
+    expect(revokedTokens(request).sort()).toEqual(['stored-access', 'stored-refresh'])
+    for (const [call] of request.mock.calls) {
+      expect(call).toMatchObject({method: 'POST', url: '/auth/oauth/revoke', tag: 'oauth.revoke'})
+      expect(parseBody(call.body).get('client_id')).toBe('client-abc')
+    }
 
     expect(readStored(storageArea)).toBeNull()
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+  })
+
+  it('revokes the access token when there is no refresh token', async () => {
+    const {refreshToken: _refreshToken, ...accessOnly} = seededTokens
+    const {request} = setup({storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(accessOnly)}})
+
+    await revokeOAuthTokens(instance!)
+
+    expect(revokedTokens(request)).toEqual(['stored-access'])
+  })
+
+  it('clears the stored tokens and logs out without waiting for the revoke request', async () => {
+    const {request, storageArea} = setup({
+      request: vi.fn(() => new Promise<never>(() => {})),
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+
+    await revokeOAuthTokens(instance!)
+
+    expect(request).toHaveBeenCalled()
+    expect(readStored(storageArea)).toBeNull()
+    expect(getAuthState(instance!).getCurrent()).toEqual({
+      type: AuthStateType.LOGGED_OUT,
+      isDestroyingSession: false,
+    })
+    expect(getOAuthTokensState(instance!).getCurrent()).toBeNull()
   })
 
   it('clears local state even when the revoke request fails', async () => {
@@ -1576,6 +1681,19 @@ describe('revokeOAuthTokens', () => {
     const {storageArea} = setup({
       request,
       storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+
+    await expect(revokeOAuthTokens(instance!)).resolves.toBeUndefined()
+    expect(readStored(storageArea)).toBeNull()
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+  })
+
+  it('clears local state even when the client factory throws', async () => {
+    const {clientFactory, storageArea} = setup({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+    clientFactory.mockImplementation(() => {
+      throw new Error('bad client config')
     })
 
     await expect(revokeOAuthTokens(instance!)).resolves.toBeUndefined()
