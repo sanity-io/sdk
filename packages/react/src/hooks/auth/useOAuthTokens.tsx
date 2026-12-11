@@ -36,11 +36,12 @@ export interface UseOAuthTokensResult {
    * core clears the stored tokens, logs the user out, and this resolves `null`.
    * Also resolves `null` when the session ended or was replaced while the
    * refresh was in flight (a logout, or a sign-in in another tab), so check
-   * `tokens` to see whether the user is still signed in. Rejects on transient
-   * failures (network, 5xx, 408, 429), leaving tokens unchanged so the call can
-   * be retried. Also rejects when the server rejects the refresh token itself
-   * (other 4xx); core clears the tokens and logs out first, so check `tokens`
-   * before retrying.
+   * `tokens` to see whether the user is still signed in. Rejects when the
+   * server says the session can't be renewed (`invalid_grant`,
+   * `invalid_client`, `unauthorized_client`) or answers a 4xx once the access
+   * token has expired; core clears the tokens and logs out first, so check
+   * `tokens` before retrying. Rejects on any other failure too, leaving tokens
+   * unchanged so the call can be retried.
    */
   refresh: () => Promise<Omit<OAuthTokens, 'refreshToken'> | null>
   /** Revoke the tokens at the OAuth server, clear them locally, and log out. */

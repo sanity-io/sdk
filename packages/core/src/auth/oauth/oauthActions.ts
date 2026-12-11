@@ -212,10 +212,11 @@ export const handleOAuthCallback = bindActionGlobally(
  * Refreshes the OAuth tokens using the `refresh_token` grant. Concurrent
  * callers share a single in-flight request, and tabs on the same origin take
  * turns through a Web Lock: a tab that waited adopts the tokens the other tab
- * stored instead of spending a refresh token that has been rotated. An
- * unrecoverable failure (a 4xx rejecting the refresh token) clears the tokens
- * and transitions to `LOGGED_OUT`; transient failures (network, 5xx, rate
- * limits) leave the session intact and rethrow so the caller can retry. A
+ * stored instead of spending a refresh token that has been rotated. A failure
+ * that means the session can't be renewed (`invalid_grant`, `invalid_client`,
+ * `unauthorized_client`), or a 4xx once the access token has expired, clears
+ * the tokens and transitions to `LOGGED_OUT`; any other failure leaves the
+ * session intact and rethrows so the caller can retry. A
  * refresh that lands after the session ended (a logout, or a sign-in in another
  * tab) revokes the tokens it received and resolves `null`. The resolved tokens
  * omit the refresh token, which core retains internally for subsequent

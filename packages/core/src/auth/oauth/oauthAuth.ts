@@ -225,6 +225,7 @@ export function initializeOauthAuth(context: StoreContext<AuthStoreState>): {
     // Unrecoverable failures already end in LOGGED_OUT; a transient one is
     // surfaced rather than leaving the app stuck in LOGGING_IN.
     runOAuthTokenRefresh(context).catch((error) => {
+      if (context.state.get().authState.type === AuthStateType.LOGGED_OUT) return
       context.state.set('oauthStartupRefreshError', {
         authState: {type: AuthStateType.ERROR, error: toAuthError(error)},
       })
