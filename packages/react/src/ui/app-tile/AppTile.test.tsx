@@ -1,0 +1,90 @@
+import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
+import {type ComponentProps} from 'react'
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
+
+import {render, screen, viewApplication} from '../../../test/test-utils'
+import {getDashboardRootContext, type ViewRootProps} from '../../dashboard/module'
+import {AppTile} from './AppTile'
+
+const MESSAGE_BUS_KEY = Symbol.for('sanity.os.bus')
+const RootContext = getDashboardRootContext()
+const signal = new AbortController().signal
+const VIEW_FIXTURE = {
+  application: viewApplication,
+  id: 'notes-inbox',
+  entry: 'https://notes--apps--organization-1.sanity.run',
+  moduleId: 'views/inbox',
+  name: 'inbox',
+  title: 'Inbox',
+  version: '2',
+  surface: 'tile',
+} satisfies Omit<ViewRootProps<'tile'>['view'], 'metadata'>
+
+function tileRoot({
+  size = 'large',
+  title = 'Inbox',
+}: {
+  size?: ViewRootProps<'tile'>['view']['metadata']['size']
+  title?: string
+} = {}): ComponentProps<typeof RootContext.Provider>['value'] {
+  return {
+    signal,
+    viewType: 'tile',
+    props: {view: {...VIEW_FIXTURE, title, metadata: {size}}},
+  }
+}
+
+describe('AppTile', () => {
+  beforeEach(() => {
+    vi.stubGlobal('__SANITY_APP_ID__', 'notes')
+    installMessageBus({appId: 'dashboard'})
+  })
+
+  afterEach(() => {
+    resetMessageBus()
+    delete (globalThis as {[MESSAGE_BUS_KEY]?: unknown})[MESSAGE_BUS_KEY]
+    vi.unstubAllGlobals()
+  })
+
+  it("shows the view's title as a level 3 heading", () => {
+    render(
+      <RootContext.Provider value={tileRoot({title: 'Recent apps'})}>
+        <AppTile>
+          <AppTile.Header />
+          <AppTile.Body>Drop Desk</AppTile.Body>
+        </AppTile>
+      </RootContext.Provider>,
+    )
+
+    expect(screen.getByRole('heading', {level: 3, name: 'Recent apps'})).toBeInTheDocument()
+    expect(screen.getByText('Drop Desk')).toBeInTheDocument()
+  })
+
+  it("sets data-size to the tile's size", () => {
+    render(
+      <RootContext.Provider value={tileRoot({size: 'small'})}>
+        <AppTile data-testid="tile" />
+      </RootContext.Provider>,
+    )
+
+    expect(screen.getByTestId('tile')).toHaveAttribute('data-size', 'small')
+  })
+
+  it('throws when AppTile renders in a panel view', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => consoleError.mockRestore())
+    const panelRoot = {
+      signal,
+      viewType: 'panel',
+      props: {onClose: () => {}, view: {...VIEW_FIXTURE, metadata: null, surface: 'panel'}},
+    } as const
+
+    expect(() =>
+      render(
+        <RootContext.Provider value={panelRoot}>
+          <AppTile />
+        </RootContext.Provider>,
+      ),
+    ).toThrow('useTile must be called inside a tile view, not a panel view')
+  })
+})

@@ -1,4 +1,4 @@
-import {ClientError} from '@sanity/client'
+import {ClientError, type RequestHandler} from '@sanity/client'
 import {type CurrentUser} from '@sanity/types'
 import {
   catchError,
@@ -47,7 +47,7 @@ import {type AuthStoreState} from './authStore'
  */
 export const subscribeToStateAndFetchCurrentUser = (
   {state, instance}: StoreContext<AuthStoreState>,
-  fetchOptions?: {useProjectHostname?: boolean},
+  fetchOptions?: {useProjectHostname?: boolean; requestHandler?: RequestHandler},
 ): Subscription => {
   const logger = getAuthLogger(instance)
 
@@ -87,6 +87,7 @@ export const subscribeToStateAndFetchCurrentUser = (
           ...(authMethod === 'cookie' ? {withCredentials: true} : {}),
           ...(useProjectHostname && projectId ? {projectId} : {}),
           ...(apiHost && {apiHost}),
+          ...(fetchOptions?.requestHandler && {requestHandler: fetchOptions.requestHandler}),
         })
       }),
       switchMap((client) => {

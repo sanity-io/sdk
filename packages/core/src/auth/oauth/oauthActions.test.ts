@@ -6,7 +6,12 @@ import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'v
 import {createSanityInstance, type SanityInstance} from '../../store/createSanityInstance'
 import {AuthError} from '../authError'
 import {AuthStateType} from '../authStateType'
-import {getAuthState, getClientAuthState, getCurrentUserState} from '../authStore'
+import {
+  getAuthState,
+  getClientAuthState,
+  getCurrentUserState,
+  getOAuthRequestHandler,
+} from '../authStore'
 import {logout} from '../logout'
 import {subscribeToStateAndFetchCurrentUser} from '../subscribeToStateAndFetchCurrentUser'
 import {
@@ -268,7 +273,11 @@ describe('handleOAuthCallback', () => {
     expect(body.get('client_id')).toBe('client-abc')
     expect(body.get('resource')).toBe('urn:io.sanity:organization:org123')
 
-    expect(readStored(storageArea)).toMatchObject({accessToken: 'new-access'})
+    // Other tabs tell this session from a later sign-in by when it started
+    expect(readStored(storageArea)).toMatchObject({
+      accessToken: 'new-access',
+      signedInAt: expect.any(Number),
+    })
     expect(session.getItem(OAUTH_VERIFIER_KEY)).toBeNull()
     expect(session.getItem(OAUTH_STATE_KEY)).toBeNull()
 
@@ -652,22 +661,86 @@ describe('refreshOAuthTokens', () => {
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
   })
 
-  it('clears tokens and logs out on an unrecoverable (4xx) refresh failure', async () => {
-    const invalidGrant = new ClientError({
-      statusCode: 400,
-      headers: {},
-      body: {error: 'invalid_grant'},
-    })
-    const request = vi.fn().mockRejectedValue(invalidGrant)
-    const {storageArea} = setup({
-      request,
-      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
-    })
+  // Today the token endpoint sends its generic error shape, with the code only at the start of `message`
+  it.each([
+    ['a refused refresh token in the RFC 6749 body', 400, {error: 'invalid_grant'}],
+    // RFC 6749 lets a token endpoint answer invalid_client with a 401
+    ['a deleted client in the RFC 6749 body', 401, {error: 'invalid_client'}],
+    ['a client that may no longer renew in the RFC 6749 body', 400, {error: 'unauthorized_client'}],
+    [
+      'a refused refresh token (invalid_grant)',
+      400,
+      {statusCode: 400, error: 'Bad Request', message: 'Invalid grant: refresh token is invalid'},
+    ],
+    [
+      // deleting a client destroys its sessions and refresh tokens
+      'a deleted client (invalid_client)',
+      400,
+      {statusCode: 400, error: 'Bad Request', message: 'Invalid client: client is invalid'},
+    ],
+    [
+      // an admin removed the refresh_token grant to stop renewals
+      'a client that may no longer renew (unauthorized_client)',
+      400,
+      {
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Unauthorized client: `grant_type` is invalid',
+      },
+    ],
+  ])(
+    'clears tokens and logs out when the token endpoint answers with %s',
+    async (_, statusCode, body) => {
+      const refused = new ClientError({statusCode, headers: {}, body})
+      const request = vi.fn().mockRejectedValue(refused)
+      const {storageArea} = setup({
+        request,
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
 
-    await expect(refreshOAuthTokens(instance!)).rejects.toBe(invalidGrant)
-    expect(readStored(storageArea)).toBeNull()
-    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
-  })
+      await expect(refreshOAuthTokens(instance!)).rejects.toBe(refused)
+      expect(readStored(storageArea)).toBeNull()
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    },
+  )
+
+  // The 400s are what the token endpoint sends; a 403 or 404 can come from a proxy in front of it
+  it.each([
+    [
+      'a missing parameter (invalid_request)',
+      400,
+      'Bad Request',
+      'Missing parameter: `refresh_token`',
+    ],
+    [
+      'a grant type it does not support (unsupported_grant_type)',
+      400,
+      'Bad Request',
+      'Unsupported grant type: `grant_type` is invalid',
+    ],
+    ['a 403', 403, 'Forbidden', 'Forbidden'],
+    ['a 404', 404, 'Not Found', 'Not Found'],
+  ])(
+    'keeps the session when the token endpoint answers with %s',
+    async (_, statusCode, error, message) => {
+      const body = {statusCode, error, message}
+      const failure = new ClientError({statusCode, headers: {}, body})
+      const request = vi.fn().mockRejectedValue(failure)
+      const {storageArea} = setup({
+        request,
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
+
+      await expect(refreshOAuthTokens(instance!)).rejects.toBe(failure)
+      expect(readStored(storageArea)).toMatchObject({accessToken: 'stored-access'})
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'stored-access'})
+
+      // the next renewal spends the same refresh token again
+      await expect(refreshOAuthTokens(instance!)).rejects.toBe(failure)
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(request.mock.calls[1]![0].body).toContain('refresh_token=stored-refresh')
+    },
+  )
 
   it('keeps the signed-in user through a refresh, so nothing waits for /users/me again', async () => {
     fakeCurrentUserFetch()
@@ -1048,7 +1121,11 @@ describe('refreshOAuthTokens', () => {
     })
 
     it('sends client requests anonymously after a refresh logs the user out', async () => {
-      const invalidGrant = new ClientError({statusCode: 400, headers: {}, body: {}})
+      const invalidGrant = new ClientError({
+        statusCode: 400,
+        headers: {},
+        body: {error: 'invalid_grant'},
+      })
       setup({
         request: vi.fn().mockRejectedValue(invalidGrant),
         storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
@@ -1084,6 +1161,108 @@ describe('scheduled refresh', () => {
 
     expect(request).toHaveBeenCalledTimes(1)
     expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'new-access'})
+  })
+
+  it('signs out at the next retry when the organization refuses the new session', async () => {
+    // the token endpoint revokes the refresh token before the organization refuses the new
+    // session, and that refusal's message doesn't start with "Invalid grant:", so only the retry
+    // shows it
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const expiresInAnHour = {
+      ...seededTokens,
+      expiresIn: 3600,
+      expiresAt: new Date(Date.now() + 3600_000),
+    }
+    const refused = (message: string) =>
+      new ClientError({
+        statusCode: 400,
+        headers: {},
+        body: {statusCode: 400, error: 'Bad Request', message},
+      })
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(refused('The requested resource is not available'))
+      .mockRejectedValue(refused('Invalid grant: refresh token is invalid'))
+    const {storageArea} = setup({
+      request,
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(expiresInAnHour)},
+    })
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'stored-access'})
+
+    await vi.advanceTimersByTimeAsync(3540_000)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'stored-access'})
+
+    // the first retry waits two seconds
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(readStored(storageArea)).toBeNull()
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+  })
+
+  it('signs out once the access token expires while renewals keep failing with a 4xx', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const expiresInAnHour = {
+      ...seededTokens,
+      expiresIn: 3600,
+      expiresAt: new Date(Date.now() + 3600_000),
+    }
+    const request = vi.fn().mockRejectedValue(
+      new ClientError({
+        statusCode: 403,
+        headers: {},
+        body: {statusCode: 403, error: 'Forbidden', message: 'Forbidden'},
+      }),
+    )
+    const {storageArea} = setup({
+      request,
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(expiresInAnHour)},
+    })
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'stored-access'})
+
+    // the renewal a minute before expiry, then retries 2, 6, 14 and 30 seconds after it
+    await vi.advanceTimersByTimeAsync(3540_000 + 61_999)
+    expect(request).toHaveBeenCalledTimes(5)
+    expect(readStored(storageArea)).toMatchObject({accessToken: 'stored-access'})
+
+    // the retry 62 seconds after it comes after expiry
+    await vi.advanceTimersByTimeAsync(1)
+    expect(request).toHaveBeenCalledTimes(6)
+    expect(readStored(storageArea)).toBeNull()
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+  })
+
+  it('signs out at startup when renewing the expired access token fails with a 4xx', async () => {
+    const {storageArea} = setup({
+      request: vi.fn().mockRejectedValue(
+        new ClientError({
+          statusCode: 404,
+          headers: {},
+          body: {statusCode: 404, error: 'Not Found', message: 'Not Found'},
+        }),
+      ),
+      storageSeed: {
+        [OAUTH_TOKENS_KEY]: serializeTokens({...seededTokens, expiresAt: new Date(Date.now() - 1)}),
+      },
+    })
+
+    // reading the store starts it, which sends the startup refresh
+    getAuthState(instance!).getCurrent()
+
+    await vi.waitFor(() =>
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT}),
+    )
+    expect(readStored(storageArea)).toBeNull()
   })
 })
 
@@ -1148,5 +1327,178 @@ describe('getOAuthTokensState', () => {
   it('returns null when there are no OAuth tokens', () => {
     setup()
     expect(getOAuthTokensState(instance!).getCurrent()).toBeNull()
+  })
+})
+
+describe('getOAuthRequestHandler', () => {
+  // Issued half an hour ago, so a rejection of it is refreshed
+  const storedTokens = {...seededTokens, expiresAt: new Date(Date.now() + 30 * 60_000)}
+  const signedInTokens = {...storedTokens, signedInAt: Date.now() - 60 * 60_000}
+  const rejectedAs = (errorCode: string) =>
+    new ClientError({
+      statusCode: 401,
+      headers: {},
+      body: {statusCode: 401, error: 'Unauthorized', message: 'Session not found', errorCode},
+    })
+  const invalidSession = rejectedAs('SIO-401-ANF')
+  const requestWith = (token: string) => ({
+    url: '/data/query/d',
+    headers: {Authorization: `Bearer ${token}`},
+  })
+
+  function setupHandler(tokens: OAuthTokens = signedInTokens) {
+    const {request} = setup({storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(tokens)}})
+    return {request, handler: getOAuthRequestHandler(instance!)}
+  }
+
+  it.each([
+    {rejected: 'a token with no session', tokens: signedInTokens, rejection: invalidSession},
+    {rejected: 'an expired session', tokens: signedInTokens, rejection: rejectedAs('SIO-401-AEX')},
+    {
+      rejected: 'a token stored before sign-in times were recorded',
+      tokens: storedTokens,
+      rejection: invalidSession,
+    },
+  ])(
+    'refreshes $rejected and sends the request again with the new token',
+    async ({tokens, rejection}) => {
+      const {request, handler} = setupHandler(tokens)
+      const next = vi.fn().mockRejectedValueOnce(rejection).mockResolvedValueOnce({ok: true})
+
+      await expect(handler(requestWith('stored-access'), next)).resolves.toEqual({ok: true})
+
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(next).toHaveBeenLastCalledWith(
+        expect.objectContaining({headers: {authorization: 'Bearer new-access'}}),
+      )
+    },
+  )
+
+  it("passes on a rejection the refreshed token gets too, and doesn't refresh it again", async () => {
+    const {request, handler} = setupHandler()
+    const next = vi.fn().mockRejectedValue(invalidSession)
+
+    await expect(handler(requestWith('stored-access'), next)).rejects.toBe(invalidSession)
+    await expect(handler(requestWith('new-access'), next)).rejects.toBe(invalidSession)
+
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't refresh a token issued less than a minute ago, such as one another tab just refreshed", async () => {
+    const {request, handler} = setupHandler({
+      ...signedInTokens,
+      expiresAt: new Date(Date.now() + signedInTokens.expiresIn * 1000),
+    })
+    const next = vi.fn().mockRejectedValue(invalidSession)
+
+    await expect(handler(requestWith('stored-access'), next)).rejects.toBe(invalidSession)
+
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('sends a request rejected after a refresh again with the new token, without refreshing again', async () => {
+    const {request, handler} = setupHandler()
+    const rejected = deferred<unknown>()
+    const next = vi.fn().mockReturnValueOnce(rejected.promise).mockResolvedValueOnce({ok: true})
+
+    const response = handler(requestWith('stored-access'), next)
+    await refreshOAuthTokens(instance!)
+    rejected.reject(invalidSession)
+
+    await expect(response).resolves.toEqual({ok: true})
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(next).toHaveBeenLastCalledWith(
+      expect.objectContaining({headers: {authorization: 'Bearer new-access'}}),
+    )
+  })
+
+  it("doesn't send a request again as whoever signed in while it was out", async () => {
+    const {request} = setup({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens)},
+      sessionSeed: {[OAUTH_STATE_KEY]: 'state-xyz', [OAUTH_VERIFIER_KEY]: 'verifier-1'},
+    })
+    const handler = getOAuthRequestHandler(instance!)
+    const rejected = deferred<unknown>()
+    const next = vi.fn().mockReturnValueOnce(rejected.promise)
+
+    const response = handler(requestWith('stored-access'), next)
+    await handleOAuthCallback(
+      instance!,
+      'https://app.example.com/callback?code=auth-code&state=state-xyz',
+    )
+    rejected.reject(invalidSession)
+
+    await expect(response).rejects.toThrow('sent in an OAuth session that has since ended')
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls.map(([call]) => parseBody(call.body).get('grant_type'))).toEqual([
+      'authorization_code',
+    ])
+  })
+
+  it("doesn't send a request again with a newer sign-in that the refresh takes over from another tab", async () => {
+    const {request, storageArea} = setup({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens)},
+    })
+    const handler = getOAuthRequestHandler(instance!)
+    const next = vi.fn().mockImplementationOnce(() => {
+      // Another tab signs someone else in, which fires no storage event in this one before the refresh
+      storageArea.setItem(
+        OAUTH_TOKENS_KEY,
+        serializeTokens({
+          ...signedInTokens,
+          accessToken: 'other-user-access',
+          signedInAt: signedInTokens.signedInAt + 1,
+        }),
+      )
+      return Promise.reject(invalidSession)
+    })
+
+    await expect(handler(requestWith('stored-access'), next)).rejects.toThrow(
+      'sent in an OAuth session that has since ended',
+    )
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it("doesn't send a request again with another token when neither says when the user signed in", async () => {
+    // A tab on an older SDK can sign someone else in without recording when
+    const {handler} = setupHandler(storedTokens)
+    const rejected = deferred<unknown>()
+    const next = vi.fn().mockReturnValueOnce(rejected.promise)
+
+    const response = handler(requestWith('stored-access'), next)
+    await refreshOAuthTokens(instance!)
+    rejected.reject(invalidSession)
+
+    await expect(response).rejects.toThrow('sent in an OAuth session that has since ended')
+    expect(next).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    {carried: "the caller's own token", request: requestWith('callers-own-token')},
+    {carried: 'no token', request: {url: '/data/query/d'}},
+  ])('passes on the rejection of a request that carried $carried', async ({request: sent}) => {
+    const {request, handler} = setupHandler()
+    const next = vi.fn().mockRejectedValue(invalidSession)
+
+    await expect(handler(sent, next)).rejects.toBe(invalidSession)
+
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it("passes on a 401 that says the user isn't a project member", async () => {
+    const {request, handler} = setupHandler()
+    const notAMember = new ClientError({
+      statusCode: 401,
+      headers: {},
+      body: {error: {type: 'projectUserNotFoundError', projectID: 'p'}},
+    })
+    const next = vi.fn().mockRejectedValue(notAMember)
+
+    await expect(handler(requestWith('stored-access'), next)).rejects.toBe(notAMember)
+
+    expect(request).not.toHaveBeenCalled()
   })
 })

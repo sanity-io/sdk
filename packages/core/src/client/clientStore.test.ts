@@ -2,7 +2,12 @@ import {createClient, type SanityClient} from '@sanity/client'
 import {BehaviorSubject, Subject} from 'rxjs'
 import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
-import {getAuthMethodState, getClientAuthState, getTokenState} from '../auth/authStore'
+import {
+  getAuthMethodState,
+  getClientAuthState,
+  getOAuthRequestHandler,
+  getTokenState,
+} from '../auth/authStore'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {getClient, getClientState} from './clientStore'
 
@@ -400,6 +405,25 @@ describe('clientStore', () => {
       const [config] = vi.mocked(createClient).mock.calls[0]
       expect(config.auth).toBe(auth$)
       expect(config).not.toHaveProperty('token')
+    })
+
+    it('sends requests through the OAuth request handler', () => {
+      const requestHandler = vi.fn()
+      vi.mocked(getOAuthRequestHandler).mockReturnValue(requestHandler)
+
+      getClient(oauthInstance, {apiVersion: '2024-11-12'})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(config.requestHandler).toBe(requestHandler)
+    })
+
+    it("leaves out the OAuth request handler for a client with the caller's own token", () => {
+      vi.mocked(getOAuthRequestHandler).mockReturnValue(vi.fn())
+
+      getClient(oauthInstance, {apiVersion: '2024-11-12', token: 'callers-own-token'})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(config).not.toHaveProperty('requestHandler')
     })
 
     it('keeps the same client when the token changes', () => {

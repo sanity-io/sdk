@@ -1,11 +1,11 @@
-import {ClientError} from '@sanity/client'
+import {ClientError, type RequestHandler} from '@sanity/client'
 
 import {type StoreContext} from '../../store/defineStore'
 import {resolveRequestTagPrefix} from '../../utils/requestTagPrefix'
 import {getAuthLogger} from '../authLogger'
 import {AuthStateType} from '../authStateType'
 import {type AuthStoreState} from '../authStore'
-import {createLoggedInAuthState, toCredential} from '../utils'
+import {createLoggedInAuthState, getClientErrorApiBody, toCredential} from '../utils'
 import {
   appendResourceIndicator,
   type ConfiguredOAuthOptions,
@@ -20,13 +20,27 @@ import {
 import {type OAuthTokens} from './types'
 
 /**
- * A refresh failure is unrecoverable only when the token endpoint rejects the
- * refresh token itself (a 4xx). Rate-limit (429) and request-timeout (408)
- * responses, 5xx errors and network failures are transient, so the session is
- * kept intact for the caller to retry rather than forcing a logout.
+ * The token endpoint's answers that mean the session can't be renewed: the
+ * refresh token was refused, the client was deleted (which destroys its
+ * sessions and refresh tokens), or an admin removed its `refresh_token` grant.
+ * Anything else, such as a malformed request, a proxy's 403 or 404, a 5xx or a
+ * network failure, leaves the refresh token usable, so the session is kept for
+ * the caller to retry while the access token still works.
  */
-function isUnrecoverableRefreshError(error: unknown): boolean {
-  return error instanceof ClientError && error.statusCode !== 408 && error.statusCode !== 429
+const SESSION_ENDING_ERRORS = ['invalid_grant', 'invalid_client', 'unauthorized_client']
+// The API sends its generic error shape for now, with the code only at the start of `message`
+const SESSION_ENDING_MESSAGE = /^(Invalid grant|Invalid client|Unauthorized client):/
+
+function isUnrecoverableRefreshError(error: unknown, accessTokenExpired: boolean): boolean {
+  if (!(error instanceof ClientError)) return false
+  // Requests with an expired access token wait for a new one, so a 4xx that may never clear ends the session
+  if (accessTokenExpired && error.statusCode !== 408 && error.statusCode !== 429) return true
+  const body = getClientErrorApiBody(error)
+  const code: unknown = body?.error
+  return (
+    (typeof code === 'string' && SESSION_ENDING_ERRORS.includes(code)) ||
+    SESSION_ENDING_MESSAGE.test(body?.message ?? '')
+  )
 }
 
 // Single-flight refresh shared across concurrent callers. Safe as a module
@@ -39,10 +53,11 @@ let refreshInFlight: Promise<Omit<OAuthTokens, 'refreshToken'> | null> | null = 
  * Refreshes the OAuth tokens using the `refresh_token` grant. Concurrent
  * callers share a single in-flight request, and tabs on the same origin take
  * turns through a Web Lock: a tab that waited adopts the tokens the other tab
- * stored instead of spending a refresh token that has been rotated. An
- * unrecoverable failure (a 4xx rejecting the refresh token) clears the tokens
- * and transitions to `LOGGED_OUT`; transient failures (network, 5xx, rate
- * limits) leave the session intact and rethrow so the caller can retry. A
+ * stored instead of spending a refresh token that has been rotated. A failure
+ * that means the session can't be renewed (`invalid_grant`, `invalid_client`,
+ * `unauthorized_client`), or a 4xx once the access token has expired, clears
+ * the tokens and transitions to `LOGGED_OUT`; any other failure leaves the
+ * session intact and rethrows so the caller can retry. A
  * refresh that lands after the session ended (a logout, or a sign-in in another
  * tab) revokes the tokens it received and resolves `null`. The resolved tokens
  * omit the refresh token, which core retains internally for subsequent
@@ -94,6 +109,79 @@ export function runOAuthTokenRefresh(
     pendingCredential: refresh.then(settledCredential, settledCredential),
   })
   return refresh
+}
+
+/**
+ * Refreshes the access token when the API rejects a request's token as an invalid session, and
+ * sends the request again once with the new token. Requests that carried a credential of their
+ * own, or none, are passed on as they are, and so are requests sent in an earlier session, which
+ * may have been someone else's. A token issued less than a minute ago isn't refreshed, so when
+ * the API rejects a token a refresh just produced, the `/users/me` fetch it triggers ends the
+ * session.
+ *
+ * @internal
+ */
+export function createOAuthRequestHandler(context: StoreContext<AuthStoreState>): RequestHandler {
+  return async (request, next) => {
+    const sentWith = context.state.get().oauthTokens
+    try {
+      return await next(request)
+    } catch (error) {
+      const errorCode = error instanceof ClientError && getClientErrorApiBody(error)?.errorCode
+      // An expired session, or none for this token. Other 401s, like a missing grant, aren't
+      // about the session.
+      if (errorCode !== 'SIO-401-AEX' && errorCode !== 'SIO-401-ANF') throw error
+
+      const headers = new Headers(request.headers)
+      if (!sentWith || headers.get('authorization') !== `Bearer ${sentWith.accessToken}`) {
+        throw error
+      }
+      headers.set('authorization', `Bearer ${await accessTokenForRetry(context, sentWith, error)}`)
+      return next({...request, headers: Object.fromEntries(headers)})
+    }
+  }
+}
+
+/** How long after it was issued a token the API rejects isn't refreshed. */
+const FRESH_TOKEN_MS = 60_000
+
+/** The access token to send a request again with after the API rejected the one in `sentWith`. */
+async function accessTokenForRetry(
+  context: StoreContext<AuthStoreState>,
+  sentWith: OAuthTokens,
+  rejection: unknown,
+): Promise<string> {
+  const {state} = context
+  const current = state.get().oauthTokens
+  if (!current) throw rejection
+  // Retrying with a token of another sign-in would send the request as whoever signed in since.
+  // Its rejection says nothing about the current session either, so it isn't passed on as a 401.
+  const sessionEnded = new Error(
+    'This request was sent in an OAuth session that has since ended. Send it again to make it as the user signed in now.',
+    {cause: rejection},
+  )
+  // Without a sign-in time, a token can only be traced to its own sign-in
+  if (
+    current.accessToken !== sentWith.accessToken &&
+    (current.signedInAt === undefined || current.signedInAt !== sentWith.signedInAt)
+  ) {
+    throw sessionEnded
+  }
+  // A request that went out before a refresh only needs the token that replaced its own
+  if (sentWith.accessToken !== current.accessToken && current.expiresAt.getTime() > Date.now()) {
+    return current.accessToken
+  }
+  // Another refresh can't help a token the token endpoint only just issued. Every tab reads the
+  // same issue time from the stored tokens, so tabs can't keep refreshing each other's tokens.
+  if (Date.now() - (sentWith.expiresAt.getTime() - sentWith.expiresIn * 1000) < FRESH_TOKEN_MS) {
+    throw rejection
+  }
+
+  const refreshed = await runOAuthTokenRefresh(context)
+  if (!refreshed) throw rejection
+  // The refresh can take over tokens another tab stored, which may be from a newer sign-in
+  if (refreshed.signedInAt !== sentWith.signedInAt) throw sessionEnded
+  return refreshed.accessToken
 }
 
 /** How long to wait for another tab's refresh before giving up as a transient failure. */
@@ -166,7 +254,7 @@ async function doRefreshOAuthTokens(
     appendResourceIndicator(params, options.oauth)
     const response = await postTokenRequest(client, params, 'oauth.refresh')
 
-    const tokens = toOAuthTokens(response)
+    const tokens = {...toOAuthTokens(response), signedInAt: current.signedInAt}
     if (!tokens.refreshToken) tokens.refreshToken = current.refreshToken
 
     // A logout, or a sign-in in another tab, ended the session while the request was out.
@@ -211,9 +299,7 @@ async function doRefreshOAuthTokens(
     const {refreshToken: _refreshToken, ...publicTokens} = tokens
     return publicTokens
   } catch (error) {
-    if (!isUnrecoverableRefreshError(error)) {
-      // Transient (network / 5xx / rate limit) — keep the session so the
-      // caller can retry instead of forcing a logout.
+    if (!isUnrecoverableRefreshError(error, current.expiresAt.getTime() <= Date.now())) {
       logger.warn('OAuth token refresh failed — keeping session for retry', {error})
       throw error
     }

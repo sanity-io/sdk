@@ -28,19 +28,36 @@
     "src"
   ],
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/_exports/components.js",
+    "./dist/components.css"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#styled-system/*": "./styled-system/*/index.js"
+  },
   "exports": {
     ".": {
       "source": "./src/_exports/index.ts",
       "default": "./dist/index.js"
     },
+    "./components.css": {
+      "types": "./dist/components-css.d.ts",
+      "browser": "./dist/components.css",
+      "style": "./dist/components.css",
+      "node": "./dist/components-css.js",
+      "default": "./dist/components-css.js"
+    },
     "./package.json": "./package.json",
     "./collaboration": {
       "source": "./src/_exports/collaboration.ts",
       "default": "./dist/_exports/collaboration.js"
+    },
+    "./components": {
+      "source": "./src/_exports/components.ts",
+      "default": "./dist/_exports/components.js"
     },
     "./dashboard": {
       "source": "./src/_exports/dashboard.ts",
@@ -54,8 +71,16 @@
   "publishConfig": {
     "exports": {
       ".": "./dist/index.js",
+      "./components.css": {
+        "types": "./dist/components-css.d.ts",
+        "browser": "./dist/components.css",
+        "style": "./dist/components.css",
+        "node": "./dist/components-css.js",
+        "default": "./dist/components-css.js"
+      },
       "./package.json": "./package.json",
       "./collaboration": "./dist/_exports/collaboration.js",
+      "./components": "./dist/_exports/components.js",
       "./dashboard": "./dist/_exports/dashboard.js",
       "./dashboard/_internal": "./dist/_exports/dashboard-internal.js"
     },
@@ -69,6 +94,7 @@
     "docs": "typedoc --json docs/typedoc.json --tsconfig ./tsconfig.dist.json",
     "format": "oxfmt",
     "lint": "oxlint",
+    "prepare": "panda codegen",
     "prepublishOnly": "pnpm run build",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -78,14 +104,17 @@
   "dependencies": {
     "@module-federation/runtime": "^2.9.7",
     "@sanity/client": "catalog:",
+    "@sanity/icons": "^5.4.0",
     "@sanity/message-protocol": "catalog:",
     "@sanity/sdk": "workspace:*",
     "@sanity/types": "catalog:",
+    "@sanity/ui": "5.0.0-alpha.32",
     "react-compiler-runtime": "catalog:",
     "react-error-boundary": "catalog:",
     "rxjs": "catalog:"
   },
   "devDependencies": {
+    "@pandacss/dev": "^2.6.0",
     "@repo/config-oxlint": "workspace:*",
     "@repo/config-test": "workspace:*",
     "@repo/package.bundle": "workspace:*",
@@ -93,6 +122,7 @@
     "@repo/tsconfig": "workspace:*",
     "@sanity/browserslist-config": "catalog:",
     "@sanity/comlink": "catalog:",
+    "@sanity/pandacss-tsdown-plugin": "^0.4.1",
     "@sanity/pkg-utils": "catalog:",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
