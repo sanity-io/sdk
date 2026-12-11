@@ -12,6 +12,7 @@ import {
   createOAuthClient,
   deserializeTokens,
   getOAuthOptions,
+  hasUsableRefreshToken,
   postRevokeRequest,
   postTokenRequest,
   serializeTokens,
@@ -231,10 +232,14 @@ async function doRefreshOAuthTokens(
   }
 
   const current = state.get().oauthTokens
-  if (!current?.refreshToken) {
-    logger.warn('No refresh token available — logging out')
+  // A refresh token that has timed out isn't sent: the token endpoint would refuse it
+  if (!hasUsableRefreshToken(current)) {
+    logger.warn('No usable refresh token — logging out', {
+      // The logger redacts keys that contain "token"
+      refreshExpiresAt: current?.refreshTokenExpiresAt,
+    })
     options.storageArea?.removeItem(options.storageKey)
-    state.set('oauthRefreshNoToken', {
+    state.set('oauthRefreshUnavailable', {
       authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
       oauthTokens: undefined,
     })
@@ -254,7 +259,7 @@ async function doRefreshOAuthTokens(
     appendResourceIndicator(params, options.oauth)
     const response = await postTokenRequest(client, params, 'oauth.refresh')
 
-    const tokens = {...toOAuthTokens(response), signedInAt: current.signedInAt}
+    const tokens = {...toOAuthTokens(response, current), signedInAt: current.signedInAt}
     if (!tokens.refreshToken) tokens.refreshToken = current.refreshToken
 
     // A logout, or a sign-in in another tab, ended the session while the request was out.

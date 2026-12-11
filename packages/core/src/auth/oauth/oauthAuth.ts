@@ -4,10 +4,15 @@ import {
   EMPTY,
   exhaustMap,
   filter,
+  fromEvent,
+  ignoreElements,
   map,
+  merge,
   retry,
+  share,
   type Subscription,
   switchMap,
+  tap,
   timer,
 } from 'rxjs'
 
@@ -19,7 +24,7 @@ import {type AuthStoreState} from '../authStore'
 import {type AuthStrategyOptions, type AuthStrategyResult} from '../authStrategy'
 import {subscribeToStateAndFetchCurrentUser} from '../subscribeToStateAndFetchCurrentUser'
 import {createLoggedInAuthState, getDefaultStorage, getStorageEvents} from '../utils'
-import {deserializeTokens} from './oauthClient'
+import {deserializeTokens, hasUsableRefreshToken} from './oauthClient'
 import {createOAuthRequestHandler, runOAuthTokenRefresh} from './oauthRefresh'
 import {type OAuthTokens} from './types'
 
@@ -42,8 +47,9 @@ export function isCallbackRoute(href: string, redirectUri: string): boolean {
 
 /**
  * Reads the persisted tokens, discarding entries that can never lead to a
- * session: corrupt JSON, or an expired access token with no refresh token.
- * Dropping them from storage stops them shadowing a fresh login.
+ * session: corrupt JSON, or an expired access token with no refresh token or
+ * one that has timed out. Dropping them from storage stops them shadowing a
+ * fresh login.
  */
 function readPersistedTokens(
   storageArea: Storage | undefined,
@@ -51,7 +57,7 @@ function readPersistedTokens(
   const raw = storageArea?.getItem(OAUTH_TOKENS_KEY) ?? null
   const tokens = deserializeTokens(raw)
   const expired = tokens !== null && tokens.expiresAt.getTime() <= Date.now()
-  if (tokens && (!expired || tokens.refreshToken)) return {tokens, expired}
+  if (tokens && (!expired || hasUsableRefreshToken(tokens))) return {tokens, expired}
   if (raw) storageArea?.removeItem(OAUTH_TOKENS_KEY)
   return null
 }
@@ -65,7 +71,7 @@ function readPersistedTokens(
  * 2. Persisted tokens in `__sanity_oauth_tokens` → `LOGGED_IN`, or
  *    `LOGGING_IN` when the access token has expired but a refresh token is
  *    available (`initializeOauthAuth` then refreshes). Corrupt or expired
- *    tokens without a refresh token are discarded.
+ *    tokens without a usable refresh token are discarded.
  * 3. Callback URL (contains `code` or `error` and matches `redirectUri`)
  *    → `LOGGING_IN`
  * 4. Otherwise → `LOGGED_OUT`
@@ -174,19 +180,47 @@ const MAX_TIMER_MS = 2 ** 31 - 1
  * Transient failures retry with backoff for as long as the session lasts, so a
  * refresh due while the network is down lands once it is back.
  *
+ * A refresh that fell due while the machine slept starts as soon as the tab is
+ * shown. A hidden tab refreshes once and then waits until it is shown, so a tab
+ * left in the background lets the session reach the refresh token's timeout.
+ *
  * @internal
  */
 export function scheduleOAuthTokenRefresh(context: StoreContext<AuthStoreState>): Subscription {
-  return context.state.observable
-    .pipe(
+  const tab = typeof document === 'undefined' ? undefined : document
+  let refreshedWhileHidden = false
+  const shown$ = tab
+    ? fromEvent(tab, 'visibilitychange').pipe(
+        filter(() => !tab.hidden),
+        tap(() => {
+          refreshedWhileHidden = false
+        }),
+        share(),
+      )
+    : EMPTY
+
+  // One listener for as long as this runs: a token change re-adding it would put it behind
+  // listeners added since, like the fetcher cache's, whose requests would then go out first
+  return merge(
+    shown$.pipe(ignoreElements()),
+    context.state.observable.pipe(
       map((s) => s.oauthTokens),
       distinctUntilChanged(),
       switchMap((tokens) => {
         if (!tokens?.refreshToken) return EMPTY
         const halfLifetime = (tokens.expiresIn * 1000) / 2
         const lead = halfLifetime > 0 ? Math.min(REFRESH_LEAD_MS, halfLifetime) : REFRESH_LEAD_MS
-        const delay = tokens.expiresAt.getTime() - lead - Date.now()
-        return timer(Math.min(delay, MAX_TIMER_MS)).pipe(
+        const refreshAt = tokens.expiresAt.getTime() - lead
+        const scheduled$ = timer(Math.min(refreshAt - Date.now(), MAX_TIMER_MS)).pipe(
+          filter(() => !tab?.hidden || !refreshedWhileHidden),
+          tap(() => {
+            if (tab?.hidden) refreshedWhileHidden = true
+          }),
+        )
+        // Timers don't run while the machine sleeps, so the scheduled refresh can still be
+        // pending when the tab is shown with the token already expired
+        const overdueWhenShown$ = shown$.pipe(filter(() => Date.now() >= refreshAt))
+        return merge(scheduled$, overdueWhenShown$).pipe(
           exhaustMap(() =>
             // An unrecoverable failure logs out, which clears the tokens and
             // cancels these retries through the `switchMap` above.
@@ -198,8 +232,8 @@ export function scheduleOAuthTokenRefresh(context: StoreContext<AuthStoreState>)
           ),
         )
       }),
-    )
-    .subscribe()
+    ),
+  ).subscribe()
 }
 
 /**

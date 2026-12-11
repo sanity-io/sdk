@@ -842,6 +842,91 @@ describe('refreshOAuthTokens', () => {
     expect(readStored(storageArea)).toMatchObject({refreshToken: 'stored-refresh'})
   })
 
+  describe('when the token endpoint gives the refresh token a timeout (`refresh_token_timeout`)', () => {
+    const NOW = new Date('2029-12-31T23:00:00.000Z').getTime()
+    const withTimeout = {...tokenResponse, refresh_token_timeout: 600}
+
+    beforeEach(() => {
+      vi.useFakeTimers({toFake: ['Date']})
+      vi.setSystemTime(NOW)
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it('signs out without a request once the refresh token has timed out', async () => {
+      const request = vi.fn().mockResolvedValue(withTimeout)
+      const {storageArea} = setup({
+        request,
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
+      await refreshOAuthTokens(instance!)
+
+      vi.setSystemTime(NOW + 600_000)
+      const result = await refreshOAuthTokens(instance!)
+
+      expect(result).toBeNull()
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(readStored(storageArea)).toBeNull()
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    })
+
+    it('remembers the timeout after a reload', async () => {
+      const {storageArea} = setup({
+        request: vi.fn().mockResolvedValue(withTimeout),
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
+      await refreshOAuthTokens(instance!)
+      instance!.dispose()
+
+      const {request} = setup({
+        storageSeed: {[OAUTH_TOKENS_KEY]: storageArea.getItem(OAUTH_TOKENS_KEY)!},
+      })
+      vi.setSystemTime(NOW + 600_000)
+
+      expect(await refreshOAuthTokens(instance!)).toBeNull()
+      expect(request).not.toHaveBeenCalled()
+    })
+
+    it('keeps the timeout when a refresh keeps the refresh token', async () => {
+      // A third request gets an answer too, so sending one fails the count instead of crashing
+      const request = vi
+        .fn()
+        .mockResolvedValue(tokenResponse)
+        .mockResolvedValueOnce(withTimeout)
+        .mockResolvedValueOnce({
+          access_token: 'newer-access',
+          token_type: 'bearer',
+          expires_in: 3600,
+        })
+      setup({request, storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)}})
+      await refreshOAuthTokens(instance!)
+      vi.setSystemTime(NOW + 300_000)
+      await refreshOAuthTokens(instance!)
+
+      vi.setSystemTime(NOW + 600_000)
+
+      expect(await refreshOAuthTokens(instance!)).toBeNull()
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps renewing a new refresh token that came without a timeout', async () => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(withTimeout)
+        .mockResolvedValueOnce({...tokenResponse, refresh_token: 'rotated-refresh'})
+        .mockResolvedValueOnce(tokenResponse)
+      setup({request, storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)}})
+      await refreshOAuthTokens(instance!)
+      vi.setSystemTime(NOW + 300_000)
+      await refreshOAuthTokens(instance!)
+
+      vi.setSystemTime(NOW + 600_000)
+      await refreshOAuthTokens(instance!)
+
+      expect(request).toHaveBeenCalledTimes(3)
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_IN})
+    })
+  })
+
   it('logs out when there is no refresh token', async () => {
     const noRefresh = {...seededTokens, refreshToken: undefined}
     const {request, storageArea} = setup({

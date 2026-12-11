@@ -10,6 +10,8 @@ export interface TokenEndpointResponse {
   token_type: string
   expires_in: number
   refresh_token?: string
+  /** Seconds until the refresh token expires. */
+  refresh_token_timeout?: number
 }
 
 type AuthOptions = AuthStoreState['options']
@@ -47,13 +49,17 @@ export function serializeTokens(tokens: OAuthTokens): string {
     expiresIn: tokens.expiresIn,
     expiresAt: tokens.expiresAt.toISOString(),
     ...(tokens.refreshToken !== undefined && {refreshToken: tokens.refreshToken}),
+    ...(tokens.refreshTokenExpiresAt !== undefined && {
+      refreshTokenExpiresAt: tokens.refreshTokenExpiresAt.toISOString(),
+    }),
     ...(tokens.signedInAt !== undefined && {signedInAt: tokens.signedInAt}),
   })
 }
 
-/** The persisted JSON shape of {@link OAuthTokens}, `expiresAt` as an ISO string. */
-interface SerializedOAuthTokens extends Omit<OAuthTokens, 'expiresAt'> {
+/** The persisted JSON shape of {@link OAuthTokens}, with its dates as ISO strings. */
+interface SerializedOAuthTokens extends Omit<OAuthTokens, 'expiresAt' | 'refreshTokenExpiresAt'> {
   expiresAt: string
+  refreshTokenExpiresAt?: string
 }
 
 /**
@@ -87,6 +93,9 @@ export function deserializeTokens(raw: string | null): OAuthTokens | null {
       expiresIn: value.expiresIn,
       expiresAt,
       ...(value.refreshToken !== undefined && {refreshToken: value.refreshToken}),
+      ...(typeof value.refreshTokenExpiresAt === 'string' && {
+        refreshTokenExpiresAt: new Date(value.refreshTokenExpiresAt),
+      }),
       ...(typeof value.signedInAt === 'number' && {signedInAt: value.signedInAt}),
     }
   } catch {
@@ -151,13 +160,37 @@ export function postRevokeRequest(
   })
 }
 
-/** Converts a token endpoint response to the {@link OAuthTokens} shape. */
-export function toOAuthTokens(response: TokenEndpointResponse): OAuthTokens {
+/**
+ * Whether `tokens` has a refresh token the token endpoint would still accept: one that hasn't
+ * passed its `refresh_token_timeout`.
+ *
+ * @internal
+ */
+export function hasUsableRefreshToken(
+  tokens: OAuthTokens | null | undefined,
+): tokens is OAuthTokens & {refreshToken: string} {
+  if (!tokens?.refreshToken) return false
+  return !tokens.refreshTokenExpiresAt || tokens.refreshTokenExpiresAt.getTime() > Date.now()
+}
+
+/**
+ * Converts a token endpoint response to the {@link OAuthTokens} shape. `previous` is the pair a
+ * refresh renews: when the endpoint keeps its refresh token, the refresh token keeps its timeout.
+ */
+export function toOAuthTokens(
+  response: TokenEndpointResponse,
+  previous?: OAuthTokens,
+): OAuthTokens {
+  let refreshTokenExpiresAt = response.refresh_token ? undefined : previous?.refreshTokenExpiresAt
+  if (response.refresh_token_timeout !== undefined) {
+    refreshTokenExpiresAt = new Date(Date.now() + response.refresh_token_timeout * 1000)
+  }
   return {
     accessToken: response.access_token,
     tokenType: 'bearer',
     expiresIn: response.expires_in,
     expiresAt: new Date(Date.now() + response.expires_in * 1000),
     ...(response.refresh_token !== undefined && {refreshToken: response.refresh_token}),
+    ...(refreshTokenExpiresAt !== undefined && {refreshTokenExpiresAt}),
   }
 }
