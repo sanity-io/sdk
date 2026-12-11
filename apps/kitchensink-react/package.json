@@ -14,6 +14,7 @@
     "preview": "sanity preview",
     "schema:extract": "sanity schema extract --workspace ppsg7ml5-test --path schema.ppsg7ml5.test.json --force && sanity schema extract --workspace vo1ysemo-production --path schema.vo1ysemo.production.json --force",
     "test:e2e": "playwright test",
+    "test:perf": "playwright test --config playwright.perf.config.ts",
     "tsc": "tsc --noEmit",
     "types:generate": "sanity typegen generate"
   },

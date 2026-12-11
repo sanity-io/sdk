@@ -122,6 +122,8 @@ export const createPlaywrightConfig = (
 
 // Export test fixtures
 export {test} from './fixtures'
+export {benchmark} from './helpers/benchmark'
+export {benchmarkWithBrowserTiming, measureBrowserTiming} from './helpers/browserTiming'
 export {waitForCommentsApi} from './helpers/comments'
 export {type PageContext} from './helpers/pageContext'
 export {expect} from '@playwright/test'

@@ -49,6 +49,7 @@
     "test:e2e:webkit": "turbo run test:e2e --filter=@sanity/kitchensink-react -- --project=webkit",
     "test:kitchensink": "turbo run test --filter=@sanity/kitchensink-react",
     "test:pack": "tsx scripts/pack-smoke-test.mts",
+    "test:perf": "turbo run test:perf --filter=@sanity/kitchensink-react",
     "test:watch": "vitest watch",
     "ts:check": "turbo run ts:check --filter='./packages/*' --filter='./apps/*'",
     "upload:bundles": "tsx scripts/uploadBundles.mts",
