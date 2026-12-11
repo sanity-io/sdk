@@ -116,6 +116,39 @@ describe('createTelemetryManager', () => {
     })
   })
 
+  it('sends kept OAuth events as logged at the time they happened', async () => {
+    createTelemetryManager(baseOptions).sendOAuthEvents([
+      {
+        name: 'SDK OAuth Session Ended',
+        data: {reason: 'refresh-refused', sessionAge: '1-24h'},
+        createdAt: '2026-12-11T10:00:00.000Z',
+      },
+    ])
+
+    await vi.waitFor(() => expect(mockClient.request).toHaveBeenCalled())
+    const [[{body}]] = mockClient.request.mock.calls as unknown as Array<
+      [{body: {batch: unknown[]}}]
+    >
+    expect(body.batch).toEqual([
+      {
+        type: 'log',
+        name: 'SDK OAuth Session Ended',
+        version: 1,
+        sessionId: 'test-session-id',
+        createdAt: '2026-12-11T10:00:00.000Z',
+        data: {reason: 'refresh-refused', sessionAge: '1-24h'},
+        context: expect.objectContaining({environment: 'development'}),
+      },
+    ])
+  })
+
+  it('fails to send kept OAuth events without a token, so they stay kept', async () => {
+    const manager = createTelemetryManager({...baseOptions, hasToken: () => false})
+
+    await expect(manager.sendOAuthEvents([])).rejects.toThrow()
+    expect(mockClient.request).not.toHaveBeenCalled()
+  })
+
   it('tracks hooksUsed set', () => {
     const manager = createTelemetryManager(baseOptions)
 

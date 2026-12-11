@@ -4,6 +4,8 @@ import {NEVER} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {createSanityInstance, type SanityInstance} from '../../store/createSanityInstance'
+import {initTelemetry} from '../../telemetry/initTelemetry'
+import {createTelemetryManager, type TelemetryManager} from '../../telemetry/telemetryManager'
 import {AuthError} from '../authError'
 import {AuthStateType} from '../authStateType'
 import {
@@ -26,6 +28,7 @@ import {
 import {OAUTH_STATE_KEY, OAUTH_TOKENS_KEY} from './oauthAuth'
 import {deserializeTokens, serializeTokens} from './oauthClient'
 import {OAuthError} from './oauthError'
+import {readKeptOAuthEvents} from './oauthTelemetry'
 import {type OAuthTokens} from './types'
 
 const readStored = (storage: Storage) => deserializeTokens(storage.getItem(OAUTH_TOKENS_KEY))
@@ -35,6 +38,9 @@ const authErrorOf = (instance: SanityInstance) => {
 }
 
 vi.mock('../subscribeToStateAndFetchCurrentUser')
+// Telemetry runs on localhost, which these tests stand in for
+vi.mock('../../telemetry/environment', () => ({getTelemetryEnvironment: () => 'development'}))
+vi.mock('../../telemetry/telemetryManager')
 vi.mock('../../utils/logger', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../utils/logger')>()
   return {
@@ -1781,4 +1787,475 @@ describe('getOAuthRequestHandler', () => {
 
     expect(request).not.toHaveBeenCalled()
   })
+})
+
+describe('telemetry', () => {
+  // A browser where the last signed-in user allowed telemetry
+  const setupWithConsent = (options: SetupOptions = {}) =>
+    setup({
+      ...options,
+      storageSeed: {__sanity_oauth_telemetry_consent: 'granted', ...options.storageSeed},
+    })
+  const kept = (storage: Storage) =>
+    readKeptOAuthEvents(storage).map(({name, data}) => ({name, data}))
+  const twoHoursAgo = () => Date.now() - 2 * 60 * 60_000
+  // Node 22 has no Web Locks, Node 24 does
+  const lockAvailable = typeof navigator !== 'undefined' && Boolean(navigator.locks)
+  const signedInTokens = () => ({...seededTokens, signedInAt: twoHoursAgo()})
+  const tokenEndpointError = (statusCode: number, message: string) =>
+    new ClientError({
+      statusCode,
+      headers: {},
+      body: {statusCode, error: 'Bad Request', message},
+    })
+  const rejectedSession = (errorCode: string) =>
+    new ClientError({
+      statusCode: 401,
+      headers: {},
+      body: {statusCode: 401, error: 'Unauthorized', errorCode},
+    })
+
+  // The telemetry instances start once a user who allowed it is signed in
+  function startTelemetry(sendOAuthEvents: TelemetryManager['sendOAuthEvents'], consented = true) {
+    vi.mocked(createTelemetryManager).mockImplementation(() => ({
+      checkConsent: () => Promise.resolve(consented),
+      logSessionStarted: vi.fn(),
+      logHookFirstUsed: vi.fn(),
+      logError: vi.fn(),
+      sendOAuthEvents: vi.fn(sendOAuthEvents),
+      endSession: vi.fn(),
+      dispose: vi.fn(),
+      hooksUsed: new Set(),
+    }))
+    initTelemetry(instance!, 'p')
+  }
+  const sentOAuthEvents = () =>
+    vi
+      .mocked(createTelemetryManager)
+      .mock.results.flatMap(({value}) =>
+        vi
+          .mocked((value as TelemetryManager).sendOAuthEvents)
+          .mock.calls.map(([events]) => events.map(({name, data}) => ({name, data}))),
+      )
+
+  it('sends a session that ended after the user signs in again, and stops keeping it', async () => {
+    const refused = setupWithConsent({
+      request: vi
+        .fn()
+        .mockRejectedValue(tokenEndpointError(400, 'Invalid grant: refresh token is invalid')),
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens())},
+    })
+    await expect(refreshOAuthTokens(instance!)).rejects.toThrow()
+    instance!.dispose()
+
+    // The sign-in leaves the page, so the next one starts afresh with the same storage
+    const {storageArea} = setupWithConsent({
+      storageSeed: {
+        __sanity_oauth_telemetry: refused.storageArea.getItem('__sanity_oauth_telemetry')!,
+        [OAUTH_TOKENS_KEY]: serializeTokens(seededTokens),
+      },
+    })
+    startTelemetry(() => Promise.resolve())
+
+    await vi.waitFor(() =>
+      expect(sentOAuthEvents()).toEqual([
+        [
+          {name: 'SDK OAuth Session Ended', data: {reason: 'refresh-refused', sessionAge: '1-24h'}},
+          {
+            name: 'SDK OAuth Token Renewed',
+            data: {
+              trigger: 'requested',
+              outcome: 'session-ended',
+              durationMs: expect.any(Number),
+              lockAvailable,
+              failure: {failureKind: 'http', httpStatus: 400, error: 'invalid_grant'},
+            },
+          },
+        ],
+      ]),
+    )
+    await vi.waitFor(() => expect(kept(storageArea)).toEqual([]))
+  })
+
+  it('keeps a sign-out for the next sign-in rather than sending it without a token', async () => {
+    vi.useFakeTimers({
+      // rxjs's `debounceTime` reads the clock as well as scheduling a timer
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const {storageArea} = setupWithConsent({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens())},
+    })
+    startTelemetry(() => Promise.resolve())
+    await vi.dynamicImportSettled()
+
+    await logout(instance!)
+    // Past the wait before a kept event is sent
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(sentOAuthEvents()).toEqual([])
+    expect(kept(storageArea)).toEqual([
+      {name: 'SDK OAuth Session Ended', data: {reason: 'user-signed-out', sessionAge: '1-24h'}},
+    ])
+  })
+
+  it('sends a renewal shortly after it happens while signed in', async () => {
+    vi.useFakeTimers({
+      // rxjs's `debounceTime` reads the clock as well as scheduling a timer
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const {storageArea} = setupWithConsent({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+    startTelemetry(() => Promise.resolve())
+    await vi.dynamicImportSettled()
+
+    await refreshOAuthTokens(instance!)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(sentOAuthEvents()).toEqual([
+      [expect.objectContaining({name: 'SDK OAuth Token Renewed'})],
+    ])
+    expect(kept(storageArea)).toEqual([])
+  })
+
+  it('drops the events of a user who declined telemetry, so the next user cannot send them', async () => {
+    const {storageArea} = setupWithConsent({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens())},
+    })
+    await refreshOAuthTokens(instance!)
+    startTelemetry(() => Promise.resolve(), false)
+    await vi.waitFor(() =>
+      expect(storageArea.getItem('__sanity_oauth_telemetry_consent')).toBe('declined'),
+    )
+
+    await logout(instance!)
+
+    expect(kept(storageArea)).toEqual([])
+  })
+
+  it('sends an event once, however many instances in the page run telemetry', async () => {
+    vi.useFakeTimers({
+      // rxjs's `debounceTime` reads the clock as well as scheduling a timer
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    setupWithConsent({storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)}})
+    // An app in the Dashboard has an instance of its own, sharing the sign-in
+    const app = createSanityInstance({projectId: 'p', dataset: 'd'})
+    onTestFinished(() => app.dispose())
+    // The intake is slow to answer, so both instances' sends would be out at once
+    const answered = deferred<void>()
+    onTestFinished(() => answered.resolve())
+    startTelemetry(() => answered.promise)
+    initTelemetry(app, 'p')
+    await vi.dynamicImportSettled()
+
+    await refreshOAuthTokens(instance!)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(sentOAuthEvents()).toEqual([
+      [expect.objectContaining({name: 'SDK OAuth Token Renewed'})],
+    ])
+  })
+
+  it('sends an event the intake did not take again with the next one', async () => {
+    vi.useFakeTimers({
+      // rxjs's `debounceTime` reads the clock as well as scheduling a timer
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    setupWithConsent({storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)}})
+    startTelemetry(vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined))
+    await vi.dynamicImportSettled()
+
+    await refreshOAuthTokens(instance!)
+    await vi.advanceTimersByTimeAsync(1000)
+    await refreshOAuthTokens(instance!)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const renewed = expect.objectContaining({name: 'SDK OAuth Token Renewed'})
+    expect(sentOAuthEvents()).toEqual([[renewed], [renewed, renewed]])
+  })
+
+  it('reports a sign-in from its start to the code exchange', async () => {
+    const {storageArea, session} = setupWithConsent()
+    await startOAuthAuthorization(instance!)
+    const oauthState = session.getItem(OAUTH_STATE_KEY)
+
+    await handleOAuthCallback(
+      instance!,
+      `https://app.example.com/callback?code=auth-code&state=${oauthState}`,
+    )
+
+    expect(kept(storageArea)).toEqual([
+      {name: 'SDK OAuth Sign-In Started', data: {}},
+      {
+        name: 'SDK OAuth Code Exchange Completed',
+        data: {success: true, durationMs: expect.any(Number)},
+      },
+    ])
+  })
+
+  it("reports a refused sign-in with its OAuth error code and none of the server's text", async () => {
+    const {storageArea} = setupWithConsent()
+
+    await handleOAuthCallback(
+      instance!,
+      'https://app.example.com/callback?error=invalid_target&error_description=No+access+to+org123',
+    )
+
+    expect(kept(storageArea)).toEqual([
+      {
+        name: 'SDK OAuth Code Exchange Completed',
+        data: {success: false, durationMs: expect.any(Number), failureReason: 'invalid_target'},
+      },
+    ])
+  })
+
+  it("reports a failed code exchange with its OAuth error code and none of the server's text", async () => {
+    const {storageArea} = setupWithConsent({
+      request: vi
+        .fn()
+        .mockRejectedValue(tokenEndpointError(400, 'Invalid grant: code abc123 used')),
+      sessionSeed: {[OAUTH_STATE_KEY]: 'state-xyz', [OAUTH_VERIFIER_KEY]: 'verifier-1'},
+    })
+
+    await handleOAuthCallback(
+      instance!,
+      'https://app.example.com/callback?code=auth-code&state=state-xyz',
+    )
+
+    expect(kept(storageArea)).toEqual([
+      {
+        name: 'SDK OAuth Code Exchange Completed',
+        data: {success: false, durationMs: expect.any(Number), failureReason: 'invalid_grant'},
+      },
+    ])
+  })
+
+  it.each([
+    {message: 'Invalid grant: refresh token is invalid', reason: 'refresh-refused'},
+    {message: 'Invalid client: client not found', reason: 'client-invalid'},
+    {message: 'Unauthorized client: grant not allowed', reason: 'client-unauthorized'},
+  ])('reports a session the token endpoint ends as $reason', async ({message, reason}) => {
+    const {storageArea} = setupWithConsent({
+      request: vi.fn().mockRejectedValue(tokenEndpointError(400, message)),
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens())},
+    })
+
+    await expect(refreshOAuthTokens(instance!)).rejects.toThrow()
+
+    expect(kept(storageArea)[0]).toEqual({
+      name: 'SDK OAuth Session Ended',
+      data: {reason, sessionAge: '1-24h'},
+    })
+  })
+
+  it('reports a session whose refresh token timed out as expired, without asking the token endpoint', async () => {
+    const {request, storageArea} = setupWithConsent({
+      storageSeed: {
+        [OAUTH_TOKENS_KEY]: serializeTokens({
+          ...signedInTokens(),
+          refreshTokenExpiresAt: new Date(Date.now() - 1000),
+        }),
+      },
+    })
+
+    await refreshOAuthTokens(instance!)
+
+    expect(request).not.toHaveBeenCalled()
+    expect(kept(storageArea)[0]).toEqual({
+      name: 'SDK OAuth Session Ended',
+      data: {reason: 'refresh-expired', sessionAge: '1-24h'},
+    })
+  })
+
+  it('reports a session that ended while the app was closed once the app starts again', () => {
+    const {storageArea} = setupWithConsent({
+      storageSeed: {
+        [OAUTH_TOKENS_KEY]: serializeTokens({
+          ...signedInTokens(),
+          expiresAt: new Date(Date.now() - 1000),
+          refreshTokenExpiresAt: new Date(Date.now() - 1000),
+        }),
+      },
+    })
+
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    expect(kept(storageArea)).toEqual([
+      {name: 'SDK OAuth Session Ended', data: {reason: 'refresh-expired', sessionAge: '1-24h'}},
+    ])
+  })
+
+  it('reports a session ended because renewals kept failing once the access token expired', async () => {
+    const {storageArea} = setupWithConsent({
+      request: vi.fn().mockRejectedValue(tokenEndpointError(403, 'Forbidden')),
+      storageSeed: {
+        [OAUTH_TOKENS_KEY]: serializeTokens({...signedInTokens(), expiresAt: new Date(0)}),
+      },
+    })
+
+    await expect(refreshOAuthTokens(instance!)).rejects.toThrow()
+
+    expect(kept(storageArea)[0]).toEqual({
+      name: 'SDK OAuth Session Ended',
+      data: {reason: 'refresh-failed-after-expiry', sessionAge: '1-24h'},
+    })
+  })
+
+  it("still ends the session when the token endpoint's error message is not text", async () => {
+    const refused = new ClientError({
+      statusCode: 400,
+      headers: {},
+      body: {statusCode: 400, error: 'Bad Request', message: {reason: 'revoked'}},
+    })
+    const {storageArea} = setupWithConsent({
+      request: vi.fn().mockRejectedValue(refused),
+      // Expired, so the refusal ends the session
+      storageSeed: {
+        [OAUTH_TOKENS_KEY]: serializeTokens({...signedInTokens(), expiresAt: new Date(0)}),
+      },
+    })
+
+    await expect(refreshOAuthTokens(instance!)).rejects.toBe(refused)
+
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    expect(kept(storageArea)[0]).toEqual({
+      name: 'SDK OAuth Session Ended',
+      data: {reason: 'refresh-failed-after-expiry', sessionAge: '1-24h'},
+    })
+  })
+
+  it('reports no session end for a refresh while nobody is signed in', async () => {
+    const {storageArea} = setupWithConsent()
+
+    await refreshOAuthTokens(instance!)
+
+    expect(kept(storageArea).map(({name}) => name)).not.toContain('SDK OAuth Session Ended')
+  })
+
+  it("reports a renewal and the new token's lifetime", async () => {
+    const {storageArea} = setupWithConsent({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+
+    await refreshOAuthTokens(instance!)
+
+    expect(kept(storageArea)).toEqual([
+      {
+        name: 'SDK OAuth Token Renewed',
+        data: {
+          trigger: 'requested',
+          outcome: 'renewed',
+          durationMs: expect.any(Number),
+          lockAvailable,
+          accessTokenLifetime: '30m-2h',
+        },
+      },
+    ])
+  })
+
+  it('reports a renewal that failed and kept the session', async () => {
+    const {storageArea} = setupWithConsent({
+      request: vi.fn().mockRejectedValue(new TypeError('fetch failed')),
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+
+    await expect(refreshOAuthTokens(instance!)).rejects.toThrow()
+
+    expect(kept(storageArea)).toEqual([
+      {
+        name: 'SDK OAuth Token Renewed',
+        data: {
+          trigger: 'requested',
+          outcome: 'failed',
+          durationMs: expect.any(Number),
+          lockAvailable,
+          failure: {failureKind: 'network'},
+        },
+      },
+    ])
+  })
+
+  it("reports a sign-out as the user's own", async () => {
+    const {storageArea} = setupWithConsent({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens())},
+    })
+
+    await logout(instance!)
+
+    expect(kept(storageArea)).toEqual([
+      {name: 'SDK OAuth Session Ended', data: {reason: 'user-signed-out', sessionAge: '1-24h'}},
+    ])
+  })
+
+  it('reports no sign-out of its own when the app signs the user out for a reason', async () => {
+    const {storageArea} = setupWithConsent({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens())},
+    })
+
+    await logout(instance!, {reason: 'session-expired'})
+
+    expect(kept(storageArea)).toEqual([])
+  })
+
+  it('reports a session the API rejects as expired, and not the sign-out from the error screen after it', async () => {
+    vi.mocked(subscribeToStateAndFetchCurrentUser).mockImplementation(({state}) =>
+      state.observable.subscribe(({authState}) => {
+        if (authState.type !== AuthStateType.LOGGED_IN) return
+        state.set('setError', {
+          authState: {type: AuthStateType.ERROR, error: rejectedSession('SIO-401-AEX')},
+        })
+      }),
+    )
+    const {storageArea} = setupWithConsent({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(signedInTokens())},
+    })
+    await vi.waitFor(() =>
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.ERROR}),
+    )
+
+    await logout(instance!)
+
+    expect(kept(storageArea)).toEqual([
+      {name: 'SDK OAuth Session Ended', data: {reason: 'session-expired', sessionAge: '1-24h'}},
+    ])
+  })
+
+  it.each([
+    {retry: 'goes through', retried: {ok: true}, recovered: true},
+    {retry: 'is rejected too', retried: rejectedSession('SIO-401-ANF'), recovered: false},
+  ])(
+    'reports a request sent again after a renewal, and whether it $retry',
+    async ({retried, recovered}) => {
+      const tokens = {...seededTokens, expiresAt: new Date(Date.now() + 30 * 60_000)}
+      const {storageArea} = setupWithConsent({
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(tokens)},
+      })
+      const next = vi
+        .fn()
+        .mockRejectedValueOnce(rejectedSession('SIO-401-ANF'))
+        [recovered ? 'mockResolvedValueOnce' : 'mockRejectedValueOnce'](retried)
+
+      await getOAuthRequestHandler(instance!)(
+        {url: '/data/query/d', headers: {Authorization: 'Bearer stored-access'}},
+        next,
+      ).catch(() => {})
+
+      expect(kept(storageArea).at(-1)).toEqual({
+        name: 'SDK OAuth Request Retried',
+        data: {renewed: true, recovered},
+      })
+    },
+  )
 })
