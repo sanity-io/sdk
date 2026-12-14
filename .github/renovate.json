@@ -45,6 +45,18 @@
   },
   "packageRules": [
     {
+      "description": "Every update writes a patch changeset for each published package that lists a bumped dependency, dev dependencies included. Keep first so later rules can replace postUpgradeTasks",
+      "matchPackageNames": ["*"],
+      "postUpgradeTasks": {
+        "commands": [
+          "pnpm changeset:renovate '{{{branchName}}}' {{#each upgrades}}'{{{packageFile}}}:{{{depName}}}@{{{newVersion}}}' {{/each}}"
+        ],
+        "fileFilters": [".changeset/renovate-*.md"],
+        "executionMode": "branch",
+        "installTools": {"pnpm": {}}
+      }
+    },
+    {
       "description": "Update the development Node pin and its pnpm lockfile together",
       "matchManagers": ["custom.regex"],
       "matchDepTypes": ["devEngines.runtime"],
@@ -70,7 +82,7 @@
       "minimumReleaseAge": null
     },
     {
-      "description": "Group @sanity/* deps; production. Changeset written by the changeset rules below",
+      "description": "Group @sanity/* deps; production",
       "matchPackageNames": ["@sanity/*"],
       "groupName": "sanity",
       "rangeStrategy": "bump",
@@ -78,14 +90,14 @@
       "semanticCommitScope": "deps"
     },
     {
-      "description": "All other production deps; changeset written by the changeset rules below",
+      "description": "All other production deps",
       "matchDepTypes": ["dependencies"],
       "rangeStrategy": "bump",
       "semanticCommitType": "chore",
       "semanticCommitScope": "deps"
     },
     {
-      "description": "devDependencies; no release",
+      "description": "devDependencies",
       "matchDepTypes": ["devDependencies"],
       "groupName": "devDependencies (non-major)",
       "semanticCommitType": "chore",
@@ -139,46 +151,11 @@
       "semanticCommitScope": "apps"
     },
     {
-      "description": "Update released groq; production dependency. Changeset written by the changeset rules below",
+      "description": "Update released groq; production dependency",
       "matchDepNames": ["groq"],
       "rangeStrategy": "bump",
       "semanticCommitType": "chore",
       "semanticCommitScope": "deps"
-    },
-    {
-      "description": "Inline (non-catalog) production deps of the published packages ship a patch release via changeset",
-      "matchFileNames": ["packages/core/package.json", "packages/react/package.json"],
-      "matchDepTypes": ["dependencies"],
-      "postUpgradeTasks": {
-        "commands": [
-          "pnpm changeset:renovate '{{{branchName}}}' {{#each upgrades}}'{{{depName}}}@{{{newVersion}}}' {{/each}}"
-        ],
-        "fileFilters": [".changeset/renovate-*.md"],
-        "executionMode": "branch",
-        "installTools": {"pnpm": {}}
-      }
-    },
-    {
-      "description": "Catalog runtime deps of the published packages; ship a patch release via changeset. Add new catalog runtime deps of core/react here",
-      "matchPackageNames": [
-        "@sanity/client",
-        "@sanity/comlink",
-        "@sanity/message-protocol",
-        "@sanity/types",
-        "groq",
-        "groq-js",
-        "rxjs",
-        "react-compiler-runtime",
-        "react-error-boundary"
-      ],
-      "postUpgradeTasks": {
-        "commands": [
-          "pnpm changeset:renovate '{{{branchName}}}' {{#each upgrades}}'{{{depName}}}@{{{newVersion}}}' {{/each}}"
-        ],
-        "fileFilters": [".changeset/renovate-*.md"],
-        "executionMode": "branch",
-        "installTools": {"pnpm": {}}
-      }
     }
   ]
 }
