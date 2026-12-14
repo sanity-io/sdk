@@ -269,13 +269,14 @@ export interface ApplicationsOptions<Include extends ApplicationInclude = Applic
 /**
  * The cursor-paginated envelope returned by `GET /applications`. With `workspaces` included, a
  * legacy studio without deployed workspaces carries them on `manifest` instead, `null` when it has
- * no manifest. Only legacy studios carry `manifest`, so checking it narrows `type` and `isLegacy`.
+ * no manifest. Checking `manifest` narrows `type` and `isLegacy`, and its deployment to no workspaces.
  *
  * @example
  * ```ts
- * const workspaces = app.activeDeployment?.workspaces?.length
- *   ? app.activeDeployment.workspaces
- *   : (app.manifest?.workspaces ?? [])
+ * const workspaces =
+ *   app.manifest === undefined
+ *     ? (app.activeDeployment?.workspaces ?? [])
+ *     : (app.manifest?.workspaces ?? [])
  * ```
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
