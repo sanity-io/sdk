@@ -14,6 +14,7 @@ import {
   applications,
   type ApplicationsResponse,
   type ApplicationStudioConfig,
+  type ApplicationWorkspace,
 } from './applications'
 
 const instance = {} as SanityInstance
@@ -104,29 +105,55 @@ test('applications — without workspaces included, a listed application has no 
   >()
 })
 
-test('applications — a listed manifest narrows to a legacy studio', () => {
+test('applications — a listed manifest narrows to a legacy studio without deployed workspaces', () => {
   const app = {} as ApplicationsResponse<'workspaces'>['data'][number]
   expectTypeOf(app.manifest).toEqualTypeOf<ApplicationManifest | null | undefined>()
 
-  if (app.manifest) {
+  if (app.manifest !== undefined) {
     expectTypeOf(app.type).toEqualTypeOf<'studio'>()
     expectTypeOf(app.isLegacy).toEqualTypeOf<true>()
+    expectTypeOf(app.activeDeployment?.workspaces).toExtend<[] | undefined>()
   }
 })
 
-test('applications — only a listed legacy studio carries a manifest', () => {
+test('applications — only a listed legacy studio without deployed workspaces carries a manifest', () => {
   type Item = ApplicationsResponse<'workspaces'>['data'][number]
   type Listed = Application<'workspaces'>
+  type Deployment = ApplicationDeployment<'workspaces'>
   const manifest = {} as ApplicationManifest
+  const workspace = {} as ApplicationWorkspace
 
   expectTypeOf<
-    Listed & {type: 'studio'; isLegacy: true; manifest: ApplicationManifest}
+    Listed & {type: 'studio'; isLegacy: true; manifest: typeof manifest; activeDeployment: null}
   >().toExtend<Item>()
-  expectTypeOf<Listed & {type: 'studio'; isLegacy: true; manifest: null}>().toExtend<Item>()
-  expectTypeOf<Listed & {type: 'studio'; isLegacy: true}>().toExtend<Item>()
-  expectTypeOf<Listed & {type: 'coreApp'; manifest: typeof manifest}>().not.toExtend<Item>()
   expectTypeOf<
-    Listed & {type: 'studio'; isLegacy: false; manifest: typeof manifest}
+    Listed & {
+      type: 'studio'
+      isLegacy: true
+      manifest: null
+      activeDeployment: Deployment & {workspaces: []}
+    }
+  >().toExtend<Item>()
+  expectTypeOf<
+    Listed & {
+      type: 'studio'
+      isLegacy: true
+      activeDeployment: Deployment & {workspaces: [typeof workspace]}
+    }
+  >().toExtend<Item>()
+  expectTypeOf<
+    Listed & {
+      type: 'studio'
+      isLegacy: true
+      manifest: typeof manifest
+      activeDeployment: Deployment & {workspaces: [typeof workspace]}
+    }
+  >().not.toExtend<Item>()
+  expectTypeOf<
+    Listed & {type: 'coreApp'; manifest: typeof manifest; activeDeployment: null}
+  >().not.toExtend<Item>()
+  expectTypeOf<
+    Listed & {type: 'studio'; isLegacy: false; manifest: typeof manifest; activeDeployment: null}
   >().not.toExtend<Item>()
 })
 

@@ -234,9 +234,16 @@ export type Application<Include extends ApplicationInclude = never> = Applicatio
   ApplicationConfigShape<Include> &
   ApplicationDeploymentShape<Include>
 
+// The API sets `manifest` only on a legacy studio with no active deployment, or one without workspaces.
 type ApplicationManifestShape<Include extends ApplicationInclude> =
   IncludesAny<Include, 'workspaces'> extends true
-    ? {type: 'studio'; isLegacy: true; manifest?: ApplicationManifest | null} | {manifest?: never}
+    ? | {
+          type: 'studio'
+          isLegacy: true
+          manifest: ApplicationManifest | null
+          activeDeployment?: (ApplicationDeployment<Include> & {workspaces?: []}) | null
+        }
+      | {manifest?: never}
     : unknown
 
 /**
