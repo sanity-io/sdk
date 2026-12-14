@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@sanity/sdk-react": "workspace:*",
-    "@sanity/ui": "5.0.0-alpha.32",
+    "@sanity/ui": "5.0.0-alpha.33",
     "react": "catalog:",
     "react-dom": "catalog:"
   },
