@@ -377,7 +377,7 @@ describe('useStudioWorkspacesByProjectIdDataset (message bus)', () => {
     expect(result.current.workspacesByProjectIdAndDataset).toEqual({
       'project1:dataset1': [
         {
-          id: 'h1ukx03sd354x6fxih242sa6-explorer',
+          id: null,
           name: 'explorer',
           title: 'Production',
           basePath: '/360/customers',

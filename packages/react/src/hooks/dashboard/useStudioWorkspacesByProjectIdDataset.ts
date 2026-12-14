@@ -8,7 +8,8 @@ import {useWindowConnection} from '../comlink/useWindowConnection'
 import {useTopic} from './useTopic'
 
 export interface DashboardResource {
-  id: string
+  /** `null` for a workspace from a legacy studio's manifest, which has no id */
+  id: string | null
   name: string
   title: string
   basePath: string
@@ -86,11 +87,7 @@ function toResources(application: DashboardApplications[number]): DashboardResou
   const workspaces =
     application.manifest === undefined
       ? (application.activeDeployment?.workspaces ?? [])
-      : (application.manifest?.workspaces ?? []).map((workspace) => ({
-          ...workspace,
-          // Manifest workspaces have no id of their own.
-          id: `${application.id}-${workspace.name}`,
-        }))
+      : (application.manifest?.workspaces ?? []).map((workspace) => ({...workspace, id: null}))
 
   return workspaces.map((workspace) => ({
     id: workspace.id,

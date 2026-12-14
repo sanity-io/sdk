@@ -31,6 +31,9 @@ function useComlinkStudioNavigator(
 
   return useCallback(
     (workspace: DashboardResource) => {
+      // Comlink resources always have an id; only manifest workspaces on the message bus lack one.
+      if (workspace.id === null) return
+
       const message: Bridge.Navigation.NavigateToResourceMessage = {
         type: 'dashboard/v1/bridge/navigate-to-resource',
         data: {
