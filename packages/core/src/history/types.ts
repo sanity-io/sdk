@@ -124,16 +124,3 @@ export interface DocumentHistoryOptions<
    */
   limit?: number
 }
-
-/**
- * Options for resolving a document's history timeline as a one-shot promise.
- *
- * @internal
- */
-export interface ResolveDocumentHistoryOptions<
-  TDataset extends string = string,
-  TProjectId extends string = string,
-> extends DocumentHistoryOptions<TDataset, TProjectId> {
-  /** Optional abort signal to cancel the pending read. */
-  signal?: AbortSignal
-}

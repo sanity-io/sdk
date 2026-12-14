@@ -6,13 +6,6 @@ import {
 } from '@sanity/types'
 import {EMPTY, expand, map, type Observable, reduce} from 'rxjs'
 
-/**
- * API version used for Content Lake History API requests.
- *
- * @internal
- */
-export const HISTORY_API_VERSION = 'v2025-05-06'
-
 const TRANSACTIONS_PAGE_SIZE = 50
 
 interface RawDocumentHistoryBaseEvent {
