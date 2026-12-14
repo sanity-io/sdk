@@ -100,6 +100,22 @@ export interface ApplicationWorkspace {
 }
 
 /**
+ * The workspaces and studio version of a legacy studio that has no deployed workspaces, read from
+ * the manifest the running studio posted (`live-manifest`), else the one cached from its host
+ * (`create-manifest`). `workspaces` holds only workspaces in projects the caller can see.
+ *
+ * @see https://www.sanity.io/docs/http-reference/applications-api
+ * @public
+ */
+export interface ApplicationManifest {
+  source: 'live-manifest' | 'create-manifest'
+  /** The studio version, or `null` when the manifest has none */
+  version: string | null
+  updatedAt: string
+  workspaces: (Omit<ApplicationWorkspace, 'id'> & {schema?: string | null})[]
+}
+
+/**
  * A resource an application accesses, embedded when `access` is included.
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
@@ -218,6 +234,18 @@ export type Application<Include extends ApplicationInclude = never> = Applicatio
   ApplicationConfigShape<Include> &
   ApplicationDeploymentShape<Include>
 
+// The API sets `manifest` only on a legacy studio with no active deployment, or one without workspaces.
+type ApplicationManifestShape<Include extends ApplicationInclude> =
+  IncludesAny<Include, 'workspaces'> extends true
+    ? | {
+          type: 'studio'
+          isLegacy: true
+          manifest: ApplicationManifest | null
+          activeDeployment?: (ApplicationDeployment<Include> & {workspaces?: []}) | null
+        }
+      | {manifest?: never}
+    : unknown
+
 /**
  * Options for listing an organization's applications.
  *
@@ -239,14 +267,24 @@ export interface ApplicationsOptions<Include extends ApplicationInclude = Applic
 }
 
 /**
- * The cursor-paginated envelope returned by `GET /applications`.
+ * The cursor-paginated envelope returned by `GET /applications`. With `workspaces` included, a
+ * legacy studio without deployed workspaces carries them on `manifest` instead, `null` when it has
+ * no manifest. Checking `manifest` narrows `type` and `isLegacy`, and its deployment to no workspaces.
+ *
+ * @example
+ * ```ts
+ * const workspaces =
+ *   app.manifest === undefined
+ *     ? (app.activeDeployment?.workspaces ?? [])
+ *     : (app.manifest?.workspaces ?? [])
+ * ```
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
  * @public
  */
 export interface ApplicationsResponse<Include extends ApplicationInclude = never> {
   nextCursor: string | null
-  data: Application<Include>[]
+  data: (Application<Include> & ApplicationManifestShape<Include>)[]
 }
 
 /** The API takes `include` as a comma-separated list; sorted so key and query agree */
