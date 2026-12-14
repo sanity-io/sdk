@@ -240,24 +240,6 @@ type ApplicationManifestShape<Include extends ApplicationInclude> =
     : unknown
 
 /**
- * An application as listed by `GET /applications`. With `workspaces` included, a legacy studio
- * without deployed workspaces carries them on `manifest` instead, `null` when it has no manifest.
- * `manifest` is set only on legacy studios, so checking it narrows `type` and `isLegacy`.
- *
- * @example
- * ```ts
- * const workspaces = app.activeDeployment?.workspaces?.length
- *   ? app.activeDeployment.workspaces
- *   : (app.manifest?.workspaces ?? [])
- * ```
- *
- * @see https://www.sanity.io/docs/http-reference/applications-api
- * @public
- */
-export type ApplicationListItem<Include extends ApplicationInclude = never> = Application<Include> &
-  ApplicationManifestShape<Include>
-
-/**
  * Options for listing an organization's applications.
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
@@ -278,14 +260,23 @@ export interface ApplicationsOptions<Include extends ApplicationInclude = Applic
 }
 
 /**
- * The cursor-paginated envelope returned by `GET /applications`.
+ * The cursor-paginated envelope returned by `GET /applications`. With `workspaces` included, a
+ * legacy studio without deployed workspaces carries them on `manifest` instead, `null` when it has
+ * no manifest. Only legacy studios carry `manifest`, so checking it narrows `type` and `isLegacy`.
+ *
+ * @example
+ * ```ts
+ * const workspaces = app.activeDeployment?.workspaces?.length
+ *   ? app.activeDeployment.workspaces
+ *   : (app.manifest?.workspaces ?? [])
+ * ```
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
  * @public
  */
 export interface ApplicationsResponse<Include extends ApplicationInclude = never> {
   nextCursor: string | null
-  data: ApplicationListItem<Include>[]
+  data: (Application<Include> & ApplicationManifestShape<Include>)[]
 }
 
 /** The API takes `include` as a comma-separated list; sorted so key and query agree */

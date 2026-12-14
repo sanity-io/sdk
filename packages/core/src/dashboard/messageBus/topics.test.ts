@@ -4,7 +4,7 @@ import {describe, expect, expectTypeOf, it} from 'vitest'
 import {
   type Application,
   type ApplicationInclude,
-  type ApplicationListItem,
+  type ApplicationsResponse,
 } from '../../applications/applications'
 import {type Installation, type InstallationInclude} from '../../installations/installations'
 import {type MessageBus} from './bus'
@@ -94,13 +94,15 @@ describe('dashboard topic types', () => {
     expectTypeOf<ValueOf<'applications.config'>>().toEqualTypeOf<ApplicationConfig[] | null>()
     expectTypeOf<ValueOf<'applications.list'>>().toEqualTypeOf<TopicResult<
       (
-        | ApplicationListItem<ApplicationInclude>
+        | ApplicationsResponse<ApplicationInclude>['data'][number]
         | LocalApplication
         | Installation<InstallationInclude>
       )[]
     > | null>()
     // Every kind joins the list value element, distinguished by shape rather than a tag.
-    expectTypeOf<ApplicationListItem<ApplicationInclude>>().toMatchTypeOf<ListedApplication>()
+    expectTypeOf<
+      ApplicationsResponse<ApplicationInclude>['data'][number]
+    >().toMatchTypeOf<ListedApplication>()
     expectTypeOf<LocalApplication>().toMatchTypeOf<ListedApplication>()
     expectTypeOf<Installation<InstallationInclude>>().toMatchTypeOf<ListedApplication>()
     expectTypeOf<Extract<ListedInterface, {type: 'tile'}>['metadata']>().toEqualTypeOf<{

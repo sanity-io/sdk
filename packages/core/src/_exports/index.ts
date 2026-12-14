@@ -21,7 +21,6 @@ export {
   type ApplicationInclude,
   type ApplicationInterface,
   type ApplicationInterfacePlacementMetadata,
-  type ApplicationListItem,
   type ApplicationManifest,
   type ApplicationsOptions,
   type ApplicationsResponse,

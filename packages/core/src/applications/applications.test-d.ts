@@ -10,7 +10,6 @@ import {
   type ApplicationDeployment,
   type ApplicationInclude,
   type ApplicationInterface,
-  type ApplicationListItem,
   type ApplicationManifest,
   applications,
   type ApplicationsResponse,
@@ -99,14 +98,14 @@ test('Application — a wide include array makes config and activeDeployment opt
   expectTypeOf<Config['mfManifest']>().toEqualTypeOf<unknown>()
 })
 
-test('ApplicationListItem — without workspaces included, no manifest', () => {
-  expectTypeOf<ApplicationListItem<'activeDeployment'>>().toEqualTypeOf<
+test('applications — without workspaces included, a listed application has no manifest', () => {
+  expectTypeOf<ApplicationsResponse<'activeDeployment'>['data'][number]>().toEqualTypeOf<
     Application<'activeDeployment'>
   >()
 })
 
-test('ApplicationListItem — a manifest narrows to a legacy studio', () => {
-  const app = {} as ApplicationListItem<'workspaces'>
+test('applications — a listed manifest narrows to a legacy studio', () => {
+  const app = {} as ApplicationsResponse<'workspaces'>['data'][number]
   expectTypeOf(app.manifest).toEqualTypeOf<ApplicationManifest | null | undefined>()
 
   if (app.manifest) {
@@ -115,8 +114,8 @@ test('ApplicationListItem — a manifest narrows to a legacy studio', () => {
   }
 })
 
-test('ApplicationListItem — only a legacy studio carries a manifest', () => {
-  type Item = ApplicationListItem<'workspaces'>
+test('applications — only a listed legacy studio carries a manifest', () => {
+  type Item = ApplicationsResponse<'workspaces'>['data'][number]
   type Listed = Application<'workspaces'>
   const manifest = {} as ApplicationManifest
 

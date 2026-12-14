@@ -5,7 +5,7 @@ import {type AccessResourceType} from '../../access/checkPermissions'
 import {
   type Application,
   type ApplicationInclude,
-  type ApplicationListItem,
+  type ApplicationsResponse,
 } from '../../applications/applications'
 import {type Installation, type InstallationInclude} from '../../installations/installations'
 import {type OrganizationBase} from '../../organization/organization'
@@ -275,7 +275,7 @@ export interface DashboardTopics {
    */
   'applications.list': StateTopicDef<TopicResult<
     (
-      | ApplicationListItem<ApplicationInclude>
+      | ApplicationsResponse<ApplicationInclude>['data'][number]
       | LocalApplication
       | Installation<InstallationInclude>
     )[]
