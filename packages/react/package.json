@@ -104,11 +104,11 @@
   "dependencies": {
     "@module-federation/runtime": "^2.9.7",
     "@sanity/client": "catalog:",
-    "@sanity/icons": "^5.4.0",
+    "@sanity/icons": "^5.4.1",
     "@sanity/message-protocol": "catalog:",
     "@sanity/sdk": "workspace:*",
     "@sanity/types": "catalog:",
-    "@sanity/ui": "5.0.0-alpha.32",
+    "@sanity/ui": "5.0.0-alpha.33",
     "react-compiler-runtime": "catalog:",
     "react-error-boundary": "catalog:",
     "rxjs": "catalog:"
