@@ -83,8 +83,12 @@ function toResources(application: DashboardApplications[number]): DashboardResou
   // Installations join the topic union without a `type`; only studios yield workspace resources.
   if (!('type' in application) || application.type !== 'studio') return []
   const url = getApplicationOrigin(application) ?? ''
-  return (application.activeDeployment?.workspaces ?? []).map((workspace) => ({
-    id: workspace.id,
+  const deployed = application.activeDeployment?.workspaces
+  const workspaces = deployed?.length ? deployed : (application.manifest?.workspaces ?? [])
+
+  return workspaces.map((workspace) => ({
+    // Manifest workspaces have no id of their own.
+    id: 'id' in workspace ? workspace.id : `${application.id}-${workspace.name}`,
     name: workspace.name,
     title: workspace.title ?? application.title,
     basePath: workspace.basePath ?? '',

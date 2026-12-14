@@ -354,6 +354,44 @@ describe('useStudioWorkspacesByProjectIdDataset (message bus)', () => {
     })
   })
 
+  it('maps a legacy studio without deployed workspaces from its manifest', () => {
+    const {id: _id, ...manifestWorkspace} = workspace
+    const legacyStudio = {
+      ...studio,
+      id: 'h1ukx03sd354x6fxih242sa6',
+      slug: null,
+      externalUrl: 'https://explorer.example.com',
+      isLegacy: true,
+      activeDeployment: {...deployment, workspaces: []},
+      manifest: {
+        source: 'live-manifest',
+        version: '3.99.0',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+        workspaces: [{...manifestWorkspace, name: 'explorer', basePath: '/360/customers'}],
+      },
+    }
+    emitApplications([legacyStudio])
+
+    const {result} = renderHookWithInstance(() => useStudioWorkspacesByProjectIdDataset())
+
+    expect(result.current.workspacesByProjectIdAndDataset).toEqual({
+      'project1:dataset1': [
+        {
+          id: 'h1ukx03sd354x6fxih242sa6-explorer',
+          name: 'explorer',
+          title: 'Production',
+          basePath: '/360/customers',
+          projectId: 'project1',
+          dataset: 'dataset1',
+          type: 'studio',
+          userApplicationId: 'h1ukx03sd354x6fxih242sa6',
+          userApplicationSlug: null,
+          url: 'https://explorer.example.com',
+        },
+      ],
+    })
+  })
+
   it('returns an empty map when the dashboard clears its applications', () => {
     emitApplications(null)
 
