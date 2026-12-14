@@ -46,9 +46,10 @@
   "packageRules": [
     {
       "description": "Every update writes a patch changeset for each published package that lists a bumped dependency, dev dependencies included. Keep first so later rules can replace postUpgradeTasks",
+      "matchPackageNames": ["*"],
       "postUpgradeTasks": {
         "commands": [
-          "pnpm changeset:renovate '{{{branchName}}}' {{#each upgrades}}'{{{depName}}}@{{{newVersion}}}' {{/each}}"
+          "pnpm changeset:renovate '{{{branchName}}}' {{#each upgrades}}'{{{packageFile}}}:{{{depName}}}@{{{newVersion}}}' {{/each}}"
         ],
         "fileFilters": [".changeset/renovate-*.md"],
         "executionMode": "branch",

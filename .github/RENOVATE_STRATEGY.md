@@ -50,7 +50,7 @@ Inventory of everything Renovate tracks. No action required.
 
 Automerge rules are scoped by **package name** (or, for apps, by file path). Everything automerges after CI passes and applicable release-age checks clear; the auto-approve workflow supplies the required approval. What releases is decided separately, by the changeset rule (see below).
 
-The first rule in `.github/renovate.json` runs a `postUpgradeTasks` hook (`pnpm changeset:renovate`) on every update. The script reads `packages/core/package.json` and `packages/react/package.json`, and writes a patch changeset for each package whose `dependencies` or `devDependencies` lists a bumped dependency. Merging the PR then ships a release through Changesets. Updates that touch neither package, such as apps, GitHub Actions and root tooling, get no changeset. The commits themselves are `chore(deps)` — Changesets, not the commit type, decides the release.
+The first rule in `.github/renovate.json` runs a `postUpgradeTasks` hook (`pnpm changeset:renovate`) on every update. The script reads `packages/core/package.json` and `packages/react/package.json`, and writes a patch changeset for each package whose `dependencies` or `devDependencies` lists a bumped dependency. The bump only counts when Renovate made it in that package's own `package.json`, or in the catalog for an entry the package references with `catalog:`. Merging the PR then ships a release through Changesets. Updates that touch neither package get no changeset, such as apps, GitHub Actions and root tooling, even when core or react lists the same dependency name. The commits themselves are `chore(deps)` — Changesets, not the commit type, decides the release.
 
 | Dependency type                                                         | Update type | Commit type                  | Triggers release? |
 | ----------------------------------------------------------------------- | ----------- | ---------------------------- | ----------------- |
@@ -63,7 +63,7 @@ Majors are never grouped — each opens its own PR (`separateMajorMinor` is on b
 
 ### Why the script reads package.json
 
-pnpm catalog deps live in `pnpm-workspace.yaml`; Renovate reports their `packageFile` as that file and their `depType` as `pnpm.catalog.<name>`, never `dependencies`. A Renovate rule scoped by file path or dep type misses them, and a rule scoped by a name list misses every dependency nobody added to it. The script checks each bumped name against the published packages' own `package.json`, so a new dependency is covered without config changes.
+pnpm catalog deps live in `pnpm-workspace.yaml`; Renovate reports their `packageFile` as that file and their `depType` as `pnpm.catalog.<name>`, never `dependencies`. A Renovate rule scoped by file path or dep type misses them, and a rule scoped by a name list misses every dependency nobody added to it. The script checks each bumped name and its `packageFile` against the published packages' own `package.json`, so a new dependency is covered without config changes.
 
 Dev dependencies count because some of them build what we publish: `@pandacss/dev` and `@sanity/pandacss-tsdown-plugin` generate `@sanity/sdk-react/components.css`, and `@sanity/pkg-utils` bundles both packages. Without a changeset, a bump that changes the published output can't be released.
 
