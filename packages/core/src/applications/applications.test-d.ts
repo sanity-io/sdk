@@ -10,6 +10,8 @@ import {
   type ApplicationDeployment,
   type ApplicationInclude,
   type ApplicationInterface,
+  type ApplicationListItem,
+  type ApplicationManifest,
   applications,
   type ApplicationsResponse,
   type ApplicationStudioConfig,
@@ -95,6 +97,44 @@ test('Application — a wide include array makes config and activeDeployment opt
   type Config = NonNullable<Wide['config']>
   expectTypeOf<Config['studio']>().toEqualTypeOf<ApplicationStudioConfig | undefined>()
   expectTypeOf<Config['mfManifest']>().toEqualTypeOf<unknown>()
+})
+
+test('ApplicationListItem — without workspaces included, no manifest', () => {
+  expectTypeOf<ApplicationListItem<'activeDeployment'>>().toEqualTypeOf<
+    Application<'activeDeployment'>
+  >()
+})
+
+test('ApplicationListItem — a manifest narrows to a legacy studio', () => {
+  const app = {} as ApplicationListItem<'workspaces'>
+  expectTypeOf(app.manifest).toEqualTypeOf<ApplicationManifest | null | undefined>()
+
+  if (app.manifest) {
+    expectTypeOf(app.type).toEqualTypeOf<'studio'>()
+    expectTypeOf(app.isLegacy).toEqualTypeOf<true>()
+  }
+})
+
+test('ApplicationListItem — only a legacy studio carries a manifest', () => {
+  type Item = ApplicationListItem<'workspaces'>
+  type Listed = Application<'workspaces'>
+  const manifest = {} as ApplicationManifest
+
+  expectTypeOf<
+    Listed & {type: 'studio'; isLegacy: true; manifest: ApplicationManifest}
+  >().toExtend<Item>()
+  expectTypeOf<Listed & {type: 'studio'; isLegacy: true; manifest: null}>().toExtend<Item>()
+  expectTypeOf<Listed & {type: 'studio'; isLegacy: true}>().toExtend<Item>()
+  expectTypeOf<Listed & {type: 'coreApp'; manifest: typeof manifest}>().not.toExtend<Item>()
+  expectTypeOf<
+    Listed & {type: 'studio'; isLegacy: false; manifest: typeof manifest}
+  >().not.toExtend<Item>()
+})
+
+test('ApplicationManifest — manifest workspaces carry no id', () => {
+  expectTypeOf<
+    Extract<keyof ApplicationManifest['workspaces'][number], 'id'>
+  >().toEqualTypeOf<never>()
 })
 
 test('applications.resolveState — resolves the pages read so far, each the wide list envelope', () => {

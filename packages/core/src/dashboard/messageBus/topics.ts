@@ -2,7 +2,11 @@ import {type Events} from '@sanity/message-protocol'
 import {type CurrentUser} from '@sanity/types'
 
 import {type AccessResourceType} from '../../access/checkPermissions'
-import {type Application, type ApplicationInclude} from '../../applications/applications'
+import {
+  type Application,
+  type ApplicationInclude,
+  type ApplicationListItem,
+} from '../../applications/applications'
 import {type Installation, type InstallationInclude} from '../../installations/installations'
 import {type OrganizationBase} from '../../organization/organization'
 
@@ -164,6 +168,8 @@ export interface ApplicationContext {
  */
 export type LocalApplication = Application<ApplicationInclude> & {
   readonly local: {readonly host: string; readonly port: number}
+  /** A dev server's workspaces are always on its `activeDeployment`. */
+  readonly manifest?: never
 }
 
 /**
@@ -268,7 +274,11 @@ export interface DashboardTopics {
    * `application` object.
    */
   'applications.list': StateTopicDef<TopicResult<
-    (Application<ApplicationInclude> | LocalApplication | Installation<InstallationInclude>)[]
+    (
+      | ApplicationListItem<ApplicationInclude>
+      | LocalApplication
+      | Installation<InstallationInclude>
+    )[]
   > | null>
   /**
    * Asks the dashboard to reload the sending application with its latest code, without reloading
