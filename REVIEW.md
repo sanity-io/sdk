@@ -46,13 +46,6 @@ patterns it lists as anti-patterns.
 - A change to `packages/core` behavior, types or exports that
   `packages/react` needs to follow, where the change updates one and not the
   other.
-- A `catalog:` entry added to `dependencies` in `packages/core/package.json`
-  or `packages/react/package.json` without adding the package to
-  `matchPackageNames` on the "Catalog runtime deps of the published packages"
-  rule in `.github/renovate.json`. Without it, Renovate bumps the dependency
-  with no changeset and the fix misses its patch release, and no CI check
-  catches it. Inline runtime dependencies, `devDependencies` and
-  `peerDependencies` are covered already.
 
 ## Always check
 
