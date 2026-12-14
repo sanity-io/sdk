@@ -4,7 +4,13 @@ import {type ClientOptions, getClientState} from '../client/clientStore'
 import {observeAppOrganizationId} from '../organization/appOrganization'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {definePagedFetcher} from '../store/fetcherStore'
-import {type LegacyUser, readUsersByIds, toSanityUser, usersByIdsSource} from './readUsersByIds'
+import {
+  getCachedUsersByIds,
+  type LegacyUser,
+  readUsersByIds,
+  toSanityUser,
+  usersByIdsSource,
+} from './readUsersByIds'
 import {type GetUsersOptions, type SanityUser, type SanityUserResponse} from './types'
 import {API_VERSION, DEFAULT_USERS_BATCH_SIZE, PROJECT_API_VERSION} from './usersConstants'
 
@@ -107,6 +113,10 @@ export const users = definePagedFetcher<[options?: GetUsersOptions], SanityUserR
             batchSize: options?.batchSize ?? DEFAULT_USERS_BATCH_SIZE,
           },
     )
+  },
+  initialData: (instance, options) => {
+    if (!options?.userIds) return undefined
+    return getCachedUsersByIds(instance, {...options, userIds: options.userIds})
   },
   fetch: (instance) => (cursor, options) => {
     if (options?.userIds) return readUsersByIds(instance, {...options, userIds: options.userIds})
