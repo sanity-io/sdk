@@ -16,19 +16,7 @@ import {
 } from '@sanity/sdk-react'
 import {Button, TextInput} from '@sanity/ui'
 import {type JSX, Suspense, useId, useState} from 'react'
-import {
-  Box,
-  Card,
-  Flex,
-  Icon,
-  IconButton,
-  Indicator,
-  IndicatorStack,
-  List,
-  Spinner,
-  Text,
-  VStack,
-} from 'ui5'
+import {Badge, Box, Card, Flex, Icon, IconButton, List, Spinner, Text, VStack} from 'ui5'
 
 import {LoadMore} from './LoadMore'
 
@@ -49,10 +37,10 @@ function createArticleHandle(documentId: string): ArticleHandle {
 
 function StatusIndicators({lastEditedDraftAt, lastEditedPublishedAt}: DocumentStatus): JSX.Element {
   return (
-    <IndicatorStack>
-      {lastEditedDraftAt && <Indicator label="Draft" tone="caution" />}
-      {lastEditedPublishedAt && <Indicator label="Published" tone="positive" />}
-    </IndicatorStack>
+    <Flex gap={1}>
+      {lastEditedDraftAt && <Badge tone="caution">Draft</Badge>}
+      {lastEditedPublishedAt && <Badge tone="positive">Published</Badge>}
+    </Flex>
   )
 }
 
