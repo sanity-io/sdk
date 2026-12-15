@@ -148,6 +148,16 @@ export interface Values {
        */
       hidden?: string[]
     }
+    board?: {
+      sort?: {
+        column: string
+        direction: 'asc' | 'desc'
+      }
+      swimlanes?: {
+        column: string
+        direction: 'asc' | 'desc'
+      }
+    }
   }
 }
 

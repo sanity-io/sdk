@@ -711,6 +711,42 @@
             }
           },
           "additionalProperties": false
+        },
+        "board": {
+          "type": "object",
+          "properties": {
+            "sort": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": ["asc", "desc"]
+                }
+              },
+              "required": ["column", "direction"],
+              "additionalProperties": false
+            },
+            "swimlanes": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": ["asc", "desc"]
+                }
+              },
+              "required": ["column", "direction"],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,
