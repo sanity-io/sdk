@@ -258,17 +258,17 @@ describe('retryRead', () => {
     expect(read.values).toEqual(['ok'])
   })
 
-  it('retries a network failure once the user signs in again while the session has ended', async () => {
-    const read = startRead(
-      [new TypeError('Failed to fetch')],
-      new BehaviorSubject<unknown>(SESSION_ENDED_CREDENTIAL),
-    )
+  it('reports a network failure while the session has ended, then retries it once the user signs in again', async () => {
+    const networkError = new TypeError('Failed to fetch')
+    const read = startRead([networkError], new BehaviorSubject<unknown>(SESSION_ENDED_CREDENTIAL))
 
     await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
     expect(read.attempts()).toBe(1)
+    expect(read.setError.mock.calls).toEqual([[networkError]])
 
     read.renewCredential()
     expect(read.values).toEqual(['ok'])
+    expect(read.setError.mock.calls).toEqual([[networkError], [undefined]])
   })
 })
 
