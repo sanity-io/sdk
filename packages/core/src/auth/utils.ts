@@ -17,9 +17,8 @@ export function toCredential(token: string | null, authMethod: AuthMethodOptions
 }
 
 /**
- * The credential clients get once a session has ended. Like the credential of an app that never
- * signed in, it sends nothing, but reads wait for the next sign-in instead of retrying: without a
- * token the browser blocks them as CORS failures, which look like a dropped network.
+ * The credential once a session has ended. It sends no token, and reads wait for the next sign-in
+ * instead of retrying.
  *
  * @internal
  */

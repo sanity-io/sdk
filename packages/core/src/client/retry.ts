@@ -194,7 +194,12 @@ export function retryRead<T>(
         shown = undefined
         setError(undefined)
       }
-      const recovering = afterSignIn(source, credential).pipe(tap(clearError))
+      const recovering = credential.observable.pipe(
+        filter((current) => current !== SESSION_ENDED_CREDENTIAL),
+        take(1),
+        switchMap(() => source),
+        tap(clearError),
+      )
 
       return retryWithCredential(recovering, credential, (error, retryCount, changed) => {
         const failure = classifyFailure(error)
@@ -222,13 +227,4 @@ export function retryRead<T>(
         return race(timer(Math.min(baseDelay * 2 ** (retryCount - 1), maxDelay)), credentialChanged)
       })
     })
-}
-
-// Subscribes to `source` once `credential` isn't the one a session that ended leaves behind
-function afterSignIn<T>(source: Observable<T>, credential: CredentialSource): Observable<T> {
-  return credential.observable.pipe(
-    filter((current) => current !== SESSION_ENDED_CREDENTIAL),
-    take(1),
-    switchMap(() => source),
-  )
 }

@@ -6,7 +6,7 @@ import {
 } from '@sanity/client'
 import {type CurrentUser} from '@sanity/types'
 import {createSelector} from 'reselect'
-import {filter} from 'rxjs'
+import {first} from 'rxjs'
 
 import {type AuthConfig, type AuthProvider} from '../config/authConfig'
 import {bindActionGlobally} from '../store/createActionBinder'
@@ -125,7 +125,7 @@ export interface AuthStoreState {
    * sign-in can wait for them before leaving the page.
    */
   pendingRevoke?: Promise<void>
-  /** Set once the auth state has been logged in, so a later state without a token is a session that ended */
+  /** True once the user has signed in, so a later logged-out state means the session ended */
   wasLoggedIn?: boolean
 }
 
@@ -208,7 +208,6 @@ export const authStore = defineStore<AuthStoreState>({
 
     return {
       authState: result.authState,
-      wasLoggedIn: result.authState.type === AuthStateType.LOGGED_IN,
       dashboardContext: result.dashboardContext,
       oauthTokens: result.oauthTokens,
       options: {
@@ -260,7 +259,7 @@ export const authStore = defineStore<AuthStoreState>({
     }
 
     const wasLoggedInSubscription = context.state.observable
-      .pipe(filter((s) => s.authState.type === AuthStateType.LOGGED_IN && !s.wasLoggedIn))
+      .pipe(first((s) => s.authState.type === AuthStateType.LOGGED_IN))
       .subscribe(() => context.state.set('setWasLoggedIn', {wasLoggedIn: true}))
 
     return () => {

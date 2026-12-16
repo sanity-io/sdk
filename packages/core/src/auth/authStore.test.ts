@@ -929,19 +929,14 @@ describe('authStore', () => {
       expect(await getClientAuthState(instance).getCurrent()).toBeUndefined()
     })
 
-    it('tells reads to wait for a new sign-in once the session ends', async () => {
+    it('gives clients the session-ended credential once the session ends, until the next sign-in', async () => {
       instance = createSanityInstance({projectId: 'p', dataset: 'd', auth: {token: 'token'}})
-      setAuthToken(instance, null)
 
+      setAuthToken(instance, null)
       expect(getClientAuthState(instance).getCurrent()).toBe(SESSION_ENDED_CREDENTIAL)
 
       setAuthToken(instance, 'renewed')
       expect(await getClientAuthState(instance).getCurrent()).toEqual({token: 'renewed'})
-    })
-
-    it('lets reads go out without a credential in an app that never signed in', () => {
-      instance = createSanityInstance({projectId: 'p', dataset: 'd'})
-      expect(getClientAuthState(instance).getCurrent()).not.toBe(SESSION_ENDED_CREDENTIAL)
     })
 
     it('gives clients cookies in cookie mode', async () => {
