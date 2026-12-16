@@ -1152,6 +1152,7 @@ it('does not send credentials with the dataset ACL request', async () => {
 })
 
 it('retries transient dataset ACL fetch failures instead of failing fatally', async () => {
+  setAuthToken(instance, 'token')
   const datasetAcl = [{filter: 'true', permissions: ['read', 'update', 'create', 'history']}]
 
   // the first attempt fails like a dropped connection; subsequent attempts succeed

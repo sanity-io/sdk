@@ -21,7 +21,7 @@ import {
   timer,
 } from 'rxjs'
 
-import {getClientErrorApiBody, getClientErrorApiType, SESSION_ENDED_CREDENTIAL} from '../auth/utils'
+import {getClientErrorApiBody, getClientErrorApiType, NO_CREDENTIAL} from '../auth/utils'
 import {DatasetAccessError} from '../document/datasetAccessError'
 import {
   OUT_OF_SYNC_RETRY_BASE_DELAY,
@@ -162,9 +162,9 @@ export function retryOnCredentialChange<T>(
  * - any other error, like a CORS error, another 4xx, or one the read raised
  *   itself, reaches `setError` and isn't retried
  *
- * While the session has ended, a network failure is treated like a 401: without
- * a token the browser blocks a read as a CORS failure, which `fetch` reports as
- * a network failure.
+ * Without a credential, a network failure is treated like a 401: without a
+ * token the browser blocks a read from an origin outside the project's CORS
+ * list, which `fetch` reports as a network failure.
  *
  * An error wrapping another, like a `PreferenceError` for a failed request, is
  * retried the way the error inside it would be.
@@ -197,7 +197,7 @@ export function retryRead<T>(
 
       return retryWithCredential(recovering, credential, (error, retryCount, changed) => {
         const failure =
-          isNetworkFailure(error) && credential.getCurrent() === SESSION_ENDED_CREDENTIAL
+          isNetworkFailure(error) && credential.getCurrent() === NO_CREDENTIAL
             ? 'session'
             : classifyFailure(error)
         const credentialChanged = changed.pipe(tap(clearError))

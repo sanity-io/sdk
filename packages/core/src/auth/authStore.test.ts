@@ -27,7 +27,7 @@ import {
   getAuthCode,
   getTokenFromLocation,
   getTokenFromStorage,
-  SESSION_ENDED_CREDENTIAL,
+  NO_CREDENTIAL,
 } from './utils'
 
 vi.mock('./utils', async (importOriginal) => {
@@ -924,19 +924,9 @@ describe('authStore', () => {
       expect(await getClientAuthState(instance).getCurrent()).toEqual({token: 'token'})
     })
 
-    it('gives clients no credential when logged out', async () => {
+    it('gives clients no credential when logged out', () => {
       instance = createSanityInstance({projectId: 'p', dataset: 'd'})
-      expect(await getClientAuthState(instance).getCurrent()).toBeUndefined()
-    })
-
-    it('gives clients the session-ended credential once the session ends, until the next sign-in', async () => {
-      instance = createSanityInstance({projectId: 'p', dataset: 'd', auth: {token: 'token'}})
-
-      setAuthToken(instance, null)
-      expect(getClientAuthState(instance).getCurrent()).toBe(SESSION_ENDED_CREDENTIAL)
-
-      setAuthToken(instance, 'renewed')
-      expect(await getClientAuthState(instance).getCurrent()).toEqual({token: 'renewed'})
+      expect(getClientAuthState(instance).getCurrent()).toBe(NO_CREDENTIAL)
     })
 
     it('gives clients cookies in cookie mode', async () => {

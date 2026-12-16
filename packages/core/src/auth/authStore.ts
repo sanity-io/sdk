@@ -6,7 +6,6 @@ import {
 } from '@sanity/client'
 import {type CurrentUser} from '@sanity/types'
 import {createSelector} from 'reselect'
-import {first} from 'rxjs'
 
 import {type AuthConfig, type AuthProvider} from '../config/authConfig'
 import {bindActionGlobally} from '../store/createActionBinder'
@@ -27,7 +26,7 @@ import {
   createLoggedInAuthState,
   getCleanedUrl,
   getDefaultLocation,
-  SESSION_ENDED_CREDENTIAL,
+  NO_CREDENTIAL,
   toCredential,
 } from './utils'
 
@@ -125,8 +124,6 @@ export interface AuthStoreState {
    * sign-in can wait for them before leaving the page.
    */
   pendingRevoke?: Promise<void>
-  /** True once the user has signed in, so a later logged-out state means the session ended */
-  wasLoggedIn?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -258,13 +255,8 @@ export const authStore = defineStore<AuthStoreState>({
       tokenRefresherRunning = true
     }
 
-    const wasLoggedInSubscription = context.state.observable
-      .pipe(first((s) => s.authState.type === AuthStateType.LOGGED_IN))
-      .subscribe(() => context.state.set('setWasLoggedIn', {wasLoggedIn: true}))
-
     return () => {
       logger.debug('Cleaning up auth subscriptions')
-      wasLoggedInSubscription.unsubscribe()
       initResult.dispose()
     }
   },
@@ -297,9 +289,6 @@ export const getTokenState = bindActionGlobally(
 const selectToken = (s: AuthStoreState) =>
   s.authState.type === AuthStateType.LOGGED_IN ? s.authState.token : null
 
-const selectSessionEnded = (s: AuthStoreState) =>
-  Boolean(s.wasLoggedIn) && s.authState.type !== AuthStateType.LOGGED_IN
-
 // Keyed on primitives so a `currentUser` fetch, which replaces `authState`,
 // does not emit a new credential and make clients reconnect their streams.
 const selectClientAuth = createSelector(
@@ -307,27 +296,19 @@ const selectClientAuth = createSelector(
     selectToken,
     (s: AuthStoreState) => s.options.authMethod,
     (s: AuthStoreState) => s.pendingCredential,
-    selectSessionEnded,
   ],
-  (token, authMethod, pending, sessionEnded) => {
-    if (pending) {
-      return pending
-    }
+  (token, authMethod, pending) => {
+    const credential = toCredential(token, authMethod)
 
-    // Cookies still go with a request after the session ends, so the API answers it with a 401
-    if (sessionEnded && authMethod !== 'cookie') {
-      return SESSION_ENDED_CREDENTIAL
-    }
-
-    return Promise.resolve(toCredential(token, authMethod))
+    return pending ?? (credential ? Promise.resolve(credential) : NO_CREDENTIAL)
   },
 )
 
 /**
  * A promise of the current credential, re-emitted when it changes or a
  * refresh starts. Clients in OAuth apps take it as their `auth` option, and
- * reads and writes retry when it changes. Once a session ends it is
- * {@link SESSION_ENDED_CREDENTIAL} until the next sign-in.
+ * reads and writes retry when it changes. Without a token it is
+ * {@link NO_CREDENTIAL}.
  *
  * @internal
  */

@@ -2,7 +2,7 @@ import {ClientError, ConnectionFailedError, CorsOriginError, ServerError} from '
 import {BehaviorSubject, concat, defer, NEVER, Observable, of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {SESSION_ENDED_CREDENTIAL} from '../auth/utils'
+import {NO_CREDENTIAL} from '../auth/utils'
 import {DatasetAccessError} from '../document/datasetAccessError'
 import {OUT_OF_SYNC_RETRY_COUNT, OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
 import {DocumentInaccessibleError} from '../document/documentInaccessibleError'
@@ -258,9 +258,9 @@ describe('retryRead', () => {
     expect(read.values).toEqual(['ok'])
   })
 
-  it('reports a network failure while the session has ended, then retries it once the user signs in again', async () => {
+  it('reports a network failure without a credential, then retries it once there is one', async () => {
     const networkError = new TypeError('Failed to fetch')
-    const read = startRead([networkError], new BehaviorSubject<unknown>(SESSION_ENDED_CREDENTIAL))
+    const read = startRead([networkError], new BehaviorSubject<unknown>(NO_CREDENTIAL))
 
     await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
     expect(read.attempts()).toBe(1)
@@ -271,10 +271,10 @@ describe('retryRead', () => {
     expect(read.setError.mock.calls).toEqual([[networkError], [undefined]])
   })
 
-  it('retries a 5xx after a backoff while the session has ended', async () => {
+  it('retries a 5xx without a credential after a backoff', async () => {
     const read = startRead(
       [new ServerError({statusCode: 503, headers: {}, body: {}})],
-      new BehaviorSubject<unknown>(SESSION_ENDED_CREDENTIAL),
+      new BehaviorSubject<unknown>(NO_CREDENTIAL),
     )
 
     await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY)
