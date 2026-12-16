@@ -424,6 +424,26 @@ snapshots:
 			},
 		},
 
+		"apps/dashboard": {
+			"dependencies": {
+				"@sanity/sdk-react": "workspace:*",
+				"@sanity/ui": "5.0.0-alpha.33",
+				"react": "catalog:",
+				"react-dom": "catalog:",
+			},
+			"devDependencies": {
+				"@playwright/test": "catalog:",
+				"@repo/config-oxlint": "workspace:*",
+				"@repo/e2e": "workspace:*",
+				"@repo/tsconfig": "workspace:*",
+				"@types/react": "catalog:",
+				"oxlint": "catalog:",
+				"sanity": "catalog:",
+				"typescript": "catalog:",
+				"vite": "catalog:",
+			},
+		},
+
 		"apps/kitchensink-react": {
 			"dependencies": {
 				"@portabletext/editor": "8.2.15",
@@ -511,26 +531,6 @@ snapshots:
 				"@vitejs/plugin-react": "catalog:",
 				"oxlint": "catalog:",
 				"rimraf": "catalog:",
-				"typescript": "catalog:",
-				"vite": "catalog:",
-			},
-		},
-
-		"apps/dashboard": {
-			"dependencies": {
-				"@sanity/sdk-react": "workspace:*",
-				"@sanity/ui": "5.0.0-alpha.33",
-				"react": "catalog:",
-				"react-dom": "catalog:",
-			},
-			"devDependencies": {
-				"@playwright/test": "catalog:",
-				"@repo/config-oxlint": "workspace:*",
-				"@repo/e2e": "workspace:*",
-				"@repo/tsconfig": "workspace:*",
-				"@types/react": "catalog:",
-				"oxlint": "catalog:",
-				"sanity": "catalog:",
 				"typescript": "catalog:",
 				"vite": "catalog:",
 			},
@@ -735,7 +735,7 @@ snapshots:
 				"@sanity/message-protocol": "catalog:",
 				"@sanity/sdk": "workspace:*",
 				"@sanity/types": "catalog:",
-				"@sanity/ui": "5.0.0-alpha.33",
+				"@sanity/ui": "5.0.0-alpha.34",
 				"react-compiler-runtime": "catalog:",
 				"react-error-boundary": "catalog:",
 				"rxjs": "catalog:",
@@ -8624,6 +8624,31 @@ snapshots:
 
 		"@sanity/ui@5.0.0-alpha.33": {
 			"integrity": "sha512-JOsOqRsINNb1vgyEJ6OjWeK19oZg4jqgk1Eq5L0GOLGcefpT48uTu1iNBRUu+YEUxjaSaLUvAOxm4ikSEEmxSg==",
+			"engines": {"node": ">=20.19 <22 || >=22.12"},
+			"hasBin": true,
+			"peerDependencies": {
+				"react": {
+					"specifier": "^19.2",
+					"version": "19.3.1",
+				},
+				"react-dom": {
+					"specifier": "^19.2",
+					"version": "19.3.1",
+				},
+			},
+			"dependencies": {
+				"@sanity-labs/design-tokens": "0.0.2-alpha.13",
+				"@sanity/icons": "5.4.1",
+				"clsx": "2.1.1",
+				"comment-json": "5.0.0",
+				"dialog-closedby-polyfill": "1.3.0",
+				"interestfor": "1.0.10",
+				"react-refractor": "4.0.0",
+			},
+		},
+
+		"@sanity/ui@5.0.0-alpha.34": {
+			"integrity": "sha512-pJGMABi/IrLQzb7T7Ah5xxos9x/5le8ofr2rjcOu72c7qLlS7c4kANVeYj9WSAVjtyhWiICB4IDbXo+NstiQpw==",
 			"engines": {"node": ">=20.19 <22 || >=22.12"},
 			"hasBin": true,
 			"peerDependencies": {
