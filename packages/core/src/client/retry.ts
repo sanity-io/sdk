@@ -16,12 +16,13 @@ import {
   type Observable,
   race,
   retry,
+  switchMap,
   take,
   tap,
   timer,
 } from 'rxjs'
 
-import {getClientErrorApiBody, getClientErrorApiType} from '../auth/utils'
+import {getClientErrorApiBody, getClientErrorApiType, SESSION_ENDED_CREDENTIAL} from '../auth/utils'
 import {DatasetAccessError} from '../document/datasetAccessError'
 import {
   OUT_OF_SYNC_RETRY_BASE_DELAY,
@@ -162,6 +163,10 @@ export function retryOnCredentialChange<T>(
  * - any other error, like a CORS error, another 4xx, or one the read raised
  *   itself, reaches `setError` and isn't retried
  *
+ * No attempt goes out while the session has ended: without a token the browser
+ * blocks a read as a CORS failure, which looks like a dropped network, so the
+ * read waits for the next sign-in instead of retrying on a timer.
+ *
  * An error wrapping another, like a `PreferenceError` for a failed request, is
  * retried the way the error inside it would be.
  *
@@ -189,7 +194,7 @@ export function retryRead<T>(
         shown = undefined
         setError(undefined)
       }
-      const recovering = source.pipe(tap(clearError))
+      const recovering = afterSignIn(source, credential).pipe(tap(clearError))
 
       return retryWithCredential(recovering, credential, (error, retryCount, changed) => {
         const failure = classifyFailure(error)
@@ -217,4 +222,13 @@ export function retryRead<T>(
         return race(timer(Math.min(baseDelay * 2 ** (retryCount - 1), maxDelay)), credentialChanged)
       })
     })
+}
+
+// Subscribes to `source` once `credential` isn't the one a session that ended leaves behind
+function afterSignIn<T>(source: Observable<T>, credential: CredentialSource): Observable<T> {
+  return credential.observable.pipe(
+    filter((current) => current !== SESSION_ENDED_CREDENTIAL),
+    take(1),
+    switchMap(() => source),
+  )
 }

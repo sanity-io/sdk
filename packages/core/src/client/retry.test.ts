@@ -2,6 +2,7 @@ import {ClientError, ConnectionFailedError, CorsOriginError, ServerError} from '
 import {BehaviorSubject, concat, defer, NEVER, Observable, of, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {SESSION_ENDED_CREDENTIAL} from '../auth/utils'
 import {DatasetAccessError} from '../document/datasetAccessError'
 import {OUT_OF_SYNC_RETRY_COUNT, OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
 import {DocumentInaccessibleError} from '../document/documentInaccessibleError'
@@ -251,6 +252,32 @@ describe('retryRead', () => {
 
   it('retries a transient failure right away when the credential changes', () => {
     const read = startRead([new ServerError({statusCode: 503, headers: {}, body: {}})])
+
+    read.renewCredential()
+
+    expect(read.values).toEqual(['ok'])
+  })
+  it('holds a retry while the session has ended, then sends it once the user signs in again', async () => {
+    const credentials = new BehaviorSubject<unknown>(Promise.resolve({token: 'initial'}))
+    const read = startRead(
+      [new TypeError('Failed to fetch'), new TypeError('Failed to fetch')],
+      credentials,
+    )
+
+    credentials.next(SESSION_ENDED_CREDENTIAL)
+    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
+    expect(read.attempts()).toBe(1)
+
+    read.renewCredential()
+    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY)
+
+    expect(read.values).toEqual(['ok'])
+    expect(read.attempts()).toBe(3)
+  })
+
+  it('sends no read until the user signs in when the session has already ended', () => {
+    const read = startRead([], new BehaviorSubject<unknown>(SESSION_ENDED_CREDENTIAL))
+    expect(read.attempts()).toBe(0)
 
     read.renewCredential()
 

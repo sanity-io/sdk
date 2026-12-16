@@ -17,6 +17,15 @@ export function toCredential(token: string | null, authMethod: AuthMethodOptions
 }
 
 /**
+ * The credential clients get once a session has ended. Like the credential of an app that never
+ * signed in, it sends nothing, but reads wait for the next sign-in instead of retrying: without a
+ * token the browser blocks them as CORS failures, which look like a dropped network.
+ *
+ * @internal
+ */
+export const SESSION_ENDED_CREDENTIAL: Promise<ClientAuth> = Promise.resolve(undefined)
+
+/**
  * Creates a properly initialized {@link LoggedInAuthState}.
  *
  * For stamped tokens (containing `"-st"`), `lastTokenRefresh` is set to
