@@ -1,8 +1,8 @@
-import {type MutationEvent} from '@sanity/client'
 import {lastValueFrom, Observable, of} from 'rxjs'
 import {toArray} from 'rxjs/operators'
 import {describe, expect, it, vi} from 'vitest'
 
+import {type DocumentMutationChangeEvent} from './documentChangeSource'
 import {
   DeadlineExceededError,
   type ListenerEvent,
@@ -51,21 +51,17 @@ function createMutationEvent({
   resultRev: string | undefined
   transition?: 'update' | 'appear' | 'disappear'
   docId?: string
-}): MutationEvent {
+}): DocumentMutationChangeEvent {
   return {
     type: 'mutation',
     documentId: docId,
-    eventId: id,
     identity: 'user',
     mutations: [],
     timestamp: new Date().toISOString(),
     transactionId: `tx-${id}`,
-    transactionCurrentEvent: 0,
-    transactionTotalEvents: 1,
     previousRev,
     resultRev,
     transition,
-    visibility: 'query',
   }
 }
 
@@ -333,7 +329,11 @@ describe('remoteAfter', () => {
 
   it("builds the stored document from the event's effects, with _rev from the result", () => {
     expect(
-      remoteAfter({...event, mutations, effects} as MutationEvent, 'drafts.post-1', previous),
+      remoteAfter(
+        {...event, mutations, effects} as DocumentMutationChangeEvent,
+        'drafts.post-1',
+        previous,
+      ),
     ).toEqual({
       ...previous,
       title: 'Hello brave world',
@@ -345,7 +345,7 @@ describe('remoteAfter', () => {
 
   it('replays the mutations when the event has no effects', () => {
     expect(
-      remoteAfter({...event, mutations} as MutationEvent, 'drafts.post-1', previous),
+      remoteAfter({...event, mutations} as DocumentMutationChangeEvent, 'drafts.post-1', previous),
     ).toMatchObject({
       title: 'Hello brave world',
       tags: ['news', 'sports', 'tech'],

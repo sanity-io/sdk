@@ -1,5 +1,96 @@
 # Changelog
 
+## 3.21.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.20.0...sdk-v3.21.0)
+
+_2026-12-11_
+
+### Features
+
+- Preference keys and their value types now match the preferences API. ([#1719](https://github.com/sanity-io/sdk/pull/1719)) ([a8b19b8](https://github.com/sanity-io/sdk/commit/a8b19b85b23210a39fcb51513505bc7b218d1a43)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **core:** In OAuth mode, the SDK's telemetry now reports sign-ins, token renewals, why a session ended and requests sent again after a rejected token, with the same consent rule as its other events. None of it holds a token, an identifier, a URL or text from the server. Events that happen while the user is signed out are kept in the browser's storage, as long as the last user signed in there allowed telemetry, and sent after the next sign-in. ([#1743](https://github.com/sanity-io/sdk/pull/1743)) ([e0eaac7](https://github.com/sanity-io/sdk/commit/e0eaac7f59982d51548920429133c9728cebcb0f)) by [@joshuaellis](https://github.com/joshuaellis)
+- **core:** Apps opened in the Dashboard, on `<organization>.sanity.run`, now send the SDK's usage telemetry, with the same consent rule as other Sanity-hosted domains. While the user is signed out, telemetry sends nothing instead of requests the API would refuse. ([#1742](https://github.com/sanity-io/sdk/pull/1742)) ([71eab6c](https://github.com/sanity-io/sdk/commit/71eab6c2dda330cc5fe7516bd2fdf841bbcb8cd8)) by [@joshuaellis](https://github.com/joshuaellis)
+
+### Bug Fixes
+
+- When the dataset ACL request returns no entries, document hooks now throw a `DatasetAccessError` instead of opening a listener that the API rejects. `AuthBoundary` shows the project access screen for it, saying the signed-in account can't read the dataset, in place of the generic "EventSource connection failed" error. ([#1725](https://github.com/sanity-io/sdk/pull/1725)) ([28d3eb1](https://github.com/sanity-io/sdk/commit/28d3eb1f9235cbf2c84216e2dd3484d53629b5f6)) by [@joshuaellis](https://github.com/joshuaellis)
+- **react:** `useUserPreference`, `useUserPreferenceList` and `useUsers` follow the Dashboard's organization when the call names none. When the organization changes, they show the new organization's data even if nothing else re-renders the component. Before, `useUsers` kept showing the first organization's users. ([#1733](https://github.com/sanity-io/sdk/pull/1733)) ([35fc383](https://github.com/sanity-io/sdk/commit/35fc38368ec519db72da4a6b9f64883e92f0341d)) by [@joshuaellis](https://github.com/joshuaellis)
+
+  In the Dashboard, `useOrganizationId` now suspends until the Dashboard publishes its organization, like the other Dashboard hooks, instead of returning `undefined` first.
+- **core:** A read whose answer is missing a field it's identified by, like an organization without an `id`, now fails with an error instead of waiting for ever. ([#1732](https://github.com/sanity-io/sdk/pull/1732)) ([fa62cb2](https://github.com/sanity-io/sdk/commit/fa62cb2d783d8e6f40f65e2a129ccf5e06a21f54)) by [@joshuaellis](https://github.com/joshuaellis)
+- After a user signs out of an OAuth app, or Sanity refuses or they decline the sign-in (`invalid_target`, `access_denied`), the next sign-in shows Sanity's login form, so they can sign in with another account. Before, their sanity.io session signed them straight back in with the same account. `logout()` and `revokeOAuthTokens()` take an optional `reason` for a sign-out the user didn't ask for, such as an expired session or retrying a failed sign-in; that one signs them back in as before. ([#1741](https://github.com/sanity-io/sdk/pull/1741)) ([05599a0](https://github.com/sanity-io/sdk/commit/05599a0bc5267bf74b4d367bf0d846ebf5b0da5d)) by [@joshuaellis](https://github.com/joshuaellis)
+- **core:** When the API rejects an OAuth access token before it expires, such as one revoked early, the SDK now refreshes the token and sends the request again once, instead of signing the user out. If the API rejects the refreshed token too, the session ends. Requests that carried their own token, and requests sent before a newer sign-in, are not sent again. `OAuthTokens` has a new optional `signedInAt`, the time the user signed in, which a refresh keeps. ([#1737](https://github.com/sanity-io/sdk/pull/1737)) ([7e17792](https://github.com/sanity-io/sdk/commit/7e177923a54e7a62ca6732145d9fc14d2f825830)) by [@joshuaellis](https://github.com/joshuaellis)
+- **core:** OAuth sign-in renews an access token that expired while the computer slept as soon as the tab is shown, before the app's requests use it. A tab left in the background renews once and then waits until it is shown, and the SDK signs the user out without a request once the refresh token has passed the `refresh_token_timeout` the token endpoint gave it. `OAuthTokens` has that time as `refreshTokenExpiresAt`. ([#1740](https://github.com/sanity-io/sdk/pull/1740)) ([bb0588c](https://github.com/sanity-io/sdk/commit/bb0588c4512b2b870acc5e13f90810798c01a7db)) by [@joshuaellis](https://github.com/joshuaellis)
+- **core:** An OAuth token renewal now signs the user out only when the token endpoint says the session can't be renewed: the refresh token was refused (`invalid_grant`), the OAuth client was deleted (`invalid_client`), or the client is no longer allowed to renew (`unauthorized_client`). Any other failure, such as a malformed request or a 403 or 404 from a proxy, keeps the user signed in while their access token is still valid, and the next renewal tries again. ([#1736](https://github.com/sanity-io/sdk/pull/1736)) ([eee8e89](https://github.com/sanity-io/sdk/commit/eee8e89710ea16811812cdd49b0e3a56e2c0e3dc)) by [@joshuaellis](https://github.com/joshuaellis)
+- **core:** Signing out of an OAuth app now clears the stored tokens straight away, so other tabs sign out at once and a tab closed mid-sign-out leaves no tokens in the browser. The SDK then revokes both the access token and the refresh token in the background. Before, it waited for the revoke request before clearing anything, and revoked only one token. `logout()` and `revokeOAuthTokens()` now resolve without waiting for the revoke requests. A sign-in started right after a sign-out waits up to 2 seconds for them before leaving the page, since leaving would cancel them. ([#1745](https://github.com/sanity-io/sdk/pull/1745)) ([012ad5b](https://github.com/sanity-io/sdk/commit/012ad5be641b2b05f804e0217661cd4c1cc1bae0)) by [@joshuaellis](https://github.com/joshuaellis)
+
+## 3.20.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.19.0...sdk-v3.20.0)
+
+_2026-12-09_
+
+### Features
+
+- **core:** Comments now include `createdByActorId`, the OAuth actor (such as an MCP server or app) that created the comment, when the API records one. `authorId` now prefers the attributed author, falling back to the creator. ([#1664](https://github.com/sanity-io/sdk/pull/1664)) ([ffde111](https://github.com/sanity-io/sdk/commit/ffde1119476284584e5341bb3ca9dcba5e9d25a3)) by [@hermanwikner](https://github.com/hermanwikner)
+
+  Use `getOAuthActorState(instance, actorId)` to get the actor's `displayName`. It's `null` when the actor was deleted or can't be found.
+
+### Bug Fixes
+
+- **deps:** Accept v7 of `@sanity/types` and `groq` alongside v6 (`^6.27.0 || ^7.0.0`), so apps and Studios on v7 share one copy of each with the SDK instead of installing a second, v6 copy. ([#1723](https://github.com/sanity-io/sdk/pull/1723)) ([a1eaac3](https://github.com/sanity-io/sdk/commit/a1eaac3a80f4e8ebb13277d26edef290ba0d4d85)) by [@stipsan](https://github.com/stipsan)
+
+  New installs now resolve both packages to v7, which requires Node.js 22.21 or later (v6 required 22.12). On earlier Node.js 22 releases, package managers that enforce `engines`, such as Yarn 1, refuse to install v7, so upgrade Node.js or keep v6 in your lockfile.
+- **react:** Hooks that read through the fetcher cache, like `useApplications`, no longer refetch on a re-render once their data is more than 30 seconds old. They keep one subscription while the instance and options are unchanged, including when the options are passed as a new but equal object on each render. A preference that names no organization still follows the Dashboard's current one. ([#1684](https://github.com/sanity-io/sdk/pull/1684)) ([98aac28](https://github.com/sanity-io/sdk/commit/98aac2873ea69326661c355b979bda222fd74018)) by [@annez](https://github.com/annez)
+- **deps:** Update dependencies: `@sanity/id-utils@2.0.0` ([#1693](https://github.com/sanity-io/sdk/pull/1693)) ([1556a4e](https://github.com/sanity-io/sdk/commit/1556a4e46bec39244faf3d7e94ad5cb256fa7741)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@module-federation/runtime@2.9.7` ([#1695](https://github.com/sanity-io/sdk/pull/1695)) ([0e0ab5c](https://github.com/sanity-io/sdk/commit/0e0ab5cb0420c05a8997c7a754428a71b41e8f87)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sanity/client@8.18.0`, `@sanity/pkg-utils@14.3.4`, `@sanity/types@6.27.0` ([#1668](https://github.com/sanity-io/sdk/pull/1668)) ([426e90d](https://github.com/sanity-io/sdk/commit/426e90de17447ac251f77dc5996981c10b2dcdab)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.23.0` ([#1697](https://github.com/sanity-io/sdk/pull/1697)) ([95dab64](https://github.com/sanity-io/sdk/commit/95dab6443fe311d3032ac60422e6fdbbbd9123ee)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **core:** In OAuth mode, a sign-in the app started now replaces any session the browser still holds, so signing in again finishes even when Sanity has rejected the older session. Before, the stored session took priority, the new sign-in was never completed, and the app went back to the consent screen in a loop. A refused sign-in still keeps the stored session. ([#1705](https://github.com/sanity-io/sdk/pull/1705)) ([f8c5e06](https://github.com/sanity-io/sdk/commit/f8c5e062382bbbd0b84f37a7cd99f61ab8c72f6a)) by [@joshuaellis](https://github.com/joshuaellis)
+- **core:** Logging out while an OAuth token refresh is in progress no longer signs the user back in when the refresh finishes. The refresh now discards the tokens it received and revokes them. ([#1722](https://github.com/sanity-io/sdk/pull/1722)) ([eea3281](https://github.com/sanity-io/sdk/commit/eea3281b4c03c4107eda8af3fe8110debf7ab773)) by [@joshuaellis](https://github.com/joshuaellis)
+
+## 3.19.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.18.0...sdk-v3.19.0)
+
+_2026-12-03_
+
+### Features
+
+- **core:** Export `retryRead`, `retryWithCredential` and `getClientAuthState` from `@sanity/sdk/_internal`, so Dashboard can retry a refused read the same way the SDK does. ([#1690](https://github.com/sanity-io/sdk/pull/1690)) ([be6e7c7](https://github.com/sanity-io/sdk/commit/be6e7c7973cb8172be752f1c82b5589a567b0a21)) by [@joshuaellis](https://github.com/joshuaellis)
+- **users:** `useUsers` and the core `users` fetcher now accept a `userIds` option to resolve a specific list of users instead of paginating the full directory. Unknown or inaccessible IDs are omitted rather than throwing an error. ([#1629](https://github.com/sanity-io/sdk/pull/1629)) ([a100afe](https://github.com/sanity-io/sdk/commit/a100afec6679736b8ab1d678ef5830792eeaeae5)) by [@binoy14](https://github.com/binoy14)
+- **react:** `useAllReleases` now accepts an optional `state` option to return only releases in a given lifecycle state, or in any of a list of states, for example `useAllReleases({state: ['published', 'archived']})`. Without it, the hook still returns every release. ([#1685](https://github.com/sanity-io/sdk/pull/1685)) ([fa2cc8a](https://github.com/sanity-io/sdk/commit/fa2cc8a72d497baeb4e4733eab4f5f354e1e732b)) by [@claude](https://github.com/apps/claude)
+
+### Bug Fixes
+
+- **dashboard:** Views and web workers carry their application-qualified `moduleId` again, so hosts can load them. ([#1678](https://github.com/sanity-io/sdk/pull/1678)) ([4ec24f9](https://github.com/sanity-io/sdk/commit/4ec24f97d774bdbf170911ff7d8325b31af58969)) by [@gu-stav](https://github.com/gu-stav)
+- **core:** The projection store now validates a document ID and hashes its projection once per state source instead of on every read. Validating an ID throws and catches two errors internally, so with many projections mounted this used to take most of the CPU time on each store update. ([#1687](https://github.com/sanity-io/sdk/pull/1687)) ([52bd211](https://github.com/sanity-io/sdk/commit/52bd211f807c1cae3918fd2154e3f01eff6f327c)) by [@claude](https://github.com/apps/claude)
+- **deps:** Update dependencies: `groq@6.27.0`, `sanity@6.27.0` ([#1680](https://github.com/sanity-io/sdk/pull/1680)) ([aada9b6](https://github.com/sanity-io/sdk/commit/aada9b6225d1ab93c1b49f7d14c451fa2a57e9ec)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+
+## 3.18.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.17.0...sdk-v3.18.0)
+
+_2026-12-01_
+
+### Features
+
+- **sdk:** Export the `DashboardApplication` types from `@sanity/sdk/dashboard`. ([#1643](https://github.com/sanity-io/sdk/pull/1643)) ([51c2d9b](https://github.com/sanity-io/sdk/commit/51c2d9b51bf82a14fa8ae9df3ee428821a96f42d)) by [@gu-stav](https://github.com/gu-stav)
+- **dashboard:** Views from `useView`, `usePanel`, `useTile` and `useAssetSource` carry their full `application`, views and web workers carry a flat `entry`, and `useView` also returns window views. `ViewApplication`, `DashboardApplicationBase`, `Dock` and `view.module` are removed from `@sanity/sdk/dashboard`. ([#1652](https://github.com/sanity-io/sdk/pull/1652)) ([f7b87a5](https://github.com/sanity-io/sdk/commit/f7b87a5220512d12c9bc2acd52a0feec8f919b85)) by [@gu-stav](https://github.com/gu-stav)
+- An organization's `slug` is now `null` unless the organization is on a Growth or Enterprise plan and its slug can be used in a URL. ([#1644](https://github.com/sanity-io/sdk/pull/1644)) ([c1fe686](https://github.com/sanity-io/sdk/commit/c1fe68644ff220fe177e89857edb8703cb5005a1)) by [@joshuaellis](https://github.com/joshuaellis)
+- Preference keys and their value types now match the preferences API. ([#1663](https://github.com/sanity-io/sdk/pull/1663)) ([6d68d09](https://github.com/sanity-io/sdk/commit/6d68d09d8538296dd658c2c8ca6916e7c728e8ae)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **core:** A favorite on `favorites.documents` can come from any SDK app, so `FavoriteDocument['application']` is a `studio`, `canvas`, `installation` or `coreApp`. Media Library favorites now come from its `installation`, and the `media-library` type is removed. ([#1673](https://github.com/sanity-io/sdk/pull/1673)) ([04ed81b](https://github.com/sanity-io/sdk/commit/04ed81b3b9b24b7137fd2846ccf709e5d090c9a7)) by [@joshuaellis](https://github.com/joshuaellis)
+
+### Bug Fixes
+
+- **core:** Fix installation and application access resource types to match the Applications API. ([#1661](https://github.com/sanity-io/sdk/pull/1661)) ([c13ccd9](https://github.com/sanity-io/sdk/commit/c13ccd9c95e4d68b30d52fb3a031138c5a0e8c5e)) by [@gu-stav](https://github.com/gu-stav)
+- **deps:** Update dependencies: `groq-js@2.0.4` ([#1667](https://github.com/sanity-io/sdk/pull/1667)) ([c683cf3](https://github.com/sanity-io/sdk/commit/c683cf3ed20f63f4a19a9714b14d0ad04e8ed574)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@module-federation/runtime@2.9.4` ([#1649](https://github.com/sanity-io/sdk/pull/1649)) ([dd4275f](https://github.com/sanity-io/sdk/commit/dd4275fd2fa598793b02692ecf5c49b81ba937ba)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.20.0` ([#1650](https://github.com/sanity-io/sdk/pull/1650)) ([c3042a0](https://github.com/sanity-io/sdk/commit/c3042a0455434120bf24d225a5473a472a964f2a)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- The OAuth sign-in APIs (the `auth.oauth` config, the OAuth actions and hooks, and `OAuthTokens`) are now marked beta, so they can change in a minor release. ([#1656](https://github.com/sanity-io/sdk/pull/1656)) ([644b4e6](https://github.com/sanity-io/sdk/commit/644b4e69d7ad8ea0c680d589d798548b20649767)) by [@joshuaellis](https://github.com/joshuaellis)
+- When the authorization server refuses an OAuth sign-in, the error in the `ERROR` auth state is now an `OAuthError` whose `code` and `description` hold the server's `error` and `error_description`, so an app can tell an account without access (`invalid_target`) from other failures. `OAuthError` extends the newly exported `AuthError`, which `AuthBoundary` throws for every sign-in failure, so a `LoginErrorComponent` can check for either. Other OAuth sign-in failures in the `ERROR` auth state are now an `AuthError` too, with the original error as `cause`. `LoginError`, the screen `AuthBoundary` shows by default, is exported, so a `LoginErrorComponent` can show its own screen for some errors and the default for the rest. ([#1653](https://github.com/sanity-io/sdk/pull/1653)) ([84b7923](https://github.com/sanity-io/sdk/commit/84b79232b69a64936a8ddb90a073bdd45995a728)) by [@joshuaellis](https://github.com/joshuaellis)
+
 ## 3.17.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.16.0...sdk-v3.17.0)

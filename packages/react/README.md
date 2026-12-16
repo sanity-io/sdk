@@ -14,7 +14,7 @@ React hooks for creating Sanity applications. Live by default, optimistic update
 ### 1. Setup (2 min)
 
 ```bash
-npx sanity@latest init --template app-quickstart
+npm create sanity@latest -- --template app-quickstart
 cd your-app
 npm run dev
 ```

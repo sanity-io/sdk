@@ -69,29 +69,32 @@ const loadModules = (
   if (entry === null) return {...application, views, webWorkers}
 
   for (const extension of interfaces) {
+    // The federation id hosts load, with the application id as the remote name.
+    const moduleId = `${application.id}/${extension.moduleId}`
+
     switch (extension.type) {
       case 'worker': {
-        webWorkers.push({...extension, entry})
+        webWorkers.push({...extension, entry, moduleId})
         break
       }
       case 'app': {
         const {type: _type, ...view} = extension
-        views.push({...view, surface: 'window', entry})
+        views.push({...view, surface: 'window', entry, moduleId})
         break
       }
       case 'panel': {
         const {type, ...view} = extension
-        views.push({...view, surface: type, entry})
+        views.push({...view, surface: type, entry, moduleId})
         break
       }
       case 'tile': {
         const {type, ...view} = extension
-        views.push({...view, surface: type, entry})
+        views.push({...view, surface: type, entry, moduleId})
         break
       }
       case 'asset_source': {
         const {type, ...view} = extension
-        views.push({...view, surface: type, entry})
+        views.push({...view, surface: type, entry, moduleId})
         break
       }
     }

@@ -21,6 +21,7 @@ export {
   type ApplicationInclude,
   type ApplicationInterface,
   type ApplicationInterfacePlacementMetadata,
+  type ApplicationManifest,
   type ApplicationsOptions,
   type ApplicationsResponse,
   type ApplicationStudioConfig,
@@ -48,7 +49,7 @@ export {
 } from '../auth/authStore'
 export {observeOrganizationVerificationState} from '../auth/getOrganizationVerificationState'
 export {handleAuthCallback} from '../auth/handleAuthCallback'
-export {logout} from '../auth/logout'
+export {logout, type LogoutOptions} from '../auth/logout'
 export {
   getOAuthTokensState,
   handleOAuthCallback,
@@ -217,6 +218,8 @@ export {
   type InstallationsOptions,
   type InstallationsResponse,
 } from '../installations/installations'
+export {getOAuthActorState, oauthActor} from '../oauthActors/oauthActor'
+export {type OAuthActor, type OAuthActorState} from '../oauthActors/types'
 export {organization} from '../organization/organization'
 export {
   type Organization,

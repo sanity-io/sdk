@@ -3,9 +3,9 @@ import {filter, firstValueFrom} from 'rxjs'
 import {bindActionByResourceAndPerspective} from '../store/createActionBinder'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {type ResolveProjectionResult} from '../typegen/resolve'
-import {getProjectionState, type ProjectionOptions} from './getProjectionState'
+import {getProjectionState} from './getProjectionState'
 import {projectionStore} from './projectionStore'
-import {type ProjectionValuePending} from './types'
+import {type ProjectionOptions, type ProjectionValuePending} from './types'
 
 /** @beta */
 export function resolveProjection<

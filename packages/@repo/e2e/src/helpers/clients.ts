@@ -1,6 +1,7 @@
 import {createClient, type SanityClient} from '@sanity/client'
 
 import {getE2EEnv} from './getE2EEnv'
+import {withRateLimitBypass} from './rateLimitBypass'
 
 const env = getE2EEnv()
 
@@ -10,6 +11,7 @@ const baseConfig = {
   useCdn: false,
   apiVersion: '2025-06-01',
   apiHost: 'https://api.sanity.work',
+  headers: withRateLimitBypass(),
 }
 
 const clients: Record<string, SanityClient> = {}
@@ -34,6 +36,7 @@ export function getMediaLibraryClient(): SanityClient {
       useCdn: false,
       apiVersion: '2025-06-01',
       apiHost: 'https://api.sanity.work',
+      headers: withRateLimitBypass(),
       resource: {
         type: 'media-library',
         id: env.SANITY_APP_E2E_MEDIA_LIBRARY_ID,
@@ -53,6 +56,7 @@ export function getCanvasClient(): SanityClient {
       useCdn: false,
       apiVersion: '2025-06-01',
       apiHost: 'https://api.sanity.work',
+      headers: withRateLimitBypass(),
       resource: {
         type: 'canvas',
         id: env.SANITY_APP_E2E_CANVAS_ID,

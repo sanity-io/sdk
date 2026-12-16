@@ -16,9 +16,8 @@ jobs:
       contents: read # for checkout
       id-token: write # to enable use of OIDC for npm provenance
     runs-on: ubuntu-latest
-    env:
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+    # No TURBO_TOKEN: pull request CI can write to the Turbo remote cache, so the
+    # packages are built from the checked-out source.
     steps:
       # Dispatching on main would enter pre-release mode there, dragging the
       # Version PR and next snapshots into rc mode. Refuse.
@@ -42,7 +41,7 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.generate-token.outputs.token }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           cache: pnpm
           node-version: lts/*

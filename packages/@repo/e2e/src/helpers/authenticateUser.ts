@@ -1,6 +1,7 @@
 import {type BrowserContext} from '@playwright/test'
 
 import {getE2EEnv} from './getE2EEnv'
+import {routeRateLimitBypass} from './rateLimitBypass'
 
 const env = getE2EEnv()
 
@@ -18,6 +19,8 @@ export const authenticateUser = async (
   context: BrowserContext,
   config: AuthConfig,
 ): Promise<void> => {
+  await routeRateLimitBypass(context)
+
   const response = await context.request.post('https://accounts.sanity.work/api/v1/login', {
     headers: {
       'Content-Type': 'application/json',

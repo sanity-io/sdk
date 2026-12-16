@@ -8,7 +8,8 @@ import {useWindowConnection} from '../comlink/useWindowConnection'
 import {useTopic} from './useTopic'
 
 export interface DashboardResource {
-  id: string
+  /** `null` for a workspace from a legacy studio's manifest, which has no id */
+  id: string | null
   name: string
   title: string
   basePath: string
@@ -83,7 +84,12 @@ function toResources(application: DashboardApplications[number]): DashboardResou
   // Installations join the topic union without a `type`; only studios yield workspace resources.
   if (!('type' in application) || application.type !== 'studio') return []
   const url = getApplicationOrigin(application) ?? ''
-  return (application.activeDeployment?.workspaces ?? []).map((workspace) => ({
+  const workspaces =
+    application.manifest === undefined
+      ? (application.activeDeployment?.workspaces ?? [])
+      : (application.manifest?.workspaces ?? []).map((workspace) => ({...workspace, id: null}))
+
+  return workspaces.map((workspace) => ({
     id: workspace.id,
     name: workspace.name,
     title: workspace.title ?? application.title,

@@ -28,3 +28,6 @@ docs
 .env
 
 .fallow
+
+packages/react/styled-system
+**/test-results/

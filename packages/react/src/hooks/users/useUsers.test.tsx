@@ -1,9 +1,10 @@
 import {ClientError} from '@sanity/client'
 import {createSanityInstance, type SanityUser} from '@sanity/sdk'
+import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
 import {act, renderHook as renderBareHook} from '@testing-library/react'
 import {type ReactNode} from 'react'
 import {type Observable, of, Subject, throwError} from 'rxjs'
-import {beforeEach, expect, it, vi} from 'vitest'
+import {beforeEach, expect, it, onTestFinished, vi} from 'vitest'
 
 import {renderHook} from '../../../test/test-utils'
 import {ResourceProvider} from '../../context/ResourceProvider'
@@ -15,6 +16,7 @@ interface Options {
   projectId?: string
   organizationId?: string
   batchSize?: number
+  userIds?: string[]
 }
 interface Page {
   data: SanityUser[]
@@ -145,6 +147,40 @@ it("keeps a list's users shown while another list loads", async () => {
   )
 })
 
+// Runs the test inside a Dashboard; the returned function publishes its organization
+function inDashboard() {
+  vi.stubGlobal('__SANITY_APP_ID__', 'test-app')
+  const host = installMessageBus({appId: 'host'})
+  onTestFinished(() => {
+    resetMessageBus()
+    delete (globalThis as {[key: symbol]: unknown})[Symbol.for('sanity.os.bus')]
+    vi.unstubAllGlobals()
+  })
+  return (id: string | null) =>
+    host.connections
+      .subscribe((client) =>
+        client.emit('organizations.current', id === null ? null : {id, name: id, slug: id}),
+      )
+      .unsubscribe()
+}
+
+it("reads the Dashboard's organization once it's known, and follows it when it changes", async () => {
+  const publish = inDashboard()
+  read.mockImplementation(({organizationId = ''}) => page([organizationId], null))
+  const {result} = renderHook(() => useUsers({resourceType: 'organization'}))
+  expect(result.current).toBeNull()
+
+  act(() => publish('a'))
+  await vi.waitFor(() => expect(result.current?.data).toEqual(sanityUsers(['a'])))
+  act(() => publish('b'))
+  await vi.waitFor(() => expect(result.current?.data).toEqual(sanityUsers(['b'])))
+
+  expect(read.mock.calls).toEqual([
+    [{resourceType: 'organization', organizationId: 'a'}, undefined],
+    [{resourceType: 'organization', organizationId: 'b'}, undefined],
+  ])
+})
+
 it('reads the project of the nearest resource for a project-scoped list', async () => {
   renderBareHook(() => useUsers({resourceType: 'project'}), {
     wrapper: ({children}: {children: ReactNode}) => (
@@ -185,6 +221,52 @@ it("doesn't add the nearest resource's project to an organization's list", async
   )
 })
 
+it("reads the instance's project in a Dashboard when nothing else names a project", async () => {
+  const publish = inDashboard()
+  // A project but no dataset, so there's no resource to read the project from
+  const projectInstance = createSanityInstance({projectId: 'config-project'})
+  const {result} = renderBareHook(() => useUsers(), {
+    wrapper: ({children}: {children: ReactNode}) => (
+      <SanityInstanceContext.Provider value={projectInstance}>
+        {children}
+      </SanityInstanceContext.Provider>
+    ),
+  })
+  act(() => publish('a'))
+
+  await vi.waitFor(() => expect(result.current?.data).toEqual(sanityUsers(['u1'])))
+  expect(read.mock.calls).toEqual([[{}, undefined]])
+})
+
+it("reads the organization a list names in a Dashboard, not the Dashboard's", async () => {
+  const publish = inDashboard()
+  const options = {resourceType: 'organization', organizationId: 'x'} as const
+  const {result} = renderHook(() => useUsers(options))
+
+  act(() => publish('a'))
+
+  await vi.waitFor(() => expect(result.current?.data).toEqual(sanityUsers(['u1'])))
+  expect(read.mock.calls).toEqual([[options, undefined]])
+})
+
+it("reads an organization's list without waiting outside a Dashboard", async () => {
+  const {result} = renderHook(() => useUsers({resourceType: 'organization'}))
+
+  await vi.waitFor(() => expect(result.current?.data).toEqual(sanityUsers(['u1'])))
+  expect(read.mock.calls).toEqual([[{resourceType: 'organization'}, undefined]])
+})
+
+it("reads an organization's list once the Dashboard says it has no organization", async () => {
+  const publish = inDashboard()
+  const {result} = renderHook(() => useUsers({resourceType: 'organization'}))
+  expect(result.current).toBeNull()
+
+  act(() => publish(null))
+
+  await vi.waitFor(() => expect(result.current?.data).toEqual(sanityUsers(['u1'])))
+  expect(read.mock.calls).toEqual([[{resourceType: 'organization'}, undefined]])
+})
+
 it('reads the project of a ResourceProvider when the instance has no project', async () => {
   const emptyInstance = createSanityInstance({})
   renderBareHook(() => useUsers(), {
@@ -198,4 +280,73 @@ it('reads the project of a ResourceProvider when the instance has no project', a
   })
 
   await vi.waitFor(() => expect(read).toHaveBeenCalledWith({projectId: 'bare-project'}, undefined))
+})
+
+it('resolves specific userIds and normalizes duplicates and ordering across re-renders', async () => {
+  read.mockReturnValue(page(['p1', 'p2'], null))
+
+  const {result, rerender} = renderHook(({userIds}) => useUsers({userIds}), {
+    initialProps: {userIds: ['p2', 'p1', 'p2']},
+  })
+
+  await vi.waitFor(() =>
+    expect(result.current).toMatchObject({
+      data: sanityUsers(['p1', 'p2']),
+      totalCount: 2,
+      hasMore: false,
+      isPending: false,
+    }),
+  )
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    {projectId: 'test', userIds: ['p1', 'p2']},
+    undefined,
+  )
+
+  rerender({userIds: ['p1', 'p2']})
+
+  expect(result.current.isPending).toBe(false)
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
+it('keeps current users shown while an updated userIds list loads', async () => {
+  const next = new Subject<Page>()
+  read.mockImplementation(({userIds}) => (userIds?.includes('p2') ? next : page(['p1'], null)))
+
+  const {result, rerender} = renderHook(({userIds}) => useUsers({userIds}), {
+    initialProps: {userIds: ['p1']},
+  })
+  await vi.waitFor(() => expect(result.current?.data).toEqual(sanityUsers(['p1'])))
+
+  rerender({userIds: ['p1', 'p2']})
+
+  expect(result.current).toMatchObject({data: sanityUsers(['p1']), isPending: true})
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenLastCalledWith({projectId: 'test', userIds: ['p1', 'p2']}, undefined),
+  )
+  await act(async () =>
+    next.next({data: sanityUsers(['p1', 'p2']), totalCount: 2, nextCursor: null}),
+  )
+  await vi.waitFor(() =>
+    expect(result.current).toMatchObject({data: sanityUsers(['p1', 'p2']), isPending: false}),
+  )
+})
+
+it('does not inject projectId when userIds is scoped to an organization', async () => {
+  renderBareHook(() => useUsers({resourceType: 'organization', userIds: ['g2', 'g1']}), {
+    wrapper: ({children}: {children: ReactNode}) => (
+      <ResourceProvider
+        resource={{projectId: 'resource-project', dataset: 'production'}}
+        fallback={null}
+      >
+        {children}
+      </ResourceProvider>
+    ),
+  })
+
+  await vi.waitFor(() =>
+    expect(read).toHaveBeenCalledWith(
+      {resourceType: 'organization', userIds: ['g1', 'g2']},
+      undefined,
+    ),
+  )
 })

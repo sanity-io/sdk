@@ -31,6 +31,8 @@ function useComlinkStudioNavigator(
 
   return useCallback(
     (workspace: DashboardResource) => {
+      if (workspace.id === null) return
+
       const message: Bridge.Navigation.NavigateToResourceMessage = {
         type: 'dashboard/v1/bridge/navigate-to-resource',
         data: {

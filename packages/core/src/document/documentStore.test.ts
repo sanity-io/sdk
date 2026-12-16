@@ -56,6 +56,7 @@ import {
   unpublishDocument,
 } from './actions'
 import {applyDocumentActions} from './applyDocumentActions'
+import {DatasetAccessError} from './datasetAccessError'
 import {OUT_OF_SYNC_RETRY_COUNT} from './documentConstants'
 import {DocumentInaccessibleError} from './documentInaccessibleError'
 import {
@@ -676,6 +677,58 @@ it('closes the listener connection once no document is subscribed, and reopens i
   }
 })
 
+it('keeps receiving live updates for remaining instances after the creator instance is disposed', async () => {
+  const actual = await vi.importActual<typeof import('./sharedListener')>('./sharedListener')
+  vi.mocked(createSharedListener).mockImplementationOnce(actual.createSharedListener)
+  const connection = new Subject<ListenEvent<SanityDocument>>()
+  Object.assign(client, {listen: vi.fn(() => connection)})
+
+  const creatorInstance = createSanityInstance({projectId: 'p', dataset: 'multi-instance-listener'})
+  const remainingInstance = createSanityInstance({
+    projectId: 'p',
+    dataset: 'multi-instance-listener',
+  })
+  const doc = createDocumentHandle({documentId: 'existing-doc', documentType: 'book'})
+  const creatorState = getDocumentState<TestDocument>(creatorInstance, doc)
+  const remainingState = getDocumentState<TestDocument>(remainingInstance, doc)
+
+  const unsubscribeCreator = creatorState.subscribe()
+  const unsubscribeRemaining = remainingState.subscribe()
+
+  try {
+    await vi.waitFor(() => expect(connection.observed).toBe(true))
+    connection.next({type: 'welcome', listenerName: 'l1'} as ListenEvent<SanityDocument>)
+    await vi.waitFor(() => expect(remainingState.getCurrent()?.title).toBe('existing doc'))
+
+    unsubscribeCreator()
+    creatorInstance.dispose()
+
+    expect(connection.observed).toBe(true)
+
+    const draftId = getDraftId(DocumentId('existing-doc'))
+    connection.next({
+      type: 'mutation',
+      documentId: draftId,
+      eventId: 'ev-after-dispose',
+      identity: 'other-user',
+      mutations: [{patch: {id: draftId, set: {title: 'updated'}}}],
+      timestamp: '2025-02-06T06:44:00.000Z',
+      transactionId: 'tx-after-dispose',
+      transition: 'update',
+      visibility: 'query',
+      previousRev: 'initial-rev',
+      resultRev: 'tx-after-dispose',
+      transactionTotalEvents: 1,
+      transactionCurrentEvent: 1,
+    })
+
+    await vi.waitFor(() => expect(remainingState.getCurrent()?.title).toBe('updated'))
+  } finally {
+    unsubscribeRemaining()
+    remainingInstance.dispose()
+  }
+})
+
 it.each([
   ['ChannelError', () => new ChannelError('Listener channel error', {})],
   ['MessageError', () => new MessageError('Unexpected error', {})],
@@ -1194,6 +1247,65 @@ it('surfaces a dataset ACL 401 and refetches the ACL once the token changes', as
 
   await vi.waitFor(() => expect(() => documentState.getCurrent()).not.toThrow())
   expect(aclAttempts).toBe(2)
+
+  unsubscribe()
+})
+
+it('reports an empty dataset ACL as a dataset access error without opening the listener', async () => {
+  const actual = await vi.importActual<typeof import('./sharedListener')>('./sharedListener')
+  vi.mocked(createSharedListener).mockImplementationOnce(actual.createSharedListener)
+  const listen = vi.fn(() => new Subject<ListenEvent<SanityDocument>>())
+  Object.assign(client, {listen})
+  // The ACL request succeeds with no entries when the account can't read the dataset
+  client.observable.request = vi.fn().mockReturnValue(of([]))
+  const emptyAclInstance = createSanityInstance({projectId: 'p', dataset: 'empty-acl'})
+  const doc = createDocumentHandle({documentId: randomUuid(), documentType: 'article'})
+  const documentState = getDocumentState(emptyAclInstance, doc)
+
+  try {
+    const error = await firstValueFrom(documentState.observable).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(DatasetAccessError)
+    expect(error).toMatchObject({projectId: 'p', dataset: 'empty-acl'})
+    expect(listen).not.toHaveBeenCalled()
+  } finally {
+    emptyAclInstance.dispose()
+  }
+})
+
+it('rejects permission checks with the dataset access error when the dataset ACL is empty', async () => {
+  client.observable.request = vi.fn().mockReturnValue(of([]))
+  const emptyAclInstance = createSanityInstance({projectId: 'p', dataset: 'empty-acl'})
+  const doc = createDocumentHandle({documentId: randomUuid(), documentType: 'article'})
+
+  try {
+    await expect(
+      resolvePermissions(emptyAclInstance, {actions: [createDocument(doc)]}),
+    ).rejects.toBeInstanceOf(DatasetAccessError)
+  } finally {
+    emptyAclInstance.dispose()
+  }
+})
+
+it('clears the dataset access error once a new credential gets a non-empty dataset ACL', async () => {
+  const datasetAcl = [{filter: 'true', permissions: ['read', 'update', 'create', 'history']}]
+  let hasAccess = false
+  client.observable.request = vi
+    .fn()
+    .mockImplementation(() => defer(() => of(hasAccess ? datasetAcl : [])))
+
+  const doc = createDocumentHandle({documentId: 'existing-doc', documentType: 'book'})
+  const documentState = getDocumentState(instance, doc)
+  const unsubscribe = documentState.subscribe()
+
+  await vi.waitFor(() => {
+    expect(() => documentState.getCurrent()).toThrow(DatasetAccessError)
+  })
+
+  hasAccess = true
+  setAuthToken(instance, 'account-with-access')
+
+  await vi.waitFor(() => expect(() => documentState.getCurrent()).not.toThrow())
 
   unsubscribe()
 })

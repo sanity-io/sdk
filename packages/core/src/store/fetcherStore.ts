@@ -119,7 +119,12 @@ export interface FetcherDefinition<TParams extends unknown[], TData> {
    * retry calls the function `fetch` returns again, side effects included.
    */
   fetch: (instance: SanityInstance) => (...params: TParams) => Observable<TData>
-  /** Converts params into the cache key that identifies an entry (unique within `name`) */
+  /**
+   * Converts params into the cache key that identifies an entry (unique within `name`). Build it
+   * from the params and the instance's config only: a subscription stays on the key it started
+   * with, so state that can change while subscribed, like the Dashboard's organization, comes in
+   * as a param.
+   */
   getKey: (instance: SanityInstance, ...params: TParams) => string
   /**
    * Cache tags each entry carries, for cache-wide invalidation. A static array,
@@ -652,6 +657,8 @@ const startFetch = (
     })
       .pipe(
         take(1),
+        // In the chain, so tags that can't be read from the answer fail the fetch like a refusal
+        map((data) => ({data, tags: computeTags(def, data, params)})),
         tap({
           error: (error: unknown) => {
             record.failure = {error}
@@ -678,7 +685,7 @@ const startFetch = (
         }),
       )
       .subscribe({
-        next: (data) => {
+        next: ({data, tags}) => {
           const current = state.get().entries[key]
           // An entry with nothing confirmed, like one showing only a change or a fallback, has
           // nothing newer than this result, so it takes it
@@ -716,7 +723,7 @@ const startFetch = (
                     data,
                     error: undefined,
                     dataUpdatedAt: Date.now(),
-                    tags: computeTags(def, data, params),
+                    tags,
                   },
                   prev.pending,
                 ),
@@ -732,7 +739,7 @@ const startFetch = (
             dataUpdatedAt: Date.now(),
             isFetching: false,
             forcedStale: false,
-            tags: computeTags(def, data, params),
+            tags,
           }))
           resolve(data)
         },
@@ -1101,7 +1108,7 @@ export interface CursorPage {
 export interface PagedFetcherDefinition<
   TParams extends unknown[],
   TPage extends CursorPage,
-> extends Omit<FetcherDefinition<TParams, TPage[]>, 'fetch' | 'initialData' | 'fallbackData'> {
+> extends Omit<FetcherDefinition<TParams, TPage[]>, 'fetch' | 'fallbackData'> {
   /**
    * Reads one page: the first without a cursor, each one after with the `nextCursor` of the page
    * before. Return an observable that emits the page.

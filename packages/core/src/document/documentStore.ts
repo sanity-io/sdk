@@ -48,6 +48,8 @@ import {createStateSourceAction, type StateSource} from '../store/createStateSou
 import {defineStore, type StoreContext} from '../store/defineStore'
 import {type ResolveDocument} from '../typegen/resolve'
 import {type DocumentAction} from './actions'
+import {DatasetAccessError} from './datasetAccessError'
+import {acquireDocumentChangeSource, type DocumentChangeSource} from './documentChangeSource'
 import {
   ACL_RETRY_BASE_DELAY,
   ACL_RETRY_MAX_DELAY,
@@ -95,7 +97,7 @@ import {
   UserChangedError,
 } from './reducers'
 import {scheduleOutgoingTransactions} from './scheduleOutgoingTransactions'
-import {createFetchDocument, createSharedListener, type SharedListener} from './sharedListener'
+import {createFetchDocument} from './sharedListener'
 import {classifySubmissionError} from './submissionErrors'
 
 export interface DocumentStoreState {
@@ -110,7 +112,6 @@ export interface DocumentStoreState {
   identity?: string
   error?: unknown
   aclError?: unknown
-  sharedListener: SharedListener
   fetchDocument: (documentId: string) => Observable<ResolveDocument | null>
   events: Subject<DocumentEvent>
   /**
@@ -180,7 +181,6 @@ export const documentStore = defineStore<DocumentStoreState, BoundResourceKey>({
     // these can be emptied on refetch
     queued: [],
     applied: [],
-    sharedListener: createSharedListener(instance, resource),
     fetchDocument: createFetchDocument(instance, resource),
     events: new Subject(),
     engines: {},
@@ -188,20 +188,20 @@ export const documentStore = defineStore<DocumentStoreState, BoundResourceKey>({
     engineTransactions: new Map(),
   }),
   initialize(context) {
-    const {sharedListener} = context.state.get()
+    const changeSource = acquireDocumentChangeSource(context.instance, context.key.resource)
     const subscriptions = [
       subscribeToQueuedAndApplyNextTransaction(context),
-      subscribeToSubscriptionsAndListenToDocuments(context),
+      subscribeToSubscriptionsAndListenToDocuments(context, changeSource),
       subscribeToAppliedAndSubmitNextTransaction(context),
       subscribeToClientAndFetchDatasetAcl(context),
       subscribeToCurrentUserAndSetIdentity(context),
       subscribeToConfirmedUserAndDiscardOthersEdits(context),
-      subscribeToSubscriptionsAndRunEngines(context),
+      subscribeToSubscriptionsAndRunEngines(context, changeSource),
     ]
 
     return () => {
-      sharedListener.dispose()
       subscriptions.forEach((subscription) => subscription.unsubscribe())
+      changeSource.release()
     }
   },
 })
@@ -372,7 +372,12 @@ type PermissionsStateOptions = {
 export const getPermissionsState = bindActionByResource(
   documentStore,
   createStateSourceAction({
-    selector: calculatePermissions,
+    selector: (context, options: PermissionsStateOptions) => {
+      const error = getStoreError(context.state)
+      if (error) throw error
+
+      return calculatePermissions(context, options)
+    },
     onSubscribe: (context, {actions}: PermissionsStateOptions) => {
       manageSubscriberIds(context, actions)
     },
@@ -561,6 +566,7 @@ const subscribeToAppliedAndSubmitNextTransaction = ({
 
 const subscribeToSubscriptionsAndListenToDocuments = (
   context: StoreContext<DocumentStoreState, BoundResourceKey>,
+  changeSource: DocumentChangeSource,
 ) => {
   const {state, instance} = context
   const {events} = state.get()
@@ -607,7 +613,7 @@ const subscribeToSubscriptionsAndListenToDocuments = (
         group.pipe(
           switchMap((e) => {
             if (!e.add) return EMPTY
-            return listen(context, e.id).pipe(
+            return listen(context, changeSource, e.id).pipe(
               retryRead(credential, (error) =>
                 state.set('setDocumentError', (prev) => {
                   const documentState = prev.documentStates[e.id]
@@ -654,6 +660,18 @@ const subscribeToClientAndFetchDatasetAcl = ({
   return clients$
     .pipe(
       switchMap((client) => client.observable.request<DatasetAcl>({url, tag: 'acl.get'})),
+      map((datasetAcl) => {
+        // An empty ACL grants nothing, so a listener would only be rejected with an
+        // untyped 401. Failing here gives readers an error that says what is wrong.
+        // Media library ACL requests already return 401 to users who can't read the
+        // library, so an empty ACL doesn't happen there. Canvas ACLs can be empty
+        // too, but DatasetAccessError only describes a dataset.
+        if (datasetAcl.length === 0 && isDatasetResource(resource)) {
+          throw new DatasetAccessError(resource)
+        }
+
+        return datasetAcl
+      }),
       retryRead(getClientAuthState(instance), (aclError) => state.set('setAclError', {aclError}), {
         baseDelay: ACL_RETRY_BASE_DELAY,
         maxDelay: ACL_RETRY_MAX_DELAY,

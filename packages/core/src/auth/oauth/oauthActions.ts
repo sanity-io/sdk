@@ -2,34 +2,66 @@ import {createSelector} from 'reselect'
 
 import {bindActionGlobally} from '../../store/createActionBinder'
 import {createStateSourceAction} from '../../store/createStateSourceAction'
+import {type Logger} from '../../utils/logger'
 import {resolveRequestTagPrefix} from '../../utils/requestTagPrefix'
 import {DEFAULT_BASE} from '../authConstants'
 import {AuthError, toAuthError} from '../authError'
 import {getAuthLogger} from '../authLogger'
 import {AuthStateType} from '../authStateType'
 import {authStore, type AuthStoreState} from '../authStore'
+import {type LogoutOptions} from '../logout'
 import {createLoggedInAuthState, getDefaultLocation} from '../utils'
+import {isCallbackRoute, OAUTH_STATE_KEY} from './oauthAuth'
 import {
   appendResourceIndicator,
   createOAuthClient,
   getOAuthOptions,
+  postRevokeRequest,
   postTokenRequest,
   serializeTokens,
   toOAuthTokens,
 } from './oauthClient'
 import {OAuthError} from './oauthError'
 import {runOAuthTokenRefresh} from './oauthRefresh'
+import {
+  exchangeFailureReason,
+  keepOAuthEvent,
+  type KeptOAuthEvent,
+  readKeptOAuthEvents,
+  removeSentOAuthEvents,
+  setOAuthTelemetryConsent,
+  toOAuthErrorCode,
+} from './oauthTelemetry'
 import {generateCodeChallenge, generateCodeVerifier, generateState} from './pkce'
 import {type OAuthTokens} from './types'
 
 /** sessionStorage key for the PKCE `code_verifier`. */
 export const OAUTH_VERIFIER_KEY = '__sanity_oauth_verifier'
 
-/** sessionStorage key for the CSRF `state` value. */
-export const OAUTH_STATE_KEY = '__sanity_oauth_state'
-
 /** sessionStorage key for the location to return to after the callback. */
 export const OAUTH_RETURN_TO_KEY = '__sanity_oauth_return_to'
+
+/**
+ * Key, in the storage the OAuth tokens use, that makes the next sign-in ask for the login form.
+ * Signing out leaves the user's sanity.io session, which would sign them straight back in.
+ * Shared by every tab, so another open tab can't sign the same user back in either.
+ */
+const OAUTH_LOGIN_PROMPT_KEY = '__sanity_oauth_login_prompt'
+
+/**
+ * Refusals that can be about the account the user signed in with: no access to the resource, or
+ * declined. Another account can fix these; the other codes are about the app or the server.
+ */
+const ACCOUNT_REFUSALS = new Set(['invalid_target', 'access_denied'])
+
+/** Best-effort: storage that refuses the write only costs the login form, never a sign-out. */
+function askForLoginFormOnNextSignIn(storageArea: Storage | undefined, logger: Logger): void {
+  try {
+    storageArea?.setItem(OAUTH_LOGIN_PROMPT_KEY, '1')
+  } catch (error) {
+    logger.warn('Could not record that the next OAuth sign-in should show the login form', {error})
+  }
+}
 
 const OAUTH_CALLBACK_PARAMS = ['code', 'state', 'error', 'error_description']
 
@@ -40,17 +72,11 @@ function stripOAuthParams(href: string): string {
   return url.toString()
 }
 
-/** Whether `href` is the registered redirect URI (origin + pathname; query and hash ignored). */
-function isCallbackRoute(href: string, redirectUri: string): boolean {
-  const current = new URL(href, DEFAULT_BASE)
-  const redirect = new URL(redirectUri, DEFAULT_BASE)
-  return current.origin === redirect.origin && current.pathname === redirect.pathname
-}
-
 /**
  * Starts the OAuth authorization-code + PKCE flow: generates a `code_verifier`,
  * `code_challenge` and `state`, persists the verifier and state to
- * `sessionStorage`, then navigates the browser to the authorize endpoint.
+ * `sessionStorage`, then navigates the browser to the authorize endpoint. Right after a
+ * sign-out, it first waits up to 2 seconds for the sign-out's revoke requests to answer.
  *
  * @beta
  */
@@ -88,8 +114,23 @@ export const startOAuthAuthorization = bindActionGlobally(authStore, async ({sta
   authorizeUrl.searchParams.set('code_challenge', codeChallenge)
   authorizeUrl.searchParams.set('code_challenge_method', 'S256')
   appendResourceIndicator(authorizeUrl.searchParams, options.oauth)
+  // Kept until a sign-in completes, since the user may abandon this one and start again
+  if (options.storageArea?.getItem(OAUTH_LOGIN_PROMPT_KEY)) {
+    authorizeUrl.searchParams.set('prompt', 'login')
+  }
+
+  // Leaving the page cancels a sign-out's revoke requests, which would leave its tokens valid on
+  // the server. Capped, so a slow revoke only delays the sign-in.
+  const {pendingRevoke} = state.get()
+  if (pendingRevoke) {
+    await Promise.race([pendingRevoke, new Promise((resolve) => setTimeout(resolve, 2_000))])
+    // A sign-in started while this one waited has replaced the stored `state`, so leaving with
+    // this one's would fail the callback's state check
+    if (session && session.getItem(OAUTH_STATE_KEY) !== oauthState) return
+  }
 
   logger.info('Starting OAuth authorization')
+  keepOAuthEvent(options.storageArea, {name: 'SDK OAuth Sign-In Started', data: {}})
   if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
     window.location.assign(authorizeUrl.toString())
   }
@@ -119,6 +160,16 @@ export const handleOAuthCallback = bindActionGlobally(
   ): Promise<string | false> => {
     const logger = getAuthLogger(instance)
     const options = getOAuthOptions(state.get())
+    const startedAt = Date.now()
+    const reportExchange = (failureReason?: string) =>
+      keepOAuthEvent(options.storageArea, {
+        name: 'SDK OAuth Code Exchange Completed',
+        data: {
+          success: failureReason === undefined,
+          durationMs: Date.now() - startedAt,
+          ...(failureReason === undefined ? {} : {failureReason}),
+        },
+      })
 
     const {authState} = state.get()
     if (authState.type === AuthStateType.LOGGING_IN && authState.isExchangingToken) {
@@ -140,13 +191,21 @@ export const handleOAuthCallback = bindActionGlobally(
     // established: a stale callback URL (e.g. remount before the params were
     // stripped, after the artifacts were cleared) or a denied re-authorization
     // must not clobber LOGGED_IN.
-    const rejectCallback = (name: string, callbackError: AuthError): string => {
+    const rejectCallback = (
+      name: string,
+      callbackError: AuthError,
+      failureReason: string,
+      askForLoginForm = false,
+    ): string => {
       if (authState.type === AuthStateType.LOGGED_IN) {
         // Leave PKCE artifacts alone: a re-authorization may be in flight.
         logger.warn(`${callbackError.message} — ignoring callback, session already established`)
         return cleanedUrl
       }
       logger.error(`${callbackError.message} — rejecting callback`)
+      reportExchange(failureReason)
+      // Signing in again with the same sanity.io session would get the same answer
+      if (askForLoginForm) askForLoginFormOnNextSignIn(options.storageArea, logger)
       clearOAuthArtifacts(session)
       state.set(name, {authState: {type: AuthStateType.ERROR, error: callbackError}})
       return cleanedUrl
@@ -156,6 +215,11 @@ export const handleOAuthCallback = bindActionGlobally(
       return rejectCallback(
         'oauthCallbackError',
         new OAuthError(error, errorDescription || undefined),
+        toOAuthErrorCode(error),
+        // Only a refusal of this tab's own sign-in: a crafted callback URL says nothing about it
+        ACCOUNT_REFUSALS.has(error) &&
+          returnedState !== null &&
+          returnedState === session?.getItem(OAUTH_STATE_KEY),
       )
     }
 
@@ -166,12 +230,20 @@ export const handleOAuthCallback = bindActionGlobally(
 
     const storedState = session?.getItem(OAUTH_STATE_KEY) ?? null
     if (!returnedState || !storedState || returnedState !== storedState) {
-      return rejectCallback('oauthStateMismatch', new AuthError('OAuth state mismatch'))
+      return rejectCallback(
+        'oauthStateMismatch',
+        new AuthError('OAuth state mismatch'),
+        'state-mismatch',
+      )
     }
 
     const codeVerifier = session?.getItem(OAUTH_VERIFIER_KEY) ?? null
     if (!codeVerifier) {
-      return rejectCallback('oauthVerifierMissing', new AuthError('OAuth code verifier missing'))
+      return rejectCallback(
+        'oauthVerifierMissing',
+        new AuthError('OAuth code verifier missing'),
+        'verifier-missing',
+      )
     }
 
     logger.info('Exchanging OAuth code for tokens')
@@ -194,12 +266,14 @@ export const handleOAuthCallback = bindActionGlobally(
       appendResourceIndicator(params, options.oauth)
       const response = await postTokenRequest(client, params, 'oauth.token')
 
-      const tokens = toOAuthTokens(response)
+      const tokens = {...toOAuthTokens(response), signedInAt: Date.now()}
       options.storageArea?.setItem(options.storageKey, serializeTokens(tokens))
+      options.storageArea?.removeItem(OAUTH_LOGIN_PROMPT_KEY)
       const returnTo = getSameOriginReturnTo(session, options.oauth.redirectUri)
       clearOAuthArtifacts(session)
 
       logger.info('OAuth tokens obtained, user logged in')
+      reportExchange()
       state.set('oauthLoggedIn', {
         authState: createLoggedInAuthState(tokens.accessToken, null),
         oauthTokens: tokens,
@@ -207,6 +281,7 @@ export const handleOAuthCallback = bindActionGlobally(
       return returnTo ?? cleanedUrl
     } catch (exchangeError) {
       logger.error('Failed to exchange OAuth code for tokens', {error: exchangeError})
+      reportExchange(exchangeFailureReason(exchangeError))
       clearOAuthArtifacts(session)
       state.set('oauthExchangeError', {
         authState: {type: AuthStateType.ERROR, error: toAuthError(exchangeError)},
@@ -220,57 +295,106 @@ export const handleOAuthCallback = bindActionGlobally(
  * Refreshes the OAuth tokens using the `refresh_token` grant. Concurrent
  * callers share a single in-flight request, and tabs on the same origin take
  * turns through a Web Lock: a tab that waited adopts the tokens the other tab
- * stored instead of spending a refresh token that has been rotated. An
- * unrecoverable failure (a 4xx rejecting the refresh token) clears the tokens
- * and transitions to `LOGGED_OUT`; transient failures (network, 5xx, rate
- * limits) leave the session intact and rethrow so the caller can retry. The
- * resolved tokens omit the refresh token, which core retains internally for
- * subsequent refreshes.
+ * stored instead of spending a refresh token that has been rotated. A failure
+ * that means the session can't be renewed (`invalid_grant`, `invalid_client`,
+ * `unauthorized_client`), or a 4xx once the access token has expired, clears
+ * the tokens and transitions to `LOGGED_OUT`; any other failure leaves the
+ * session intact and rethrows so the caller can retry. Without a refresh
+ * token, or once it has passed the `refresh_token_timeout` the token endpoint
+ * gave it, no request is sent: the tokens are cleared, the state transitions
+ * to `LOGGED_OUT`, and this resolves `null`. A refresh that lands after the
+ * session ended (a logout, or a sign-in in another tab) revokes the tokens it
+ * received and resolves `null`. The resolved tokens
+ * omit the refresh token, which core retains internally for subsequent
+ * refreshes.
  *
  * @beta
  */
-export const refreshOAuthTokens = bindActionGlobally(authStore, runOAuthTokenRefresh)
+export const refreshOAuthTokens = bindActionGlobally(authStore, (context) =>
+  runOAuthTokenRefresh(context, 'requested'),
+)
 
 /**
- * Revokes the OAuth tokens then clears local storage and transitions to `LOGGED_OUT`.
- * Local state is cleared even if the revoke request fails.
+ * Clears the stored OAuth tokens, transitions to `LOGGED_OUT`, then revokes the access and
+ * refresh tokens in the background. It resolves without waiting for the revoke requests, and
+ * a failed revoke is only logged. Without a `reason`, the next sign-in shows the login form, as
+ * after {@link logout}.
  *
  * @beta
  */
-export const revokeOAuthTokens = bindActionGlobally(authStore, async ({state, instance}) => {
-  const logger = getAuthLogger(instance)
-  const options = getOAuthOptions(state.get())
+export const revokeOAuthTokens = bindActionGlobally(
+  authStore,
+  async ({state, instance}, {reason}: LogoutOptions = {}) => {
+    const logger = getAuthLogger(instance)
+    const options = getOAuthOptions(state.get())
+    // Written before the tokens are removed, so a tab that sees them go also sees the flag
+    if (!reason) askForLoginFormOnNextSignIn(options.storageArea, logger)
 
-  const current = state.get().oauthTokens
-  const token = current?.refreshToken ?? current?.accessToken
+    const current = state.get().oauthTokens
 
-  try {
-    if (token) {
-      const client = createOAuthClient(
-        options,
-        resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
-      )
-      const params = new URLSearchParams({token, client_id: options.oauth.clientId})
-      await client.request<void>({
-        method: 'POST',
-        url: '/auth/oauth/revoke',
-        headers: {'content-type': 'application/x-www-form-urlencoded'},
-        body: params.toString(),
-        tag: 'oauth.revoke',
-      })
-      logger.info('OAuth tokens revoked')
-    }
-  } catch (error) {
-    // Revocation is best-effort — local state is cleared regardless.
-    logger.warn('OAuth revoke request failed — clearing local state anyway', {error})
-  } finally {
+    // Cleared before revoking, so other tabs sign out at once and a tab closed while the revoke
+    // is out leaves no tokens behind for the next person using the browser.
     options.storageArea?.removeItem(options.storageKey)
     state.set('oauthRevoked', {
       authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
       oauthTokens: undefined,
     })
-  }
-})
+    if (!current) return
+
+    const tokens = [current.accessToken, current.refreshToken].filter(
+      (token) => token !== undefined,
+    )
+    // Not awaited: a slow revoke must not keep the user signed in. The next sign-in waits for it
+    // instead, since leaving the page cancels it. The client is made inside each request so a
+    // throwing `clientFactory` only fails the revoke, not the sign-out.
+    const pendingRevoke = Promise.allSettled(
+      tokens.map(async (token) => {
+        const client = createOAuthClient(
+          options,
+          resolveRequestTagPrefix(instance.config.requestTagPrefix, 'auth'),
+        )
+        await postRevokeRequest(client, token, options.oauth.clientId)
+      }),
+    ).then((results) => {
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          logger.warn('OAuth revoke request failed', {error: result.reason})
+        }
+      }
+    })
+    state.set('oauthRevokeStarted', {pendingRevoke})
+  },
+)
+
+/**
+ * The OAuth events kept for telemetry, oldest first.
+ *
+ * @internal
+ */
+export const getKeptOAuthEvents = bindActionGlobally(authStore, ({state}) =>
+  readKeptOAuthEvents(state.get().options.storageArea),
+)
+
+/**
+ * Records whether the signed-in user allowed telemetry, which decides whether OAuth events are
+ * kept for it.
+ *
+ * @internal
+ */
+export const recordOAuthTelemetryConsent = bindActionGlobally(
+  authStore,
+  ({state}, granted: boolean) => setOAuthTelemetryConsent(state.get().options.storageArea, granted),
+)
+
+/**
+ * Stops keeping the OAuth events telemetry has sent.
+ *
+ * @internal
+ */
+export const forgetSentOAuthEvents = bindActionGlobally(
+  authStore,
+  ({state}, sent: KeptOAuthEvent[]) => removeSentOAuthEvents(state.get().options.storageArea, sent),
+)
 
 // Memoised so `getCurrent()` keeps returning the same object while
 // `oauthTokens` is unchanged; `useSyncExternalStore` loops on a snapshot

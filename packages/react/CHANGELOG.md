@@ -1,5 +1,99 @@
 # Changelog
 
+## 3.21.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.20.0...sdk-v3.21.0)
+
+_2026-12-11_
+
+### Features
+
+- **react:** Add `AppPanel` and `AppTile` components, exported from `@sanity/sdk-react/components`. ([#1728](https://github.com/sanity-io/sdk/pull/1728)) ([4417bb6](https://github.com/sanity-io/sdk/commit/4417bb636d445dc6924759ce89c9efbb8eb7e2c2)) by [@gu-stav](https://github.com/gu-stav)
+
+### Bug Fixes
+
+- When the dataset ACL request returns no entries, document hooks now throw a `DatasetAccessError` instead of opening a listener that the API rejects. `AuthBoundary` shows the project access screen for it, saying the signed-in account can't read the dataset, in place of the generic "EventSource connection failed" error. ([#1725](https://github.com/sanity-io/sdk/pull/1725)) ([28d3eb1](https://github.com/sanity-io/sdk/commit/28d3eb1f9235cbf2c84216e2dd3484d53629b5f6)) by [@joshuaellis](https://github.com/joshuaellis)
+- **react:** `useUserPreference`, `useUserPreferenceList` and `useUsers` follow the Dashboard's organization when the call names none. When the organization changes, they show the new organization's data even if nothing else re-renders the component. Before, `useUsers` kept showing the first organization's users. ([#1733](https://github.com/sanity-io/sdk/pull/1733)) ([35fc383](https://github.com/sanity-io/sdk/commit/35fc38368ec519db72da4a6b9f64883e92f0341d)) by [@joshuaellis](https://github.com/joshuaellis)
+
+  In the Dashboard, `useOrganizationId` now suspends until the Dashboard publishes its organization, like the other Dashboard hooks, instead of returning `undefined` first.
+- After a user signs out of an OAuth app, or Sanity refuses or they decline the sign-in (`invalid_target`, `access_denied`), the next sign-in shows Sanity's login form, so they can sign in with another account. Before, their sanity.io session signed them straight back in with the same account. `logout()` and `revokeOAuthTokens()` take an optional `reason` for a sign-out the user didn't ask for, such as an expired session or retrying a failed sign-in; that one signs them back in as before. ([#1741](https://github.com/sanity-io/sdk/pull/1741)) ([05599a0](https://github.com/sanity-io/sdk/commit/05599a0bc5267bf74b4d367bf0d846ebf5b0da5d)) by [@joshuaellis](https://github.com/joshuaellis)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.21.0
+
+## 3.20.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.19.0...sdk-v3.20.0)
+
+_2026-12-09_
+
+### Bug Fixes
+
+- **deps:** Accept v7 of `@sanity/types` and `groq` alongside v6 (`^6.27.0 || ^7.0.0`), so apps and Studios on v7 share one copy of each with the SDK instead of installing a second, v6 copy. ([#1723](https://github.com/sanity-io/sdk/pull/1723)) ([a1eaac3](https://github.com/sanity-io/sdk/commit/a1eaac3a80f4e8ebb13277d26edef290ba0d4d85)) by [@stipsan](https://github.com/stipsan)
+
+  New installs now resolve both packages to v7, which requires Node.js 22.21 or later (v6 required 22.12). On earlier Node.js 22 releases, package managers that enforce `engines`, such as Yarn 1, refuse to install v7, so upgrade Node.js or keep v6 in your lockfile.
+- **react:** Hooks that read through the fetcher cache, like `useApplications`, no longer refetch on a re-render once their data is more than 30 seconds old. They keep one subscription while the instance and options are unchanged, including when the options are passed as a new but equal object on each render. A preference that names no organization still follows the Dashboard's current one. ([#1684](https://github.com/sanity-io/sdk/pull/1684)) ([98aac28](https://github.com/sanity-io/sdk/commit/98aac2873ea69326661c355b979bda222fd74018)) by [@annez](https://github.com/annez)
+- **deps:** Update dependencies: `@sanity/id-utils@2.0.0` ([#1693](https://github.com/sanity-io/sdk/pull/1693)) ([1556a4e](https://github.com/sanity-io/sdk/commit/1556a4e46bec39244faf3d7e94ad5cb256fa7741)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@module-federation/runtime@2.9.7` ([#1695](https://github.com/sanity-io/sdk/pull/1695)) ([0e0ab5c](https://github.com/sanity-io/sdk/commit/0e0ab5cb0420c05a8997c7a754428a71b41e8f87)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sanity/client@8.18.0`, `@sanity/pkg-utils@14.3.4`, `@sanity/types@6.27.0` ([#1668](https://github.com/sanity-io/sdk/pull/1668)) ([426e90d](https://github.com/sanity-io/sdk/commit/426e90de17447ac251f77dc5996981c10b2dcdab)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.23.0` ([#1697](https://github.com/sanity-io/sdk/pull/1697)) ([95dab64](https://github.com/sanity-io/sdk/commit/95dab6443fe311d3032ac60422e6fdbbbd9123ee)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.20.0
+
+## 3.19.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.18.0...sdk-v3.19.0)
+
+_2026-12-03_
+
+### Features
+
+- **react:** `urlFor.installations(slug)` builds the Dashboard URL of an installed application, and `encodedPath()` on application and installation URLs appends a path that is already encoded, such as a favorite's `metadata.path`, without encoding it again. ([#1677](https://github.com/sanity-io/sdk/pull/1677)) ([b1ccff6](https://github.com/sanity-io/sdk/commit/b1ccff6affcbee57e3357084165044f54a3a616c)) by [@joshuaellis](https://github.com/joshuaellis)
+- **users:** `useUsers` and the core `users` fetcher now accept a `userIds` option to resolve a specific list of users instead of paginating the full directory. Unknown or inaccessible IDs are omitted rather than throwing an error. ([#1629](https://github.com/sanity-io/sdk/pull/1629)) ([a100afe](https://github.com/sanity-io/sdk/commit/a100afec6679736b8ab1d678ef5830792eeaeae5)) by [@binoy14](https://github.com/binoy14)
+- **react:** `useAllReleases` now accepts an optional `state` option to return only releases in a given lifecycle state, or in any of a list of states, for example `useAllReleases({state: ['published', 'archived']})`. Without it, the hook still returns every release. ([#1685](https://github.com/sanity-io/sdk/pull/1685)) ([fa2cc8a](https://github.com/sanity-io/sdk/commit/fa2cc8a72d497baeb4e4733eab4f5f354e1e732b)) by [@claude](https://github.com/apps/claude)
+
+### Bug Fixes
+
+- **dashboard:** Views and web workers carry their application-qualified `moduleId` again, so hosts can load them. ([#1678](https://github.com/sanity-io/sdk/pull/1678)) ([4ec24f9](https://github.com/sanity-io/sdk/commit/4ec24f97d774bdbf170911ff7d8325b31af58969)) by [@gu-stav](https://github.com/gu-stav)
+- **deps:** Update dependencies: `groq@6.27.0`, `sanity@6.27.0` ([#1680](https://github.com/sanity-io/sdk/pull/1680)) ([aada9b6](https://github.com/sanity-io/sdk/commit/aada9b6225d1ab93c1b49f7d14c451fa2a57e9ec)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.19.0
+
+## 3.18.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.17.0...sdk-v3.18.0)
+
+_2026-12-01_
+
+### Features
+
+- **dashboard:** Views from `useView`, `usePanel`, `useTile` and `useAssetSource` carry their full `application`, views and web workers carry a flat `entry`, and `useView` also returns window views. `ViewApplication`, `DashboardApplicationBase`, `Dock` and `view.module` are removed from `@sanity/sdk/dashboard`. ([#1652](https://github.com/sanity-io/sdk/pull/1652)) ([f7b87a5](https://github.com/sanity-io/sdk/commit/f7b87a5220512d12c9bc2acd52a0feec8f919b85)) by [@gu-stav](https://github.com/gu-stav)
+
+### Bug Fixes
+
+- **deps:** Update dependencies: `groq-js@2.0.4` ([#1667](https://github.com/sanity-io/sdk/pull/1667)) ([c683cf3](https://github.com/sanity-io/sdk/commit/c683cf3ed20f63f4a19a9714b14d0ad04e8ed574)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@module-federation/runtime@2.9.4` ([#1649](https://github.com/sanity-io/sdk/pull/1649)) ([dd4275f](https://github.com/sanity-io/sdk/commit/dd4275fd2fa598793b02692ecf5c49b81ba937ba)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.20.0` ([#1650](https://github.com/sanity-io/sdk/pull/1650)) ([c3042a0](https://github.com/sanity-io/sdk/commit/c3042a0455434120bf24d225a5473a472a964f2a)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- The OAuth sign-in APIs (the `auth.oauth` config, the OAuth actions and hooks, and `OAuthTokens`) are now marked beta, so they can change in a minor release. ([#1656](https://github.com/sanity-io/sdk/pull/1656)) ([644b4e6](https://github.com/sanity-io/sdk/commit/644b4e69d7ad8ea0c680d589d798548b20649767)) by [@joshuaellis](https://github.com/joshuaellis)
+- When the authorization server refuses an OAuth sign-in, the error in the `ERROR` auth state is now an `OAuthError` whose `code` and `description` hold the server's `error` and `error_description`, so an app can tell an account without access (`invalid_target`) from other failures. `OAuthError` extends the newly exported `AuthError`, which `AuthBoundary` throws for every sign-in failure, so a `LoginErrorComponent` can check for either. Other OAuth sign-in failures in the `ERROR` auth state are now an `AuthError` too, with the original error as `cause`. `LoginError`, the screen `AuthBoundary` shows by default, is exported, so a `LoginErrorComponent` can show its own screen for some errors and the default for the rest. ([#1653](https://github.com/sanity-io/sdk/pull/1653)) ([84b7923](https://github.com/sanity-io/sdk/commit/84b79232b69a64936a8ddb90a073bdd45995a728)) by [@joshuaellis](https://github.com/joshuaellis)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.18.0
+
 ## 3.17.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.16.0...sdk-v3.17.0)

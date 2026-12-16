@@ -38,6 +38,7 @@ import {randomUuid} from '../utils/ids'
 import {createLogger} from '../utils/logger'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
 import {type Action} from './actions'
+import {type DocumentChangeSource} from './documentChangeSource'
 import {
   API_VERSION,
   DOCUMENT_STATE_CLEAR_DELAY,
@@ -83,15 +84,31 @@ export interface EngineTransaction {
 }
 
 /**
+ * The change source's events as the listener events the engine reads: `connected` and `resync`
+ * become `welcome` and `reset`, after which the engine refetches its snapshot, and mutations keep
+ * their mendoza effects.
+ */
+function engineEvents(changeSource: DocumentChangeSource, ids?: string[]): Observable<ListenEvent> {
+  return changeSource.observe(ids).pipe(
+    map((event): ListenEvent => {
+      if (event.type === 'connected') return {type: 'welcome'} as ListenEvent
+      if (event.type === 'resync') return {type: 'reset'} as ListenEvent
+      return event as unknown as ListenEvent
+    }),
+  )
+}
+
+/**
  * The engine's transport over the store's own connections: snapshots from `fetchDocument`,
- * events from the shared listener (one connection for every document), and writes through
+ * events from the store's change source (one connection for every document), and writes through
  * the Actions API.
  */
 function createStoreTransport(
   context: StoreContext<DocumentStoreState, BoundResourceKey>,
+  changeSource: DocumentChangeSource,
 ): Transport {
   const {state, instance, key} = context
-  const {sharedListener, fetchDocument} = state.get()
+  const {fetchDocument} = state.get()
   const client$ = getClientState(instance, {
     apiVersion: API_VERSION,
     resource: key.resource,
@@ -105,9 +122,8 @@ function createStoreTransport(
         ? new Promise(() => {})
         : firstValueFrom(forkJoin(ids.map((id) => fetchDocument(id)))),
     listen(ids, onEvent) {
-      const subscription = sharedListener.events
+      const subscription = engineEvents(changeSource, ids)
         .pipe(
-          filter((event) => event.type !== 'mutation' || ids.includes(event.documentId)),
           // As the queue's listener does: after a listener error, subscribe again, which opens a
           // new connection. Its `welcome` makes the engine fetch a fresh snapshot.
           retry({
@@ -120,7 +136,7 @@ function createStoreTransport(
               ),
           }),
         )
-        .subscribe((event) => onEvent(event as ListenEvent))
+        .subscribe(onEvent)
       return () => subscription.unsubscribe()
     },
     submit: async ({transactionId, actions, batchedTransactionIds}) => {
@@ -141,7 +157,7 @@ function createStoreTransport(
       }
       settleOnEcho(
         state.get(),
-        sharedListener.events,
+        engineEvents(changeSource),
         transactionId,
         actions,
         batchedTransactionIds,
@@ -554,9 +570,10 @@ const submissionRetryDelay = (attempt: number) =>
  */
 export function subscribeToSubscriptionsAndRunEngines(
   context: StoreContext<DocumentStoreState, BoundResourceKey>,
+  changeSource: DocumentChangeSource,
 ): Subscription {
   const {state, instance, key} = context
-  const transport = createStoreTransport(context)
+  const transport = createStoreTransport(context, changeSource)
   // Pending edits are saved per document, so they survive a reload.
   const logs = indexedDbLogs()
   const cleanups = new Map<string, () => void>()

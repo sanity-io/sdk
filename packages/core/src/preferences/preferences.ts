@@ -1,15 +1,11 @@
 import {
-  BehaviorSubject,
   catchError,
-  debounceTime,
   defer,
   firstValueFrom,
   map,
   type Observable,
   of,
-  share,
   switchMap,
-  take,
   tap,
   throwError,
 } from 'rxjs'
@@ -22,6 +18,7 @@ import {getDashboardOrganizationId, getTopicState} from '../dashboard/messageBus
 import {observeAppOrganizationId} from '../organization/appOrganization'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {defineFetcher, defineMutation} from '../store/fetcherStore'
+import {createBatchedRead} from '../utils/batchReads'
 import {isDeepEqual, isObject} from '../utils/object'
 import {PreferenceError, toPreferenceError} from './preferenceError'
 import {
@@ -483,55 +480,18 @@ const MAX_KEYS_PER_READ = 100
 // minute-by-minute refetches of keys first read together, whose timers fire a moment apart
 const READ_DEBOUNCE_MS = 50
 
-interface Read {
-  keys: Set<string>
-  /** Emits each time a key joins, so the window starts again */
-  joined: BehaviorSubject<void>
-  answer: Observable<ApiPreference[]>
-}
-
-// Reads per instance and path that are still collecting keys
-const reads = new WeakMap<SanityInstance, Map<string, Read>>()
-
-// The request is shared, so the cache stopping one key's read doesn't cancel it for the others
-function readTogether(instance: SanityInstance, path: string, key: string) {
-  const open = reads.get(instance) ?? new Map<string, Read>()
-  reads.set(instance, open)
-  let read = open.get(path)
-  if (!read) {
-    const keys = new Set<string>()
-    const joined = new BehaviorSubject<void>(undefined)
-    const created: Read = {
-      keys,
-      joined,
-      answer: joined.pipe(
-        debounceTime(READ_DEBOUNCE_MS),
-        take(1),
-        tap(() => {
-          if (open.get(path) === created) open.delete(path)
-        }),
-        switchMap(() =>
-          request<{data: ApiPreference[]}>(instance, {
-            url: path,
-            query: {keys: [...keys]},
-            tag: 'preferences.get',
-          }),
-        ),
-        map(({data}) => data),
-        share(),
-      ),
-    }
-    read = created
-    open.set(path, read)
-  }
-  if (!read.keys.has(key)) {
-    read.keys.add(key)
-    // Later keys start a new read
-    if (read.keys.size >= MAX_KEYS_PER_READ) open.delete(path)
-    read.joined.next()
-  }
-  return read.answer
-}
+// The request is shared, so the cache stopping one key's read doesn't cancel it for the others.
+// Reads are kept apart by path.
+const readTogether = createBatchedRead<ApiPreference[]>({
+  delayMs: READ_DEBOUNCE_MS,
+  maxKeys: MAX_KEYS_PER_READ,
+  send: (instance, path, keys) =>
+    request<{data: ApiPreference[]}>(instance, {
+      url: path,
+      query: {keys},
+      tag: 'preferences.get',
+    }).pipe(map(({data}) => data)),
+})
 
 // What a function or a list's difference starts from when nothing is on screen yet: what's stored,
 // not the default that shows while the API can't be reached

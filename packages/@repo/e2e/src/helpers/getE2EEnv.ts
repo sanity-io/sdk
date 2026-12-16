@@ -11,6 +11,8 @@ interface E2EEnv {
   SANITY_APP_E2E_DATASET_1: string
   /** The session token for authenticated tests */
   SDK_E2E_SESSION_TOKEN: string
+  /** Optional staging API rate-limit bypass token */
+  SDK_E2E_RATELIMIT_BYPASS_TOKEN?: string
   /** Whether we're running in CI */
   CI?: boolean
   /** E2E test user ID */
@@ -66,6 +68,10 @@ function findEnv(name: KnownEnvVar): string | undefined {
  */
 export function getE2EEnv(): E2EEnv {
   return new Proxy({} as E2EEnv, {
-    get: (_, name: KnownEnvVar) => (name === 'CI' ? findEnv('CI') === 'true' : readEnv(name)),
+    get: (_, name: KnownEnvVar) => {
+      if (name === 'CI') return findEnv('CI') === 'true'
+      if (name === 'SDK_E2E_RATELIMIT_BYPASS_TOKEN') return findEnv(name)
+      return readEnv(name)
+    },
   })
 }

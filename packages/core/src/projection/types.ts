@@ -1,3 +1,15 @@
+import {type DocumentHandle} from '../config/sanityConfig'
+
+/** Options for reading a projection of one document */
+export interface ProjectionOptions<
+  TProjection extends string = string,
+  TDocumentType extends string = string,
+  TDataset extends string = string,
+  TProjectId extends string = string,
+> extends DocumentHandle<TDocumentType, TDataset, TProjectId> {
+  projection: TProjection
+}
+
 /**
  * @public
  * The result of a projection query

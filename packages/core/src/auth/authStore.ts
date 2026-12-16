@@ -18,10 +18,17 @@ import {AuthStateType} from './authStateType'
 import {type AuthStrategyOptions} from './authStrategy'
 import {getDashboardInitialState, initializeDashboardAuth} from './dashboardAuth'
 import {getOauthInitialState, initializeOauthAuth} from './oauth/oauthAuth'
+import {createOAuthRequestHandler} from './oauth/oauthRefresh'
 import {type OAuthTokens} from './oauth/types'
 import {getStandaloneInitialState, initializeStandaloneAuth} from './standaloneAuth'
 import {getStudioInitialState, initializeStudioAuth} from './studioAuth'
-import {createLoggedInAuthState, getCleanedUrl, getDefaultLocation, toCredential} from './utils'
+import {
+  createLoggedInAuthState,
+  getCleanedUrl,
+  getDefaultLocation,
+  NO_CREDENTIAL,
+  toCredential,
+} from './utils'
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -118,6 +125,11 @@ export interface AuthStoreState {
    * for the current token only while this matches `authState.token`.
    */
   currentUserToken?: string
+  /**
+   * The last OAuth sign-out's revoke requests, settled whatever their outcome, so the next
+   * sign-in can wait for them before leaving the page.
+   */
+  pendingRevoke?: Promise<void>
 }
 
 // ---------------------------------------------------------------------------
@@ -306,13 +318,18 @@ const selectClientAuth = createSelector(
     (s: AuthStoreState) => s.options.authMethod,
     (s: AuthStoreState) => s.pendingCredential,
   ],
-  (token, authMethod, pending) => pending ?? Promise.resolve(toCredential(token, authMethod)),
+  (token, authMethod, pending) => {
+    const credential = toCredential(token, authMethod)
+
+    return pending ?? (credential ? Promise.resolve(credential) : NO_CREDENTIAL)
+  },
 )
 
 /**
  * A promise of the current credential, re-emitted when it changes or a
  * refresh starts. Clients in OAuth apps take it as their `auth` option, and
- * reads and writes retry when it changes.
+ * reads and writes retry when it changes. Without a token it is
+ * {@link NO_CREDENTIAL}.
  *
  * @internal
  */
@@ -320,6 +337,13 @@ export const getClientAuthState = bindActionGlobally(
   authStore,
   createStateSourceAction(({state}) => selectClientAuth(state)),
 )
+
+/**
+ * The request handler OAuth clients send their requests through, which refreshes a rejected token.
+ *
+ * @internal
+ */
+export const getOAuthRequestHandler = bindActionGlobally(authStore, createOAuthRequestHandler)
 
 /**
  * @internal

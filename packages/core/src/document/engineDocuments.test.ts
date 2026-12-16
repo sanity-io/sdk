@@ -551,11 +551,11 @@ describe('subscribeToSubscriptionsAndRunEngines', () => {
       engines: {},
       engineChanges: 0,
       engineTransactions: new Map(),
-      sharedListener: {events, dispose: () => {}},
       fetchDocument,
     } as unknown as DocumentStoreState)
     const key = {name: 'p.d', resource: {projectId: 'p', dataset: 'd'}}
-    const subscription = run({instance, state, key})
+    const changeSource = {observe: () => events, release: () => {}}
+    const subscription = run({instance, state, key}, changeSource)
     const subscribe = (...ids: string[]) =>
       state.set('documentStates', {
         documentStates: Object.fromEntries(
@@ -595,8 +595,8 @@ describe('subscribeToSubscriptionsAndRunEngines', () => {
 
   it('starts an engine from the documents the queue has loaded, without reading them again', async () => {
     const fetchDocument = vi.fn(() => of(null))
-    // The shared listener replays its `welcome` to a late subscriber, which starts the fetch.
-    const events = concat(of({type: 'welcome'}), NEVER) as Observable<never>
+    // The change source replays `connected` to a late subscriber, which starts the fetch.
+    const events = concat(of({type: 'connected'}), NEVER) as Observable<never>
     const {state, subscription} = setup(true, {fetchDocument, events})
     const published = {_id: 'a', _type: 'author', _rev: 'p1'}
     const remoteDraft = {_id: 'drafts.a', _type: 'author', _rev: 'r1', name: 'loaded'}

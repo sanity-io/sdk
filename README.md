@@ -14,7 +14,7 @@ The Sanity App SDK exposes these platform capabilities via a set of concise, com
 ## Get Started
 
 ```bash
-npx sanity@latest init --template app-quickstart
+npm create sanity@latest -- --template app-quickstart
 cd your-app
 npm run dev
 ```

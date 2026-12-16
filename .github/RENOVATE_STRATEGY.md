@@ -7,8 +7,8 @@ For Renovate's own docs, see [Dependency Dashboard](https://docs.renovatebot.com
 ## Key principles
 
 1. **Automerge by default**, with CI as the safety net. Nothing is gated behind manual dashboard approval (except security alerts, which we review).
-2. **Production dep updates ship a patch release** via a changeset. A `postUpgradeTasks` hook writes `.changeset/renovate-<branch>.md` into the Renovate PR branch; merging it to `main` triggers the release through Changesets. Commits are `chore(deps)` — the changeset, not the commit type, drives the release.
-3. **Scope rules by package name, not file path** — pnpm catalogs make file paths unreliable for deciding what releases (see below).
+2. **Dependency updates of the published packages ship a patch release** via a changeset, dev dependencies included. A `postUpgradeTasks` hook writes `.changeset/renovate-<branch>.md` into the Renovate PR branch; merging it to `main` triggers the release through Changesets. Commits are `chore(deps)` — the changeset, not the commit type, drives the release.
+3. **Decide what releases from `package.json`, not from Renovate rules** — pnpm catalogs make Renovate's file paths unreliable for that (see below).
 4. **Wait 3 days for new releases.** External dependencies wait 3 days, through the shared [`min-age-3days`](https://github.com/sanity-io/renovate-config/blob/main/min-age-3days.json) preset, which matches `minimumReleaseAge` in `pnpm-workspace.yaml`. Apps that use the SDK wait 3 days too, so a shorter wait here would publish dependency floors they can't install yet. Trusted upstream packages (Sanity-maintained, React, Next, `@types/*`, and the rest of the [preset exemption list](https://github.com/sanity-io/renovate-config/blob/main/min-age-exceptions.json)) have no delay.
 
 ## Where to look
@@ -48,27 +48,24 @@ Inventory of everything Renovate tracks. No action required.
 
 ## Automerge policy
 
-Automerge rules are scoped by **package name** (or, for apps, by file path). Everything automerges after CI passes and applicable release-age checks clear; the auto-approve workflow supplies the required approval. The changeset-writing rules that decide what releases are separate: a file-scoped rule for inline prod deps of core/react, and a name-matched rule for their catalog runtime deps (see below).
+Automerge rules are scoped by **package name** (or, for apps, by file path). Everything automerges after CI passes and applicable release-age checks clear; the auto-approve workflow supplies the required approval. What releases is decided separately, by the changeset rule (see below).
 
-Two changeset-writing rules run a `postUpgradeTasks` hook (`pnpm changeset:renovate`) that writes a patch changeset into the PR branch, so merging the PR ships a release through Changesets. A file-scoped rule (`matchFileNames` on `packages/core` / `packages/react`, `matchDepTypes: ["dependencies"]`) covers **inline** (non-catalog) prod deps like `@sanity/mutate`, `zustand`, `reselect`, `@module-federation/runtime`. Catalog prod deps report `packageFile: pnpm-workspace.yaml` and never match a file path, so a second rule matches the catalog runtime deps of core/react by name. Because rule matching is cumulative, a changeset is written regardless of which group the update lands in, while apps-only branches never match either rule. The commits themselves are `chore(deps)` — Changesets, not the commit type, decides the release.
+The first rule in `.github/renovate.json` runs a `postUpgradeTasks` hook (`pnpm changeset:renovate`) on every update. The script reads `packages/core/package.json` and `packages/react/package.json`, and writes a patch changeset for each package whose `dependencies` or `devDependencies` lists a bumped dependency. The bump only counts when Renovate made it in that package's own `package.json`, or in the catalog for an entry the package references with `catalog:`. Merging the PR then ships a release through Changesets. Updates that touch neither package get no changeset, such as apps, GitHub Actions and root tooling, even when core or react lists the same dependency name. The commits themselves are `chore(deps)` — Changesets, not the commit type, decides the release.
 
-| Dependency type                                                                                                                                                                                                       | Update type | Commit type                          | Triggers release? |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------ | ----------------- |
-| Inline (non-catalog) prod `dependencies` of core/react (file-scoped rule)                                                                                                                                             | any         | `chore(deps)` + patch changeset      | **Yes, patch**    |
-| Catalog runtime deps of core/react (name-matched rule: `@sanity/client`, `@sanity/comlink`, `@sanity/message-protocol`, `@sanity/types`, `groq`, `groq-js`, `rxjs`, `react-compiler-runtime`, `react-error-boundary`) | any         | `chore(deps)` + patch changeset      | **Yes, patch**    |
-| eslint / vitest / commitlint / react groups                                                                                                                                                                           | any         | `chore(tooling)` / `chore(dev-deps)` | No                |
-| `devDependencies`                                                                                                                                                                                                     | any         | `chore(dev-deps)`                    | No                |
-| Anything under `apps/**`                                                                                                                                                                                              | any         | `chore(apps)`                        | No                |
-| High-severity security                                                                                                                                                                                                | any         | varies                               | varies            |
-| Trusted upstream (Sanity-maintained, React, Next, `@types/*`, etc.)                                                                                                                                                   | inherits    | inherits                             | inherits          |
+| Dependency type                                                         | Update type | Commit type                  | Triggers release? |
+| ----------------------------------------------------------------------- | ----------- | ---------------------------- | ----------------- |
+| `dependencies` or `devDependencies` of core/react, inline or `catalog:` | any         | `chore(*)` + patch changeset | **Yes, patch**    |
+| Root, `packages/@repo/*` and `apps/**` dependencies, GitHub Actions     | any         | `chore(*)`                   | No                |
+| High-severity security                                                  | any         | varies                       | varies            |
+| Trusted upstream (Sanity-maintained, React, Next, `@types/*`, etc.)     | inherits    | inherits                     | inherits          |
 
 Majors are never grouped — each opens its own PR (`separateMajorMinor` is on by default), so a breaking bump is reviewed in isolation before it automerges.
 
-### Why rules are scoped by package name
+### Why the script reads package.json
 
-pnpm catalog deps live in `pnpm-workspace.yaml`; Renovate reports their `packageFile` as that file and their `depType` as `pnpm.catalog.<name>` — never `dependencies`. So the file-scoped `matchFileNames` + `matchDepTypes: ["dependencies"]` changeset rule **misses catalog deps**. Most runtime deps of core/react are `catalog:`, so a second changeset rule matches them by an explicit name list.
+pnpm catalog deps live in `pnpm-workspace.yaml`; Renovate reports their `packageFile` as that file and their `depType` as `pnpm.catalog.<name>`, never `dependencies`. A Renovate rule scoped by file path or dep type misses them, and a rule scoped by a name list misses every dependency nobody added to it. The script checks each bumped name and its `packageFile` against the published packages' own `package.json`, so a new dependency is covered without config changes.
 
-**Caveat — a new catalog runtime dep must be added to the name list.** The name-matched changeset rule in `.github/renovate.json` lists the current catalog runtime deps of core/react. A NEW catalog runtime dep added to core/react must also be added to that list, or its bumps match no changeset rule, get no `postUpgradeTasks` changeset, and **don't release** on their own. Inline (non-catalog) prod deps are safe — the file-scoped rule covers them without maintenance. The `/review` command flags a catalog runtime dep that is missing from the list.
+Dev dependencies count because some of them build what we publish: `@pandacss/dev` and `@sanity/pandacss-tsdown-plugin` generate `@sanity/sdk-react/components.css`, and `@sanity/pkg-utils` bundles both packages. Without a changeset, a bump that changes the published output can't be released.
 
 ### Why we follow the shared release age
 
@@ -90,12 +87,12 @@ Lock file maintenance has no single release timestamp, so Renovate's age check d
 
 ## Commit messages and releases
 
-Releases run through [Changesets](../../.changeset/config.json), not commit types. A production dep update ships because its PR carries a changeset, written by the `postUpgradeTasks` hook (`pnpm changeset:renovate`), not because of the commit type:
+Releases run through [Changesets](../../.changeset/config.json), not commit types. A dependency update ships because its PR carries a changeset, written by the `postUpgradeTasks` hook (`pnpm changeset:renovate`), not because of the commit type:
 
-- The file-scoped rule (inline prod deps of `packages/core` / `packages/react`) and the name-matched rule (catalog runtime deps of core/react) each run the hook, which writes `.changeset/renovate-<branch>.md` with a patch bump for both published packages. The commit is `chore(deps)`.
-- Everything else (dev deps, tooling groups, apps) is `chore(*)` with no changeset, so it does not release.
+- The hook writes `.changeset/renovate-<branch>.md` with a patch bump for each published package that lists a bumped dependency. `@sanity/sdk` and `@sanity/sdk-react` are a `fixed` group, so either one releases both.
+- Everything else (root tooling, `packages/@repo/*`, apps, GitHub Actions) gets no changeset, so it does not release.
 
-If a production major dep breaks our public API, edit the generated changeset under `.changeset/` on the PR branch to declare a `major` bump before merging.
+If a major dep breaks our public API, edit the generated changeset under `.changeset/` on the PR branch to declare a `major` bump before merging.
 
 ## pnpm version
 
@@ -139,7 +136,7 @@ pnpm run build:bundle                                 # bundle size
 
 Renovate tracks `devEngines.runtime.version` in the root `package.json` with a custom manager until [native support](https://github.com/renovatebot/renovate/pull/43369) is available. These updates use `chore(tooling)` commits.
 
-The Node update rule runs `pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile` before Renovate commits the update. The self-hosted runner's `allowedCommands` lists this exact command (alongside `^pnpm changeset:renovate .*$`, which the published-packages changeset rule uses), and the task includes `pnpm-lock.yaml` in the same commit. Updating the manifest alone would leave the runtime version in the lockfile out of sync.
+The Node update rule runs `pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile` before Renovate commits the update. The self-hosted runner's `allowedCommands` lists this exact command (alongside `^pnpm changeset:renovate .*$`, which the changeset rule uses), and the task includes `pnpm-lock.yaml` in the same commit. Updating the manifest alone would leave the runtime version in the lockfile out of sync.
 
 When native support handles both the runtime pin and its lockfile, remove the custom manager, its package rule, and the runner's `allowedCommands` entry together.
 

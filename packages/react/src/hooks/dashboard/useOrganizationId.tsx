@@ -1,5 +1,5 @@
 import {getDashboardOrganizationId, type OrganizationBase} from '@sanity/sdk'
-import {getTopicState, isMessageBusEnvironment} from '@sanity/sdk/_internal'
+import {getTopicState, isMessageBusEnvironment, resolveTopic} from '@sanity/sdk/_internal'
 import {useMemo, useSyncExternalStore} from 'react'
 
 import {useSanityInstance} from '../context/useSanityInstance'
@@ -12,7 +12,8 @@ type CurrentOrganization = Pick<OrganizationBase, 'id' | 'name' | 'slug'> | null
  * A React hook that retrieves the dashboard organization ID that is currently selected in the Sanity Dashboard.
  *
  * Works in both Dashboard runtimes: it reads the `organizations.current` message bus topic when a
- * host has installed the bus, and falls back to the Comlink connection otherwise.
+ * host has installed the bus, suspending until the Dashboard publishes it, and falls back to the
+ * Comlink connection otherwise.
  *
  * @example
  * ```tsx
@@ -30,6 +31,13 @@ type CurrentOrganization = Pick<OrganizationBase, 'id' | 'name' | 'slug'> | null
  */
 export function useOrganizationId(): string | undefined {
   const instance = useSanityInstance()
+  // Like the other Dashboard hooks, it waits for the Dashboard to publish the organization
+  if (
+    isMessageBusEnvironment() &&
+    getTopicState(instance, 'organizations.current').getCurrent() === undefined
+  ) {
+    throw resolveTopic(instance, 'organizations.current')
+  }
   const {subscribe, getCurrent} = useMemo(() => {
     if (!isMessageBusEnvironment()) return getDashboardOrganizationId(instance)
     const source = getTopicState(instance, 'organizations.current')

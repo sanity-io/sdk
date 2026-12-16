@@ -29,7 +29,7 @@ The end users of this SDK are developers building custom Sanity apps.
 
 In the most common case, they:
 
-1. initialize an app with `npx sanity@latest init --template app-quickstart`
+1. initialize an app with `npm create sanity@latest -- --template app-quickstart`
 2. run it with `npm run dev`
 3. open it through the Sanity Dashboard
 4. use `@sanity/sdk-react` hooks to read data, edit documents, subscribe to changes, and check permissions
