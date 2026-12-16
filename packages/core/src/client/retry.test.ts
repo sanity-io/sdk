@@ -1,7 +1,8 @@
 import {ClientError, ConnectionFailedError, CorsOriginError, ServerError} from '@sanity/client'
 import {BehaviorSubject, concat, defer, NEVER, Observable, of, throwError} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
+import {NO_CREDENTIAL} from '../auth/utils'
 import {DatasetAccessError} from '../document/datasetAccessError'
 import {OUT_OF_SYNC_RETRY_COUNT, OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
 import {DocumentInaccessibleError} from '../document/documentInaccessibleError'
@@ -33,6 +34,24 @@ function startRead(
     .subscribe((value) => values.push(value))
 
   return {renewCredential: () => renew(credentials), setError, values, attempts: () => attempts}
+}
+
+// Stands in for the browser, where a read without a token can be blocked by CORS
+const stubBrowser = () => {
+  const browser = new EventTarget()
+  const tab = Object.assign(new EventTarget(), {hidden: false})
+  vi.stubGlobal('window', browser)
+  vi.stubGlobal('document', tab)
+  onTestFinished(() => void vi.unstubAllGlobals())
+  return {
+    showTab: () => {
+      for (const hidden of [true, false]) {
+        tab.hidden = hidden
+        tab.dispatchEvent(new Event('visibilitychange'))
+      }
+    },
+    goOnline: () => browser.dispatchEvent(new Event('online')),
+  }
 }
 
 describe('retryRead', () => {
@@ -253,6 +272,68 @@ describe('retryRead', () => {
     const read = startRead([new ServerError({statusCode: 503, headers: {}, body: {}})])
 
     read.renewCredential()
+
+    expect(read.values).toEqual(['ok'])
+  })
+
+  it.each([
+    ['a network failure', new TypeError('Failed to fetch')],
+    [
+      'a wrapped network failure',
+      new PreferenceError('networkError', 'offline', {cause: new TypeError('Failed to fetch')}),
+    ],
+  ])(
+    'reports %s without a credential, then retries it once there is one',
+    async (_, networkError) => {
+      stubBrowser()
+      const read = startRead([networkError], new BehaviorSubject<unknown>(NO_CREDENTIAL))
+
+      await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
+      expect(read.attempts()).toBe(1)
+      expect(read.setError.mock.calls).toEqual([[networkError]])
+
+      read.renewCredential()
+      expect(read.values).toEqual(['ok'])
+      expect(read.setError.mock.calls).toEqual([[networkError], [undefined]])
+    },
+  )
+
+  it.each([
+    ['the tab is shown again', 'showTab'],
+    ['the browser is back online', 'goOnline'],
+  ] as const)('retries a network failure without a credential once %s', async (_, comeBack) => {
+    const browser = stubBrowser()
+    const read = startRead(
+      [new TypeError('Failed to fetch')],
+      new BehaviorSubject<unknown>(NO_CREDENTIAL),
+    )
+
+    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
+    expect(read.attempts()).toBe(1)
+
+    browser[comeBack]()
+    expect(read.values).toEqual(['ok'])
+  })
+
+  it('retries a network failure without a credential after a backoff outside a browser', async () => {
+    const read = startRead(
+      [new TypeError('Failed to fetch')],
+      new BehaviorSubject<unknown>(NO_CREDENTIAL),
+    )
+
+    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY)
+
+    expect(read.values).toEqual(['ok'])
+  })
+
+  it('retries a 5xx without a credential after a backoff', async () => {
+    stubBrowser()
+    const read = startRead(
+      [new ServerError({statusCode: 503, headers: {}, body: {}})],
+      new BehaviorSubject<unknown>(NO_CREDENTIAL),
+    )
+
+    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY)
 
     expect(read.values).toEqual(['ok'])
   })

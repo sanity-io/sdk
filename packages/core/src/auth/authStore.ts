@@ -22,7 +22,13 @@ import {createOAuthRequestHandler} from './oauth/oauthRefresh'
 import {type OAuthTokens} from './oauth/types'
 import {getStandaloneInitialState, initializeStandaloneAuth} from './standaloneAuth'
 import {getStudioInitialState, initializeStudioAuth} from './studioAuth'
-import {createLoggedInAuthState, getCleanedUrl, getDefaultLocation, toCredential} from './utils'
+import {
+  createLoggedInAuthState,
+  getCleanedUrl,
+  getDefaultLocation,
+  NO_CREDENTIAL,
+  toCredential,
+} from './utils'
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -291,13 +297,18 @@ const selectClientAuth = createSelector(
     (s: AuthStoreState) => s.options.authMethod,
     (s: AuthStoreState) => s.pendingCredential,
   ],
-  (token, authMethod, pending) => pending ?? Promise.resolve(toCredential(token, authMethod)),
+  (token, authMethod, pending) => {
+    const credential = toCredential(token, authMethod)
+
+    return pending ?? (credential ? Promise.resolve(credential) : NO_CREDENTIAL)
+  },
 )
 
 /**
  * A promise of the current credential, re-emitted when it changes or a
  * refresh starts. Clients in OAuth apps take it as their `auth` option, and
- * reads and writes retry when it changes.
+ * reads and writes retry when it changes. Without a token it is
+ * {@link NO_CREDENTIAL}.
  *
  * @internal
  */

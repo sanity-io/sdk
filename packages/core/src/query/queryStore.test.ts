@@ -9,7 +9,7 @@ import {
   type SyncTag,
 } from '@sanity/client'
 import {delay, filter, firstValueFrom, Observable, of, Subject, throwError} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {setAuthToken} from '../auth/authStore'
 import {getClientState} from '../client/clientStore'
@@ -362,6 +362,27 @@ describe('queryStore', () => {
       OUT_OF_SYNC_RETRY_MAX_DELAY,
     )
     expect(result).toEqual(mockData.movies)
+
+    unsubscribe()
+  })
+
+  it('throws a read that fails without a token, then retries it once the user signs in', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', Object.assign(new EventTarget(), {hidden: false}))
+    onTestFinished(() => void vi.unstubAllGlobals())
+    // Without a token the browser blocks a read as a CORS failure, which fetch reports this way
+    vi.mocked(fetch).mockReturnValueOnce(throwError(() => new TypeError('Failed to fetch')))
+    const state = getQueryState(instance, {query: '*[_type == "movie"]'})
+    const unsubscribe = state.subscribe()
+    expect(() => state.getCurrent()).toThrow('Failed to fetch')
+
+    // stays under QUERY_STATE_CLEAR_DELAY, which drops the errored key
+    await vi.advanceTimersByTimeAsync(QUERY_STATE_CLEAR_DELAY - 1)
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    setAuthToken(instance, 'renewed-token')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.getCurrent()).toEqual(mockData.movies)
 
     unsubscribe()
   })

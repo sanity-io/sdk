@@ -17,6 +17,14 @@ export function toCredential(token: string | null, authMethod: AuthMethodOptions
 }
 
 /**
+ * The credential when there is no token. A read that fails with it waits for a credential
+ * instead of retrying.
+ *
+ * @internal
+ */
+export const NO_CREDENTIAL: Promise<ClientAuth> = Promise.resolve(undefined)
+
+/**
  * Creates a properly initialized {@link LoggedInAuthState}.
  *
  * For stamped tokens (containing `"-st"`), `lastTokenRefresh` is set to
