@@ -10,6 +10,7 @@ import {
   map,
   Observable,
   pairwise,
+  race,
   startWith,
   Subscription,
   switchMap,
@@ -17,7 +18,7 @@ import {
 } from 'rxjs'
 
 import {getClientAuthState} from '../auth/authStore'
-import {retryOnCredentialChange} from '../client/retry'
+import {browserComesBack, retryWithCredential} from '../client/retry'
 import {getQueryState, resolveQuery} from '../query/queryStore'
 import {type BoundPerspectiveKey} from '../store/createActionBinder'
 import {type StoreContext} from '../store/defineStore'
@@ -183,7 +184,7 @@ export const subscribeToStateAndFetchBatches = ({
 
         // Combine both streams: emit whenever either has a new value (after both have
         // emitted at least one defined value). This keeps reacting to query store updates.
-        return combineLatest([projectionQuery$, statusQuery$]).pipe(
+        const batch$ = combineLatest([projectionQuery$, statusQuery$]).pipe(
           filter(
             (pair): pair is [ProjectionQueryResult[], StatusQueryResult[]] =>
               pair[0] !== undefined && pair[1] !== undefined,
@@ -193,11 +194,15 @@ export const subscribeToStateAndFetchBatches = ({
             ids,
             statusResults: status,
           })),
-          retryOnCredentialChange(getClientAuthState(instance), (error) => {
-            // eslint-disable-next-line no-console
-            console.error('Error fetching projection batches:', error)
-          }),
         )
+
+        // Retries on the same triggers as a read the query store holds without a token
+        return retryWithCredential(batch$, getClientAuthState(instance), (error, _, changed) => {
+          // eslint-disable-next-line no-console
+          console.error('Error fetching projection batches:', error)
+
+          return race(changed, browserComesBack())
+        })
       }),
       map(({ids, data, statusResults}) => {
         // Process status results into documentStatuses (same shape as _status returned to users)

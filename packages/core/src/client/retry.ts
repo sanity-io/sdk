@@ -15,6 +15,7 @@ import {
   fromEvent,
   merge,
   type MonoTypeOperatorFunction,
+  NEVER,
   type Observable,
   race,
   retry,
@@ -163,6 +164,20 @@ export function retryOnCredentialChange<T>(
 }
 
 /**
+ * Emits once the browser is back online or the tab is shown again, and never outside a browser.
+ *
+ * @internal
+ */
+export function browserComesBack(): Observable<unknown> {
+  if (typeof document === 'undefined') return NEVER
+
+  return merge(
+    fromEvent(window, 'online'),
+    fromEvent(document, 'visibilitychange').pipe(filter(() => !document.hidden)),
+  )
+}
+
+/**
  * Retries a failed read:
  *
  * - a 401 or a {@link DocumentInaccessibleError} retries once `credential`
@@ -231,14 +246,7 @@ export function retryRead<T>(
           setError(visible ? error : undefined)
         }
 
-        if (failure === 'blocked') {
-          const comeBack = merge(
-            fromEvent(window, 'online'),
-            fromEvent(document, 'visibilitychange').pipe(filter(() => !document.hidden)),
-          )
-
-          return race(credentialChanged, comeBack)
-        }
+        if (failure === 'blocked') return race(credentialChanged, browserComesBack())
 
         if (
           failure === 'session' ||

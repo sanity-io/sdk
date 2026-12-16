@@ -156,19 +156,27 @@ describe('subscribeToStateAndFetchBatches', () => {
     expect(teardown).toHaveBeenCalled()
   })
 
-  it('fetches projections again once the token changes after a query fails', async () => {
+  it.each([
+    ['the token changes', (target: SanityInstance) => setAuthToken(target, 'token')],
+    ['the browser is back online', () => window.dispatchEvent(new Event('online'))],
+  ])('fetches projections again once %s after a query fails', async (_trigger, comeBack) => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onTestFinished(() => consoleError.mockRestore())
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', Object.assign(new EventTarget(), {hidden: false}))
+    onTestFinished(() => {
+      consoleError.mockRestore()
+      vi.unstubAllGlobals()
+    })
     const timestamp = '2026-12-01T10:00:00.000Z'
     const projection = '{title}'
     const projectionHash = hashString(projection)
-    let signedIn = false
+    let reachable = false
     vi.mocked(getQueryState).mockImplementation(
       (_, options) =>
         ({
           getCurrent: () => undefined,
           observable: defer(() => {
-            if (!signedIn) return throwError(() => new TypeError('Failed to fetch'))
+            if (!reachable) return throwError(() => new TypeError('Failed to fetch'))
 
             return of(
               options.perspective === 'raw'
@@ -196,8 +204,8 @@ describe('subscribeToStateAndFetchBatches', () => {
     })
     await vi.waitFor(() => expect(consoleError).toHaveBeenCalled())
 
-    signedIn = true
-    setAuthToken(instance, 'token')
+    reachable = true
+    comeBack(instance)
 
     await vi.waitFor(() =>
       expect(state.get().values['doc1']?.[projectionHash]).toEqual({
