@@ -111,7 +111,7 @@
     "@sanity/message-protocol": "catalog:",
     "@sanity/sdk": "workspace:*",
     "@sanity/types": "catalog:",
-    "@sanity/ui": "5.0.0-alpha.33",
+    "@sanity/ui": "5.0.0-alpha.34",
     "react-compiler-runtime": "catalog:",
     "react-error-boundary": "catalog:",
     "rxjs": "catalog:"
