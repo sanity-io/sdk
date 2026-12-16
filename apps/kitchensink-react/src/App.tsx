@@ -30,7 +30,6 @@ configureLogging({
 })
 
 const theme = buildTheme({})
-
 function NavigationHandler() {
   const routerNavigate = useRouterNavigate()
   const {pathname, search, hash} = useLocation()

@@ -516,6 +516,29 @@ snapshots:
 			},
 		},
 
+		"apps/performance-react": {
+			"dependencies": {
+				"@sanity/sdk": "workspace:*",
+				"@sanity/sdk-react": "workspace:*",
+				"react": "catalog:",
+				"react-compiler-runtime": "catalog:",
+				"react-dom": "catalog:"
+			},
+			"devDependencies": {
+				"@playwright/test": "catalog:",
+				"@repo/config-oxlint": "workspace:*",
+				"@repo/e2e": "workspace:*",
+				"@repo/tsconfig": "workspace:*",
+				"@types/node": "catalog:",
+				"@types/react": "catalog:",
+				"oxlint": "catalog:",
+				"sanity": "catalog:",
+				"typescript": "catalog:",
+				"vite": "catalog:",
+				"@types/react-dom": "catalog:"
+			}
+		},
+
 		"apps/standalone-react": {
 			"dependencies": {
 				"@sanity/sdk-react": "workspace:*",

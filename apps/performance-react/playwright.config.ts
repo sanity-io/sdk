@@ -1,9 +1,6 @@
 import {basePlaywrightConfig, createPlaywrightConfig} from '@repo/e2e'
 
-import e2eConfig from './playwright.config'
-
 export default createPlaywrightConfig({
-  ...e2eConfig,
   testDir: './perf',
   fullyParallel: false,
   workers: 1,
@@ -11,6 +8,19 @@ export default createPlaywrightConfig({
   timeout: 120_000,
   reporter: 'list',
   outputDir: './perf/test-results',
+  ...(process.env['CI']
+    ? {}
+    : {
+        webServer: {
+          command: 'pnpm dev',
+          url: 'http://localhost:3333',
+          reuseExistingServer: false,
+          stdout: 'pipe',
+          env: {
+            SANITY_APP_E2E_ORGANIZATION_ID: process.env['SANITY_APP_E2E_ORGANIZATION_ID'] || '',
+          },
+        },
+      }),
   use: {
     ...basePlaywrightConfig.use,
     trace: 'off',
