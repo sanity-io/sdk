@@ -12,6 +12,7 @@ import {
   defer,
   EMPTY,
   filter,
+  fromEvent,
   type MonoTypeOperatorFunction,
   type Observable,
   race,
@@ -75,15 +76,15 @@ function isMissingAccess(error: unknown): boolean {
 
 /**
  * How {@link retryRead} treats a failed read: `transient` retries after a backoff, `session` once
- * the token changes, `access` both ways, and `terminal` not at all. A network failure sent
- * without a credential is `session`.
+ * the token changes, `blocked` once the token changes or the tab is shown again, `access` both
+ * ways, and `terminal` not at all. A network failure sent without a credential is `blocked`.
  * @internal
  */
 export function classifyFailure(
   error: unknown,
   withoutCredential = false,
-): 'session' | 'access' | 'transient' | 'terminal' {
-  if (withoutCredential && isNetworkFailure(error)) return 'session'
+): 'session' | 'blocked' | 'access' | 'transient' | 'terminal' {
+  if (withoutCredential && isNetworkFailure(error)) return 'blocked'
   if (error instanceof DocumentInaccessibleError) return 'session'
   if (error instanceof DatasetAccessError) return 'access'
   if (error instanceof OutOfSyncError || isTransientError(error)) return 'transient'
@@ -167,9 +168,10 @@ export function retryOnCredentialChange<T>(
  * - any other error, like a CORS error, another 4xx, or one the read raised
  *   itself, reaches `setError` and isn't retried
  *
- * Without a credential, a network failure is treated like a 401: without a
- * token the browser blocks a read from an origin outside the project's CORS
- * list, which `fetch` reports as a network failure.
+ * In a browser, a network failure without a credential reaches `setError` and
+ * retries once `credential` changes or the tab is shown again: without a token
+ * the browser blocks a read from an origin outside the project's CORS list,
+ * which `fetch` reports as a network failure.
  *
  * An error wrapping another, like a `PreferenceError` for a failed request, is
  * retried the way the error inside it would be.
@@ -201,7 +203,10 @@ export function retryRead<T>(
       const recovering = source.pipe(tap(clearError))
 
       return retryWithCredential(recovering, credential, (error, retryCount, changed) => {
-        const failure = classifyFailure(error, credential.getCurrent() === NO_CREDENTIAL)
+        const failure = classifyFailure(
+          error,
+          typeof document !== 'undefined' && credential.getCurrent() === NO_CREDENTIAL,
+        )
         const credentialChanged = changed.pipe(tap(clearError))
 
         if (failure === 'terminal') {
@@ -214,6 +219,14 @@ export function retryRead<T>(
         if (visible !== shown) {
           shown = visible
           setError(visible ? error : undefined)
+        }
+
+        if (failure === 'blocked') {
+          const tabShown = fromEvent(document, 'visibilitychange').pipe(
+            filter(() => !document.hidden),
+          )
+
+          return race(credentialChanged, tabShown)
         }
 
         if (

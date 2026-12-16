@@ -9,7 +9,7 @@ import {
   type SyncTag,
 } from '@sanity/client'
 import {delay, filter, firstValueFrom, Observable, of, Subject, throwError} from 'rxjs'
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {setAuthToken} from '../auth/authStore'
 import {getClientState} from '../client/clientStore'
@@ -367,6 +367,8 @@ describe('queryStore', () => {
   })
 
   it('throws a read that fails without a token, then retries it once the user signs in', async () => {
+    vi.stubGlobal('document', Object.assign(new EventTarget(), {hidden: false}))
+    onTestFinished(() => void vi.unstubAllGlobals())
     // Without a token the browser blocks a read as a CORS failure, which fetch reports this way
     vi.mocked(fetch).mockReturnValueOnce(throwError(() => new TypeError('Failed to fetch')))
     const state = getQueryState(instance, {query: '*[_type == "movie"]'})
