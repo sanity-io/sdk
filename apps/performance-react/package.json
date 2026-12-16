@@ -1,0 +1,34 @@
+{
+  "name": "@sanity/performance-react",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm tsc && sanity build",
+    "dev": "sanity dev",
+    "lint": "oxlint",
+    "preview": "sanity preview",
+    "test:perf": "playwright test",
+    "tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sanity/sdk": "workspace:*",
+    "@sanity/sdk-react": "workspace:*",
+    "react": "catalog:",
+    "react-compiler-runtime": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@repo/config-oxlint": "workspace:*",
+    "@repo/e2e": "workspace:*",
+    "@repo/tsconfig": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "oxlint": "catalog:",
+    "sanity": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}
