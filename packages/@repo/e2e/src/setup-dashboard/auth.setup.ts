@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url'
 import {test as setup} from '@playwright/test'
 
 import {authenticateUser} from '../helpers/authenticateUser'
+import {withRateLimitBypass} from '../helpers/rateLimitBypass'
 
 const __filename = fileURLToPath(import.meta.url)
 const AUTH_FILE = path.join(path.dirname(__filename), '..', '..', '.auth', 'dashboard.json')
@@ -25,7 +26,7 @@ setup('authenticate in the Dashboard', async ({browser, baseURL}) => {
 
     const tour = await context.request.post(
       'https://api.sanity.work/vX/journey/tours/dashboard-tour-1743177931463',
-      {headers: {Authorization: `Bearer ${authToken}`}},
+      {headers: withRateLimitBypass({Authorization: `Bearer ${authToken}`})},
     )
 
     if (!tour.ok()) {
