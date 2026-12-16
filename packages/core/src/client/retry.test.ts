@@ -36,16 +36,21 @@ function startRead(
   return {renewCredential: () => renew(credentials), setError, values, attempts: () => attempts}
 }
 
-// Stands in for the browser tab, where a read without a token can be blocked by CORS
-const stubTab = () => {
+// Stands in for the browser, where a read without a token can be blocked by CORS
+const stubBrowser = () => {
+  const browser = new EventTarget()
   const tab = Object.assign(new EventTarget(), {hidden: false})
+  vi.stubGlobal('window', browser)
   vi.stubGlobal('document', tab)
   onTestFinished(() => void vi.unstubAllGlobals())
-  return function comeBack() {
-    for (const hidden of [true, false]) {
-      tab.hidden = hidden
-      tab.dispatchEvent(new Event('visibilitychange'))
-    }
+  return {
+    showTab: () => {
+      for (const hidden of [true, false]) {
+        tab.hidden = hidden
+        tab.dispatchEvent(new Event('visibilitychange'))
+      }
+    },
+    goOnline: () => browser.dispatchEvent(new Event('online')),
   }
 }
 
@@ -280,7 +285,7 @@ describe('retryRead', () => {
   ])(
     'reports %s without a credential, then retries it once there is one',
     async (_, networkError) => {
-      stubTab()
+      stubBrowser()
       const read = startRead([networkError], new BehaviorSubject<unknown>(NO_CREDENTIAL))
 
       await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
@@ -293,8 +298,11 @@ describe('retryRead', () => {
     },
   )
 
-  it('retries a network failure without a credential once the tab is shown again', async () => {
-    const comeBack = stubTab()
+  it.each([
+    ['the tab is shown again', 'showTab'],
+    ['the browser is back online', 'goOnline'],
+  ] as const)('retries a network failure without a credential once %s', async (_, comeBack) => {
+    const browser = stubBrowser()
     const read = startRead(
       [new TypeError('Failed to fetch')],
       new BehaviorSubject<unknown>(NO_CREDENTIAL),
@@ -303,7 +311,7 @@ describe('retryRead', () => {
     await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
     expect(read.attempts()).toBe(1)
 
-    comeBack()
+    browser[comeBack]()
     expect(read.values).toEqual(['ok'])
   })
 
@@ -319,7 +327,7 @@ describe('retryRead', () => {
   })
 
   it('retries a 5xx without a credential after a backoff', async () => {
-    stubTab()
+    stubBrowser()
     const read = startRead(
       [new ServerError({statusCode: 503, headers: {}, body: {}})],
       new BehaviorSubject<unknown>(NO_CREDENTIAL),

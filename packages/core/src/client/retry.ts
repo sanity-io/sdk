@@ -13,6 +13,7 @@ import {
   EMPTY,
   filter,
   fromEvent,
+  merge,
   type MonoTypeOperatorFunction,
   type Observable,
   race,
@@ -75,9 +76,14 @@ function isMissingAccess(error: unknown): boolean {
 }
 
 /**
- * How {@link retryRead} treats a failed read: `transient` retries after a backoff, `session` once
- * the token changes, `blocked` once the token changes or the tab is shown again, `access` both
- * ways, and `terminal` not at all. A network failure sent without a credential is `blocked`.
+ * How {@link retryRead} treats a failed read:
+ * - `transient` retries after a backoff
+ * - `session` retries once the token changes
+ * - `blocked` retries once the token changes, the browser is back online or the tab is shown again
+ * - `access` retries both ways
+ * - `terminal` isn't retried
+ *
+ * With `withoutCredential`, a network failure is `blocked`: it may be a CORS block, which a backoff would repeat forever.
  * @internal
  */
 export function classifyFailure(
@@ -167,11 +173,14 @@ export function retryOnCredentialChange<T>(
  *   retries after a backoff, and reaches `setError` after `count` retries
  * - any other error, like a CORS error, another 4xx, or one the read raised
  *   itself, reaches `setError` and isn't retried
+ * - in a browser, a network failure without a credential reaches `setError`
+ *   and retries once `credential` changes, the browser is back online or the
+ *   tab is shown again
  *
- * In a browser, a network failure without a credential reaches `setError` and
- * retries once `credential` changes or the tab is shown again: without a token
- * the browser blocks a read from an origin outside the project's CORS list,
- * which `fetch` reports as a network failure.
+ * Without a token, the browser blocks a read from an origin outside the
+ * project's CORS list, and `fetch` reports it the same way as a dropped
+ * network. A CORS block never fires `online`, so only a real drop retries
+ * on it. Outside a browser there is no CORS, so the failure stays transient.
  *
  * An error wrapping another, like a `PreferenceError` for a failed request, is
  * retried the way the error inside it would be.
@@ -205,6 +214,7 @@ export function retryRead<T>(
       return retryWithCredential(recovering, credential, (error, retryCount, changed) => {
         const failure = classifyFailure(
           error,
+          // Only a browser enforces CORS
           typeof document !== 'undefined' && credential.getCurrent() === NO_CREDENTIAL,
         )
         const credentialChanged = changed.pipe(tap(clearError))
@@ -222,11 +232,12 @@ export function retryRead<T>(
         }
 
         if (failure === 'blocked') {
-          const tabShown = fromEvent(document, 'visibilitychange').pipe(
-            filter(() => !document.hidden),
+          const comeBack = merge(
+            fromEvent(window, 'online'),
+            fromEvent(document, 'visibilitychange').pipe(filter(() => !document.hidden)),
           )
 
-          return race(credentialChanged, tabShown)
+          return race(credentialChanged, comeBack)
         }
 
         if (
