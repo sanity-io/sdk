@@ -366,18 +366,30 @@ describe('queryStore', () => {
     unsubscribe()
   })
 
-  it('sends no read after the session ends until the user signs in again', async () => {
+  it('loads a query after the session ends', async () => {
     setAuthToken(instance, 'token')
     setAuthToken(instance, null)
     const state = getQueryState(instance, {query: '*[_type == "movie"]'})
     const unsubscribe = state.subscribe()
 
+    await vi.waitFor(() => expect(state.getCurrent()).toEqual(mockData.movies))
+
+    unsubscribe()
+  })
+
+  it('retries a failed read after the session ends only once the user signs in again', async () => {
+    setAuthToken(instance, 'token')
+    setAuthToken(instance, null)
+    // Without a token the browser blocks a read as a CORS failure, which fetch reports this way
+    vi.mocked(fetch).mockReturnValueOnce(throwError(() => new TypeError('Failed to fetch')))
+    const state = getQueryState(instance, {query: '*[_type == "movie"]'})
+    const unsubscribe = state.subscribe()
+
     await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
-    expect(fetch).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(1)
 
     setAuthToken(instance, 'renewed-token')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(state.getCurrent()).toEqual(mockData.movies)
+    await vi.waitFor(() => expect(state.getCurrent()).toEqual(mockData.movies))
 
     unsubscribe()
   })

@@ -16,7 +16,6 @@ import {
   type Observable,
   race,
   retry,
-  switchMap,
   take,
   tap,
   timer,
@@ -163,9 +162,9 @@ export function retryOnCredentialChange<T>(
  * - any other error, like a CORS error, another 4xx, or one the read raised
  *   itself, reaches `setError` and isn't retried
  *
- * No attempt goes out while the session has ended: without a token the browser
- * blocks a read as a CORS failure, which looks like a dropped network, so the
- * read waits for the next sign-in instead of retrying on a timer.
+ * While the session has ended, a transient failure also waits for the next
+ * sign-in: without a token the browser blocks a read as a CORS failure, which
+ * looks like a dropped network.
  *
  * An error wrapping another, like a `PreferenceError` for a failed request, is
  * retried the way the error inside it would be.
@@ -194,12 +193,7 @@ export function retryRead<T>(
         shown = undefined
         setError(undefined)
       }
-      const recovering = credential.observable.pipe(
-        filter((current) => current !== SESSION_ENDED_CREDENTIAL),
-        take(1),
-        switchMap(() => source),
-        tap(clearError),
-      )
+      const recovering = source.pipe(tap(clearError))
 
       return retryWithCredential(recovering, credential, (error, retryCount, changed) => {
         const failure = classifyFailure(error)
@@ -219,7 +213,8 @@ export function retryRead<T>(
 
         if (
           failure === 'session' ||
-          (failure === 'access' && retryCount > OUT_OF_SYNC_RETRY_COUNT)
+          (failure === 'access' && retryCount > OUT_OF_SYNC_RETRY_COUNT) ||
+          (failure === 'transient' && credential.getCurrent() === SESSION_ENDED_CREDENTIAL)
         ) {
           return credentialChanged
         }

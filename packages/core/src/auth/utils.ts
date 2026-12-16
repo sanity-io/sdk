@@ -17,8 +17,8 @@ export function toCredential(token: string | null, authMethod: AuthMethodOptions
 }
 
 /**
- * The credential once a session has ended. It sends no token, and reads wait for the next sign-in
- * instead of retrying.
+ * The credential once a session has ended. It sends no token, and a read that fails with it waits
+ * for the next sign-in instead of retrying.
  *
  * @internal
  */
