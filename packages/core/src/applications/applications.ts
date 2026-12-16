@@ -46,7 +46,7 @@ export type ApplicationInterfacePlacementMetadata = {
 }
 
 /**
- * Where an `app` interface appears in the dock.
+ * Where an `app` or `panel` interface appears in the dock.
  *
  * @see https://www.sanity.io/docs/http-reference/applications-api
  * @beta
@@ -72,7 +72,7 @@ export type ApplicationInterface = ApplicationInterfaceBase &
     | {
         type: 'panel'
         /** `icon` is a `cdn.sanity.io` URL that overrides the application icon in the dock. */
-        metadata: {dock?: Pick<Dock, 'order'>; icon?: string} | null
+        metadata: {dock?: Dock; icon?: string} | null
       }
     | {type: 'asset_source'; metadata: null}
     | {type: 'worker'; metadata: null}
