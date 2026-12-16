@@ -117,8 +117,8 @@
     "rxjs": "catalog:"
   },
   "devDependencies": {
-    "@pandacss/dev": "^2.6.0",
-    "@pandacss/vite": "^2.6.0",
+    "@pandacss/dev": "^2.7.0",
+    "@pandacss/vite": "^2.7.0",
     "@repo/config-oxlint": "workspace:*",
     "@repo/config-test": "workspace:*",
     "@repo/dev-aliases": "workspace:*",
@@ -127,10 +127,10 @@
     "@repo/tsconfig": "workspace:*",
     "@sanity/browserslist-config": "catalog:",
     "@sanity/comlink": "catalog:",
-    "@sanity/pandacss-tsdown-plugin": "^0.4.1",
+    "@sanity/pandacss-tsdown-plugin": "^0.4.2",
     "@sanity/pkg-utils": "catalog:",
-    "@storybook/addon-docs": "^11.0.2",
-    "@storybook/react-vite": "^11.0.2",
+    "@storybook/addon-docs": "^11.0.5",
+    "@storybook/react-vite": "^11.0.5",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
     "@types/node": "catalog:",
@@ -139,7 +139,7 @@
     "@vitejs/plugin-react": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "babel-plugin-react-compiler": "^1.0.0",
-    "chromatic": "^18.17.0",
+    "chromatic": "^18.19.1",
     "groq": "catalog:",
     "groq-js": "catalog:",
     "jsdom": "catalog:",
@@ -148,11 +148,11 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "rolldown": "catalog:",
-    "storybook": "^11.0.2",
+    "storybook": "^11.0.5",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:",
-    "xstate": "5.33.4"
+    "xstate": "5.33.5"
   },
   "peerDependencies": {
     "react": "^19.2.0",
