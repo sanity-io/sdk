@@ -1,6 +1,5 @@
 ---
 '@sanity/sdk': patch
-'@sanity/sdk-react': patch
 ---
 
-Update dependencies: `@sentry/browser@11.26.0`
+Update dependencies: `@sentry/browser@11.27.0`
