@@ -270,6 +270,17 @@ describe('retryRead', () => {
     expect(read.values).toEqual(['ok'])
     expect(read.setError.mock.calls).toEqual([[networkError], [undefined]])
   })
+
+  it('retries a 5xx after a backoff while the session has ended', async () => {
+    const read = startRead(
+      [new ServerError({statusCode: 503, headers: {}, body: {}})],
+      new BehaviorSubject<unknown>(SESSION_ENDED_CREDENTIAL),
+    )
+
+    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY)
+
+    expect(read.values).toEqual(['ok'])
+  })
 })
 
 it('retryOnCredentialChange reports each failure, then retries once the credential changes', () => {
