@@ -623,7 +623,8 @@ describe('subscribeToSubscriptionsAndRunEngines', () => {
     subscription.unsubscribe()
   })
 
-  describe('saved logs', () => {
+  // The tab-lock behavior these cover needs the Web Locks API, which Node has from v24.
+  describe.skipIf(!globalThis.navigator?.locks)('saved logs', () => {
     afterEach(() => vi.unstubAllGlobals())
 
     /**
