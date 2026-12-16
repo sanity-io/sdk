@@ -75,10 +75,15 @@ function isMissingAccess(error: unknown): boolean {
 
 /**
  * How {@link retryRead} treats a failed read: `transient` retries after a backoff, `session` once
- * the token changes, `access` both ways, and `terminal` not at all.
+ * the token changes, `access` both ways, and `terminal` not at all. A network failure sent
+ * without a credential is `session`.
  * @internal
  */
-export function classifyFailure(error: unknown): 'session' | 'access' | 'transient' | 'terminal' {
+export function classifyFailure(
+  error: unknown,
+  withoutCredential = false,
+): 'session' | 'access' | 'transient' | 'terminal' {
+  if (withoutCredential && isNetworkFailure(error)) return 'session'
   if (error instanceof DocumentInaccessibleError) return 'session'
   if (error instanceof DatasetAccessError) return 'access'
   if (error instanceof OutOfSyncError || isTransientError(error)) return 'transient'
@@ -87,7 +92,7 @@ export function classifyFailure(error: unknown): 'session' | 'access' | 'transie
   if (statusCode === 401) return isMissingAccess(error) ? 'access' : 'session'
   // Preferences wraps request errors to give them its own codes; the request error inside decides
   if (statusCode === undefined && error instanceof Error && error.cause !== undefined) {
-    return classifyFailure(error.cause)
+    return classifyFailure(error.cause, withoutCredential)
   }
 
   return 'terminal'
@@ -196,10 +201,7 @@ export function retryRead<T>(
       const recovering = source.pipe(tap(clearError))
 
       return retryWithCredential(recovering, credential, (error, retryCount, changed) => {
-        const failure =
-          isNetworkFailure(error) && credential.getCurrent() === NO_CREDENTIAL
-            ? 'session'
-            : classifyFailure(error)
+        const failure = classifyFailure(error, credential.getCurrent() === NO_CREDENTIAL)
         const credentialChanged = changed.pipe(tap(clearError))
 
         if (failure === 'terminal') {

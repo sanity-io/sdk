@@ -16,6 +16,8 @@ import {
   tap,
 } from 'rxjs'
 
+import {getClientAuthState} from '../auth/authStore'
+import {retryOnCredentialChange} from '../client/retry'
 import {getQueryState, resolveQuery} from '../query/queryStore'
 import {type BoundPerspectiveKey} from '../store/createActionBinder'
 import {type StoreContext} from '../store/defineStore'
@@ -191,6 +193,10 @@ export const subscribeToStateAndFetchBatches = ({
             ids,
             statusResults: status,
           })),
+          retryOnCredentialChange(getClientAuthState(instance), (error) => {
+            // eslint-disable-next-line no-console
+            console.error('Error fetching projection batches:', error)
+          }),
         )
       }),
       map(({ids, data, statusResults}) => {

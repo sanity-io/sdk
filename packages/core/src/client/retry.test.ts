@@ -258,18 +258,26 @@ describe('retryRead', () => {
     expect(read.values).toEqual(['ok'])
   })
 
-  it('reports a network failure without a credential, then retries it once there is one', async () => {
-    const networkError = new TypeError('Failed to fetch')
-    const read = startRead([networkError], new BehaviorSubject<unknown>(NO_CREDENTIAL))
+  it.each([
+    ['a network failure', new TypeError('Failed to fetch')],
+    [
+      'a wrapped network failure',
+      new PreferenceError('networkError', 'offline', {cause: new TypeError('Failed to fetch')}),
+    ],
+  ])(
+    'reports %s without a credential, then retries it once there is one',
+    async (_, networkError) => {
+      const read = startRead([networkError], new BehaviorSubject<unknown>(NO_CREDENTIAL))
 
-    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
-    expect(read.attempts()).toBe(1)
-    expect(read.setError.mock.calls).toEqual([[networkError]])
+      await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * 10)
+      expect(read.attempts()).toBe(1)
+      expect(read.setError.mock.calls).toEqual([[networkError]])
 
-    read.renewCredential()
-    expect(read.values).toEqual(['ok'])
-    expect(read.setError.mock.calls).toEqual([[networkError], [undefined]])
-  })
+      read.renewCredential()
+      expect(read.values).toEqual(['ok'])
+      expect(read.setError.mock.calls).toEqual([[networkError], [undefined]])
+    },
+  )
 
   it('retries a 5xx without a credential after a backoff', async () => {
     const read = startRead(
