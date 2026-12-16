@@ -1,7 +1,11 @@
 import {type Events} from '@sanity/message-protocol'
 import {describe, expect, expectTypeOf, it} from 'vitest'
 
-import {type Application, type ApplicationInclude} from '../../applications/applications'
+import {
+  type Application,
+  type ApplicationInclude,
+  type ApplicationsResponse,
+} from '../../applications/applications'
 import {type Installation, type InstallationInclude} from '../../installations/installations'
 import {type MessageBus} from './bus'
 import {
@@ -64,7 +68,7 @@ describe('dashboard topic types', () => {
       }
       readonly application:
         | {readonly type: 'studio'; readonly id: string; readonly workspaceName: string}
-        | {readonly type: 'media-library' | 'canvas'; readonly id: string}
+        | {readonly type: 'canvas' | 'installation' | 'coreApp'; readonly id: string}
       readonly metadata?: {readonly path?: string}
       readonly createdAt: string
       readonly updatedAt: string
@@ -89,10 +93,16 @@ describe('dashboard topic types', () => {
     expectTypeOf<ValueOf<'applications.capabilities'>>().toEqualTypeOf<CapabilityRecord>()
     expectTypeOf<ValueOf<'applications.config'>>().toEqualTypeOf<ApplicationConfig[] | null>()
     expectTypeOf<ValueOf<'applications.list'>>().toEqualTypeOf<TopicResult<
-      (Application<ApplicationInclude> | LocalApplication | Installation<InstallationInclude>)[]
+      (
+        | ApplicationsResponse<ApplicationInclude>['data'][number]
+        | LocalApplication
+        | Installation<InstallationInclude>
+      )[]
     > | null>()
     // Every kind joins the list value element, distinguished by shape rather than a tag.
-    expectTypeOf<Application<ApplicationInclude>>().toMatchTypeOf<ListedApplication>()
+    expectTypeOf<
+      ApplicationsResponse<ApplicationInclude>['data'][number]
+    >().toMatchTypeOf<ListedApplication>()
     expectTypeOf<LocalApplication>().toMatchTypeOf<ListedApplication>()
     expectTypeOf<Installation<InstallationInclude>>().toMatchTypeOf<ListedApplication>()
     expectTypeOf<Extract<ListedInterface, {type: 'tile'}>['metadata']>().toEqualTypeOf<{
@@ -100,7 +110,7 @@ describe('dashboard topic types', () => {
       size: 'small' | 'large' | 'banner'
     }>()
     expectTypeOf<Extract<ListedInterface, {type: 'panel'}>['metadata']>().toEqualTypeOf<{
-      dock?: {order?: number}
+      dock?: {group?: 'system' | 'applications'; order?: number}
       icon?: string
     } | null>()
     expectTypeOf<ValueOf<'applications.foreground'>>().toEqualTypeOf<Application['id'] | null>()

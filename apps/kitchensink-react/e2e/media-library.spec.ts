@@ -55,40 +55,57 @@ test.describe('Media Library', () => {
     const testValue = 'test-value'
 
     // Patch the asset with an arbitrary value using a unique hash key, so we can check real-time updates in useQuery and projection.
+    // The document is shared by every e2e job running at the same time (all three
+    // browsers of a run reach this spec within seconds of each other, plus any
+    // other PR). Setting the whole `arbitraryValues` object replaced their keys,
+    // and theirs replaced ours, so the assertion below read another job's object
+    // without this key. Set only this run's key so concurrent jobs don't collide.
     await mediaLibraryClient
       .patch(assetId)
-      .set({arbitraryValues: {[testHash]: testValue}})
+      .setIfMissing({arbitraryValues: {}})
+      .set({[`arbitraryValues.${testHash}`]: testValue})
       .commit()
 
-    // Wait for useQuery to update with the new value
-    await expect(async () => {
-      const updatedQueryText = await queryResultsElement.textContent()
-      expect(updatedQueryText).toBeTruthy()
+    // From here on the key is on the shared document, so it has to come off
+    // again even when an assertion fails; a leftover key stays there for good.
+    // A failed cleanup is logged rather than thrown so it can't replace the
+    // assertion error that explains the failure.
+    try {
+      // Wait for useQuery to update with the new value
+      await expect(async () => {
+        const updatedQueryText = await queryResultsElement.textContent()
+        expect(updatedQueryText).toBeTruthy()
 
-      const updatedQueryResults = JSON.parse(updatedQueryText!)
-      const updatedAsset = updatedQueryResults.find((asset: {_id: string}) => asset._id === assetId)
+        const updatedQueryResults = JSON.parse(updatedQueryText!)
+        const updatedAsset = updatedQueryResults.find(
+          (asset: {_id: string}) => asset._id === assetId,
+        )
 
-      expect(updatedAsset).toBeTruthy()
-      expect(updatedAsset.arbitraryValues).toBeTruthy()
-      expect(updatedAsset.arbitraryValues[testHash]).toBe(testValue)
-    }).toPass({timeout: 10000})
+        expect(updatedAsset).toBeTruthy()
+        expect(updatedAsset.arbitraryValues).toBeTruthy()
+        expect(updatedAsset.arbitraryValues[testHash]).toBe(testValue)
+      }).toPass({timeout: 10000})
 
-    // Wait for projection to update with the new value
-    await expect(async () => {
-      const updatedProjectionText = await projectionResultsElement.textContent()
-      expect(updatedProjectionText).toBeTruthy()
+      // Wait for projection to update with the new value
+      await expect(async () => {
+        const updatedProjectionText = await projectionResultsElement.textContent()
+        expect(updatedProjectionText).toBeTruthy()
 
-      const updatedProjectionData = JSON.parse(updatedProjectionText!)
+        const updatedProjectionData = JSON.parse(updatedProjectionText!)
 
-      expect(updatedProjectionData).toBeTruthy()
-      expect(updatedProjectionData.arbitraryValues).toBeTruthy()
-      expect(updatedProjectionData.arbitraryValues[testHash]).toBe(testValue)
-    }).toPass({timeout: 10000})
-
-    // Cleanup: Remove the test hash from arbitrary values
-    await mediaLibraryClient
-      .patch(assetId)
-      .unset([`arbitraryValues.${testHash}`])
-      .commit()
+        expect(updatedProjectionData).toBeTruthy()
+        expect(updatedProjectionData.arbitraryValues).toBeTruthy()
+        expect(updatedProjectionData.arbitraryValues[testHash]).toBe(testValue)
+      }).toPass({timeout: 10000})
+    } finally {
+      await mediaLibraryClient
+        .patch(assetId)
+        .unset([`arbitraryValues.${testHash}`])
+        .commit()
+        .catch((error: unknown) => {
+          // eslint-disable-next-line no-console
+          console.error(`Failed to remove arbitraryValues.${testHash} from ${assetId}:`, error)
+        })
+    }
   })
 })

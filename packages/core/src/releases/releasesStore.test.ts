@@ -195,6 +195,92 @@ describe('releasesStore', () => {
     expect(allNames).toHaveLength(3)
   })
 
+  describe('getAllReleasesState with a state filter', () => {
+    const resource = {projectId: 'test', dataset: 'test'}
+    const release = (name: string, state: ReleaseDocument['state']) =>
+      ({
+        _id: name,
+        _type: 'system.release',
+        name,
+        state,
+        metadata: {releaseType: 'asap'},
+      }) as ReleaseDocument
+
+    const releases = [
+      release('r-active', 'active'),
+      release('r-scheduled', 'scheduled'),
+      release('r-archived', 'archived'),
+      release('r-published', 'published'),
+    ]
+
+    it('returns only releases in the given state', () => {
+      vi.mocked(observeReleases).mockReturnValue(of(releases))
+      const published = getAllReleasesState(instance, {resource, state: 'published'})
+      published.subscribe()
+
+      expect(published.getCurrent()?.map((r) => r.name)).toEqual(['r-published'])
+    })
+
+    it('returns releases in any of the given states', () => {
+      vi.mocked(observeReleases).mockReturnValue(of(releases))
+      const past = getAllReleasesState(instance, {resource, state: ['archived', 'published']})
+      past.subscribe()
+
+      expect(
+        past
+          .getCurrent()
+          ?.map((r) => r.name)
+          .sort(),
+      ).toEqual(['r-archived', 'r-published'])
+    })
+
+    it('matches the state field exactly, so active excludes scheduled releases', () => {
+      vi.mocked(observeReleases).mockReturnValue(of(releases))
+      const active = getAllReleasesState(instance, {resource, state: 'active'})
+      active.subscribe()
+
+      expect(active.getCurrent()?.map((r) => r.name)).toEqual(['r-active'])
+    })
+
+    it('returns every release when no state is given, and none for an empty list', () => {
+      vi.mocked(observeReleases).mockReturnValue(of(releases))
+      const all = getAllReleasesState(instance, {resource})
+      all.subscribe()
+
+      expect(all.getCurrent()).toHaveLength(4)
+      expect(getAllReleasesState(instance, {resource, state: []}).getCurrent()).toEqual([])
+    })
+
+    it('returns the same array until the releases change, whatever order the states are in', () => {
+      const subject = new Subject<ReleaseDocument[]>()
+      vi.mocked(observeReleases).mockReturnValue(subject.asObservable())
+      const past = getAllReleasesState(instance, {resource, state: ['archived', 'published']})
+      past.subscribe()
+      subject.next(releases)
+
+      const first = past.getCurrent()
+      expect(past.getCurrent()).toBe(first)
+      expect(
+        getAllReleasesState(instance, {resource, state: ['published', 'archived']}).getCurrent(),
+      ).toBe(first)
+
+      subject.next([...releases])
+      expect(past.getCurrent()).not.toBe(first)
+      expect(past.getCurrent()).toEqual(first)
+    })
+
+    it('still surfaces errors when filtering', () => {
+      vi.mocked(observeReleases).mockReturnValue(new Subject<ReleaseDocument[]>().asObservable())
+      const published = getAllReleasesState(instance, {resource, state: 'published'})
+      published.subscribe()
+      const [, options] = vi.mocked(observeReleases).mock.lastCall!
+      const fetchError = new Error('Unauthorized')
+
+      options.onError(fetchError)
+      expect(() => published.getCurrent()).toThrow(fetchError)
+    })
+  })
+
   it('surfaces CORS errors from the live connection as a store-wide error', async () => {
     const subject = new Subject<ReleaseDocument[]>()
     vi.mocked(observeReleases).mockReturnValue(subject.asObservable())

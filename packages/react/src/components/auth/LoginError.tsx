@@ -1,6 +1,7 @@
 import {ClientError} from '@sanity/client'
-import {AuthError, AuthStateType, PreferenceError} from '@sanity/sdk'
+import {AuthError, AuthStateType, logout, PreferenceError} from '@sanity/sdk'
 import {
+  DatasetAccessError,
   getClientErrorApiBody,
   getProjectAccessErrorDetails,
   isDashboardEnvironment,
@@ -9,7 +10,6 @@ import {useCallback, useEffect, useRef} from 'react'
 import {type FallbackProps} from 'react-error-boundary'
 
 import {useAuthState} from '../../hooks/auth/useAuthState'
-import {useLogOut} from '../../hooks/auth/useLogOut'
 import {useSanityInstance} from '../../hooks/context/useSanityInstance'
 import {Error} from '../errors/Error'
 import {ConfigurationError} from './ConfigurationError'
@@ -33,6 +33,19 @@ export function LoginError({error: thrown, resetErrorBoundary}: LoginErrorProps)
     thrown.cause instanceof ClientError
       ? thrown.cause
       : thrown
+  // The dataset granted this account nothing. Signing in again with the same
+  // account can't fix that, so it gets the project access screen instead of the
+  // automatic sign-out.
+  if (error instanceof DatasetAccessError) {
+    return (
+      <ProjectAccessError
+        details={{projectId: error.projectId}}
+        dataset={error.dataset}
+        resetErrorBoundary={resetErrorBoundary}
+      />
+    )
+  }
+
   if (
     !(
       error instanceof AuthError ||
@@ -77,7 +90,6 @@ function AuthErrorScreen({
   error: AuthError | ConfigurationError | ClientError
   resetErrorBoundary: () => void
 }): React.ReactNode {
-  const logout = useLogOut()
   const authState = useAuthState()
   const instance = useSanityInstance()
 
@@ -94,10 +106,12 @@ function AuthErrorScreen({
 
   const isInDashboard = isDashboardEnvironment(instance)
 
+  // Retrying signs back in with the user's sanity.io session, as a new sign-in would. A refused
+  // account still gets the login form, which the callback asked for.
   const handleRetry = useCallback(async () => {
-    await logout()
+    await logout(instance, {reason: 'retry'})
     resetErrorBoundary()
-  }, [logout, resetErrorBoundary])
+  }, [instance, resetErrorBoundary])
 
   // Display state is fully derived from the inputs above, so we don't need
   // to mirror it through useState/useEffect.
@@ -111,13 +125,14 @@ function AuthErrorScreen({
   // Guards against re-entering the standalone auto-logout branch below. Once
   // `logout()` flips the auth store to LOGGED_OUT, `useAuthState` emits a new
   // `authState` reference and re-runs this effect; without the ref we'd call
-  // `handleRetry` again on every emission and React eventually aborts with
+  // `logout` again on every emission and React eventually aborts with
   // "Maximum update depth exceeded", leaving a blank page.
   const hasAutoLoggedOutRef = useRef(false)
 
   // Standalone apps: the token is bad and there's no parent window to mint a
   // new one, so log the user out and let `AuthBoundary`'s LOGGED_OUT effect
-  // redirect to the Sanity login URL.
+  // redirect to the Sanity login URL. The user didn't ask to sign out, so the
+  // reason lets an OAuth sign-in use their sanity.io session again.
   useEffect(() => {
     if (
       clientError &&
@@ -126,9 +141,9 @@ function AuthErrorScreen({
       !hasAutoLoggedOutRef.current
     ) {
       hasAutoLoggedOutRef.current = true
-      handleRetry()
+      void logout(instance, {reason: 'session-expired'}).then(resetErrorBoundary)
     }
-  }, [clientError, handleRetry, isInDashboard])
+  }, [clientError, instance, isInDashboard, resetErrorBoundary])
 
   return (
     <Error

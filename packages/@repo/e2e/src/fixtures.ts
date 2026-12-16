@@ -9,6 +9,7 @@ import {
   trackDocumentsForCleanup,
 } from './helpers/documents'
 import {createPageContext, type PageContext} from './helpers/pageContext'
+import {routeRateLimitBypass} from './helpers/rateLimitBypass'
 
 interface SanityFixtures {
   createDocuments: (
@@ -35,6 +36,7 @@ export const test = base.extend<SanityFixtures>({
     if (context.browser()?.browserType().name() === 'chromium') {
       await context.grantPermissions(['local-network-access'])
     }
+    await routeRateLimitBypass(context)
     await use(context)
   },
   // Playwright will error if we don't pass an object to destructure

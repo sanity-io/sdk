@@ -2,7 +2,11 @@ import {type Events} from '@sanity/message-protocol'
 import {type CurrentUser} from '@sanity/types'
 
 import {type AccessResourceType} from '../../access/checkPermissions'
-import {type Application, type ApplicationInclude} from '../../applications/applications'
+import {
+  type Application,
+  type ApplicationInclude,
+  type ApplicationsResponse,
+} from '../../applications/applications'
 import {type Installation, type InstallationInclude} from '../../installations/installations'
 import {type OrganizationBase} from '../../organization/organization'
 
@@ -108,9 +112,9 @@ export interface FavoriteDocument {
   /** Where the document was favorited. */
   readonly application:
     | {readonly type: 'studio'; readonly id: string; readonly workspaceName: string}
-    | {readonly type: 'media-library' | 'canvas'; readonly id: string}
+    | {readonly type: 'canvas' | 'installation' | 'coreApp'; readonly id: string}
   readonly metadata?: {
-    /** The application path the document was favorited at. */
+    /** The application's path when the document was favorited, relative to its base path. */
     readonly path?: string
   }
   /** When the document was favorited, as an ISO 8601 timestamp. */
@@ -164,6 +168,8 @@ export interface ApplicationContext {
  */
 export type LocalApplication = Application<ApplicationInclude> & {
   readonly local: {readonly host: string; readonly port: number}
+  /** A dev server's workspaces are always on its `activeDeployment`. */
+  readonly manifest?: never
 }
 
 /**
@@ -268,7 +274,11 @@ export interface DashboardTopics {
    * `application` object.
    */
   'applications.list': StateTopicDef<TopicResult<
-    (Application<ApplicationInclude> | LocalApplication | Installation<InstallationInclude>)[]
+    (
+      | ApplicationsResponse<ApplicationInclude>['data'][number]
+      | LocalApplication
+      | Installation<InstallationInclude>
+    )[]
   > | null>
   /**
    * Asks the dashboard to reload the sending application with its latest code, without reloading

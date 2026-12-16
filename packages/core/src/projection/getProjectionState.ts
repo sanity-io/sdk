@@ -1,6 +1,3 @@
-import {DocumentId, getPublishedId} from '@sanity/id-utils'
-
-import {type DocumentHandle} from '../config/sanityConfig'
 import {bindActionByResourceAndPerspective} from '../store/createActionBinder'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {
@@ -9,22 +6,21 @@ import {
   type StateSource,
 } from '../store/createStateSourceAction'
 import {type ResolveProjectionResult} from '../typegen/resolve'
-import {hashString} from '../utils/hashString'
 import {randomId} from '../utils/ids'
 import {omitProperty} from '../utils/object'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
 import {projectionStore} from './projectionStore'
-import {type ProjectionStoreState, type ProjectionValuePending} from './types'
-import {PROJECTION_STATE_CLEAR_DELAY, STABLE_EMPTY_PROJECTION, validateProjection} from './util'
-
-export interface ProjectionOptions<
-  TProjection extends string = string,
-  TDocumentType extends string = string,
-  TDataset extends string = string,
-  TProjectId extends string = string,
-> extends DocumentHandle<TDocumentType, TDataset, TProjectId> {
-  projection: TProjection
-}
+import {
+  type ProjectionOptions,
+  type ProjectionStoreState,
+  type ProjectionValuePending,
+} from './types'
+import {
+  getProjectionKey,
+  PROJECTION_STATE_CLEAR_DELAY,
+  STABLE_EMPTY_PROJECTION,
+  validateProjection,
+} from './util'
 
 /**
  * @beta
@@ -79,16 +75,13 @@ export const _getProjectionState = bindActionByResourceAndPerspective(
       {state}: SelectorContext<ProjectionStoreState>,
       options: ProjectionOptions<string, string, string, string>,
     ): ProjectionValuePending<object> | undefined => {
-      const documentId = getPublishedId(DocumentId(options.documentId))
-      const projectionHash = hashString(options.projection)
+      const {documentId, projectionHash} = getProjectionKey(options)
       return state.values[documentId]?.[projectionHash] ?? STABLE_EMPTY_PROJECTION
     },
     onSubscribe: ({state}, options: ProjectionOptions<string, string, string, string>) => {
-      const {projection, ...docHandle} = options
       const subscriptionId = randomId(16)
-      const documentId = getPublishedId(DocumentId(docHandle.documentId))
-      const validProjection = validateProjection(projection)
-      const projectionHash = hashString(validProjection)
+      const validProjection = validateProjection(options.projection)
+      const {documentId, projectionHash} = getProjectionKey(options)
 
       state.set('addSubscription', (prev) => ({
         documentProjections: {

@@ -12,7 +12,10 @@ import {
   defer,
   EMPTY,
   filter,
+  fromEvent,
+  merge,
   type MonoTypeOperatorFunction,
+  NEVER,
   type Observable,
   race,
   retry,
@@ -21,7 +24,8 @@ import {
   timer,
 } from 'rxjs'
 
-import {getClientErrorApiBody, getClientErrorApiType} from '../auth/utils'
+import {getClientErrorApiBody, getClientErrorApiType, NO_CREDENTIAL} from '../auth/utils'
+import {DatasetAccessError} from '../document/datasetAccessError'
 import {
   OUT_OF_SYNC_RETRY_BASE_DELAY,
   OUT_OF_SYNC_RETRY_COUNT,
@@ -73,19 +77,30 @@ function isMissingAccess(error: unknown): boolean {
 }
 
 /**
- * How {@link retryRead} treats a failed read: `transient` retries after a backoff, `session` once
- * the token changes, `access` both ways, and `terminal` not at all.
+ * How {@link retryRead} treats a failed read:
+ * - `transient` retries after a backoff
+ * - `session` retries once the token changes
+ * - `blocked` retries once the token changes, the browser is back online or the tab is shown again
+ * - `access` retries both ways
+ * - `terminal` isn't retried
+ *
+ * With `withoutCredential`, a network failure is `blocked`: it may be a CORS block, which a backoff would repeat forever.
  * @internal
  */
-export function classifyFailure(error: unknown): 'session' | 'access' | 'transient' | 'terminal' {
+export function classifyFailure(
+  error: unknown,
+  withoutCredential = false,
+): 'session' | 'blocked' | 'access' | 'transient' | 'terminal' {
+  if (withoutCredential && isNetworkFailure(error)) return 'blocked'
   if (error instanceof DocumentInaccessibleError) return 'session'
+  if (error instanceof DatasetAccessError) return 'access'
   if (error instanceof OutOfSyncError || isTransientError(error)) return 'transient'
 
   const statusCode = getStatusCode(error)
   if (statusCode === 401) return isMissingAccess(error) ? 'access' : 'session'
   // Preferences wraps request errors to give them its own codes; the request error inside decides
   if (statusCode === undefined && error instanceof Error && error.cause !== undefined) {
-    return classifyFailure(error.cause)
+    return classifyFailure(error.cause, withoutCredential)
   }
 
   return 'terminal'
@@ -149,6 +164,20 @@ export function retryOnCredentialChange<T>(
 }
 
 /**
+ * Emits once the browser is back online or the tab is shown again, and never outside a browser.
+ *
+ * @internal
+ */
+export function browserComesBack(): Observable<unknown> {
+  if (typeof document === 'undefined') return NEVER
+
+  return merge(
+    fromEvent(window, 'online'),
+    fromEvent(document, 'visibilitychange').pipe(filter(() => !document.hidden)),
+  )
+}
+
+/**
  * Retries a failed read:
  *
  * - a 401 or a {@link DocumentInaccessibleError} retries once `credential`
@@ -159,6 +188,14 @@ export function retryOnCredentialChange<T>(
  *   retries after a backoff, and reaches `setError` after `count` retries
  * - any other error, like a CORS error, another 4xx, or one the read raised
  *   itself, reaches `setError` and isn't retried
+ * - in a browser, a network failure without a credential reaches `setError`
+ *   and retries once `credential` changes, the browser is back online or the
+ *   tab is shown again
+ *
+ * Without a token, the browser blocks a read from an origin outside the
+ * project's CORS list, and `fetch` reports it the same way as a dropped
+ * network. A CORS block never fires `online`, so only a real drop retries
+ * on it. Outside a browser there is no CORS, so the failure stays transient.
  *
  * An error wrapping another, like a `PreferenceError` for a failed request, is
  * retried the way the error inside it would be.
@@ -190,7 +227,11 @@ export function retryRead<T>(
       const recovering = source.pipe(tap(clearError))
 
       return retryWithCredential(recovering, credential, (error, retryCount, changed) => {
-        const failure = classifyFailure(error)
+        const failure = classifyFailure(
+          error,
+          // Only a browser enforces CORS
+          typeof document !== 'undefined' && credential.getCurrent() === NO_CREDENTIAL,
+        )
         const credentialChanged = changed.pipe(tap(clearError))
 
         if (failure === 'terminal') {
@@ -204,6 +245,8 @@ export function retryRead<T>(
           shown = visible
           setError(visible ? error : undefined)
         }
+
+        if (failure === 'blocked') return race(credentialChanged, browserComesBack())
 
         if (
           failure === 'session' ||

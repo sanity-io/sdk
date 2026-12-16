@@ -1,3 +1,4 @@
+import {type SanityInstance, type StateSource} from '@sanity/sdk'
 import {type Fetcher, type FetcherSnapshot, isDeepEqual} from '@sanity/sdk/_internal'
 import {useRef, useSyncExternalStore} from 'react'
 
@@ -38,7 +39,19 @@ export function createFetcherHook<TParams extends unknown[], TData>(
 ): (...params: TParams) => FetcherHookResult<TData> {
   return withSdkOrigin(function useFetcherHook(...params: TParams): FetcherHookResult<TData> {
     const instance = useSanityInstance()
-    const source = fetcher.getState(instance, ...params)
+    // Keep one state source while the instance and params are unchanged. A new source on each
+    // render hands `useSyncExternalStore` a new `subscribe`, so React resubscribes on every
+    // render, and each resubscribe to a stale entry refetches. Params are compared by value, since
+    // callers often pass a new but equal options object on each render.
+    const kept = useRef<{
+      instance: SanityInstance
+      params: TParams
+      source: StateSource<FetcherSnapshot<TData>>
+    } | null>(null)
+    if (kept.current?.instance !== instance || !isDeepEqual(kept.current.params, params)) {
+      kept.current = {instance, params, source: fetcher.getState(instance, ...params)}
+    }
+    const source = kept.current.source
 
     // No entry/data yet — suspend on the first fetch (matches an 'error' below never reaching here).
     if (source.getCurrent().status === 'pending') {

@@ -12,6 +12,8 @@ concurrency:
 permissions:
   contents: read # for checkout
 
+# No job here gets TURBO_TOKEN. Pull request CI can write to the Turbo remote cache,
+# so everything these jobs publish is built from the checked-out source.
 jobs:
   release:
     outputs:
@@ -21,9 +23,6 @@ jobs:
       contents: read # for checkout
       id-token: write # to enable use of OIDC for npm provenance
     runs-on: ubuntu-latest
-    env:
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
     steps:
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         id: generate-token
@@ -38,7 +37,7 @@ jobs:
           # Use the app token so pushes to the Version PR branch trigger CI.
           token: ${{ steps.generate-token.outputs.token }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           cache: pnpm
           # devEngines.runtime pins node; npm 11 refuses to run under a mismatched version.
@@ -159,15 +158,14 @@ jobs:
       # Point `next` at this stable release so it never trails `latest`. The
       # snapshot job below only ever moves `next` forward from here. One VERSION
       # for both packages relies on the `fixed` group in .changeset/config.json.
-      # Trusted publishing only authorizes publish, so dist-tag still needs the token.
+      # Uses trusted publishing (OIDC), which requires "Allow npm dist-tag" to be
+      # enabled on each package's trusted publisher config on npm.
       - name: Move the next dist-tag to the stable release
         if: steps.publish.outputs.published == 'true'
         continue-on-error: true
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_PUBLISH_TOKEN }}
         run: |
-          pnpm config set '//registry.npmjs.org/:_authToken' "${NODE_AUTH_TOKEN}"
           pnpm dist-tag add "@sanity/sdk@$VERSION" next
           pnpm dist-tag add "@sanity/sdk-react@$VERSION" next
 
@@ -184,9 +182,6 @@ jobs:
       contents: read # for checkout
       id-token: write # to enable use of OIDC for npm provenance
     runs-on: ubuntu-latest
-    env:
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -194,7 +189,7 @@ jobs:
           # that added each changeset file.
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           cache: pnpm
           # devEngines.runtime pins node; npm 11 refuses to run under a mismatched version.
@@ -233,10 +228,15 @@ jobs:
       - name: Publish snapshot to npm
         run: pnpm release:publish next
 
+      - name: Authenticate to the staging module server
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/351269381955/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: modules@sanity-staging-svc.iam.gserviceaccount.com
+
       - name: Upload snapshot bundles for auto-updates to staging
         env:
           GOOGLE_PROJECT_ID: ${{ secrets.GCS_STAGING_PROJECT_ID }}
-          GCLOUD_SERVICE_KEY: ${{ secrets.GCS_STAGING_SERVICE_KEY }}
           GCLOUD_BUCKET: ${{ secrets.GCS_STAGING_BUCKET }}
         run: |
           pnpm build:bundle
@@ -254,31 +254,39 @@ jobs:
     if: needs.release.outputs.published == 'true'
     permissions:
       contents: read # for checkout
+      id-token: write # for workload identity to the module server buckets
     runs-on: ubuntu-latest
-    env:
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           cache: pnpm
           node-version-file: package.json
       - run: pnpm install --ignore-scripts --no-runtime
       - run: pnpm build:bundle
 
+      - name: Authenticate to the staging module server
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/351269381955/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: modules@sanity-staging-svc.iam.gserviceaccount.com
+
       - name: Upload bundles to the staging module server
         env:
           GOOGLE_PROJECT_ID: ${{ secrets.GCS_STAGING_PROJECT_ID }}
-          GCLOUD_SERVICE_KEY: ${{ secrets.GCS_STAGING_SERVICE_KEY }}
           GCLOUD_BUCKET: ${{ secrets.GCS_STAGING_BUCKET }}
         run: pnpm upload:bundles
+
+      - name: Authenticate to the production module server
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/351269381955/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: modules@sanity-production-svc.iam.gserviceaccount.com
 
       - name: Upload bundles to the production module server
         env:
           GOOGLE_PROJECT_ID: ${{ secrets.GCS_PRODUCTION_PROJECT_ID }}
-          GCLOUD_SERVICE_KEY: ${{ secrets.GCS_PRODUCTION_SERVICE_KEY }}
           GCLOUD_BUCKET: ${{ secrets.GCS_PRODUCTION_BUCKET }}
         run: pnpm upload:bundles
 

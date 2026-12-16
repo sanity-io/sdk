@@ -15,6 +15,7 @@
     "src"
   ],
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -35,11 +36,12 @@
     "build": "pkg build --strict --clean --check",
     "cleanup": "tsx src/scripts/cleanup-datasets.ts",
     "lint": "oxlint",
-    "lint:fix": "oxlint --fix"
+    "lint:fix": "oxlint --fix",
+    "test:browser": "playwright test"
   },
   "dependencies": {
     "@sanity/client": "catalog:",
-    "dotenv": "^18.0.9",
+    "dotenv": "^18.0.10",
     "lodash-es": "catalog:",
     "ora": "^7.0.1"
   },
@@ -62,5 +64,5 @@
       "optional": false
     }
   },
-  "packageManager": "pnpm@12.23.0"
+  "packageManager": "pnpm@12.29.0"
 }

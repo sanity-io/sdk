@@ -8,12 +8,18 @@ import {
   type TelemetryStore,
 } from '@sanity/telemetry'
 
+import {type KeptOAuthEvent} from '../auth/oauth/oauthTelemetry'
 import {createLogger} from '../utils/logger'
 import {CORE_SDK_VERSION} from '../version'
 import {type TelemetryEnvironment} from './environment'
 import {
   SDKError,
   SDKHookMounted,
+  SDKOAuthCodeExchangeCompleted,
+  SDKOAuthRequestRetried,
+  SDKOAuthSessionEnded,
+  SDKOAuthSignInStarted,
+  SDKOAuthTokenRenewed,
   SDKSessionEnded,
   SDKSessionStarted,
   type TelemetryRuntimeContext,
@@ -24,6 +30,14 @@ const CONSENT_TAG = 'telemetry-consent.sdk'
 const BATCH_TAG = 'telemetry.batch'
 
 const log = createLogger('telemetry')
+
+const OAUTH_EVENTS = {
+  [SDKOAuthSignInStarted.name]: SDKOAuthSignInStarted,
+  [SDKOAuthCodeExchangeCompleted.name]: SDKOAuthCodeExchangeCompleted,
+  [SDKOAuthTokenRenewed.name]: SDKOAuthTokenRenewed,
+  [SDKOAuthSessionEnded.name]: SDKOAuthSessionEnded,
+  [SDKOAuthRequestRetried.name]: SDKOAuthRequestRetried,
+}
 
 /**
  * Manages telemetry for a single SDK instance.
@@ -46,13 +60,19 @@ export interface TelemetryManager {
   checkConsent(): Promise<boolean>
 
   /** Log a "SDK Session Started" event */
-  logSessionStarted(data: {projectId: string; perspective: string}): void
+  logSessionStarted(data: {projectId?: string; organizationId?: string; perspective: string}): void
 
   /** Log a "SDK Hook Mounted" event (deduplicated per hook name) */
   logHookFirstUsed(hookName: string): void
 
   /** Log a "SDK Error" event */
   logError(errorType: string, hookName: string): void
+
+  /**
+   * Send kept OAuth events, with the time they happened. Resolves once the intake has them, so
+   * the caller can stop keeping them; rejects when they weren't sent, such as without a token.
+   */
+  sendOAuthEvents(events: KeptOAuthEvent[]): Promise<void>
 
   /** Log a "SDK Session Ended" event and tear down the store */
   endSession(): void
@@ -67,7 +87,9 @@ export interface TelemetryManager {
 interface TelemetryManagerOptions {
   sessionId: string
   getClient: () => SanityClient
-  projectId: string
+  /** Whether the user has a token now. OAuth clients hold theirs outside their config. */
+  hasToken: () => boolean
+  projectId?: string
   environment: TelemetryEnvironment
   authMethod: string
   runtimeContext: TelemetryRuntimeContext
@@ -83,7 +105,8 @@ interface TelemetryManagerOptions {
  * @internal
  */
 export function createTelemetryManager(options: TelemetryManagerOptions): TelemetryManager {
-  const {sessionId, getClient, projectId, environment, authMethod, runtimeContext} = options
+  const {sessionId, getClient, hasToken, projectId, environment, authMethod, runtimeContext} =
+    options
   const startedAt = Date.now()
   const emittedHooks = new Set<string>()
 
@@ -125,6 +148,9 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
     })
 
   const sendEvents = async (batch: TelemetryEvent[]): Promise<unknown> => {
+    // The API refuses token-less requests from the Dashboard. A failed send stays buffered until
+    // the next event's flush, by when the user may have signed in again.
+    if (!hasToken()) throw new Error('Telemetry needs a token to send events')
     const client = getClient()
     log.debug('sending event batch', {batchSize: batch.length, environment})
     return client.request({
@@ -155,6 +181,7 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
     logSessionStarted(data) {
       log.debug('event: SDK Session Started', {
         projectId: data.projectId,
+        organizationId: data.organizationId,
         perspective: data.perspective,
         authMethod,
         runtimeContext,
@@ -179,6 +206,21 @@ export function createTelemetryManager(options: TelemetryManagerOptions): Teleme
     logError(errorType: string, hookName: string) {
       log.debug('event: SDK Error', {errorType, hookName})
       logger.log(SDKError, {errorType, hookName})
+    },
+
+    // Sent here rather than through the batched store, which only holds a failed batch in memory
+    async sendOAuthEvents(events) {
+      log.debug('events: SDK OAuth', {count: events.length})
+      await sendEvents(
+        events.map(({name, data, createdAt}) => ({
+          type: 'log',
+          name,
+          version: OAUTH_EVENTS[name].version,
+          sessionId,
+          createdAt,
+          data,
+        })),
+      )
     },
 
     endSession() {

@@ -1,6 +1,6 @@
 {
   "name": "@sanity/sdk-react",
-  "version": "3.17.0",
+  "version": "3.21.0",
   "private": false,
   "description": "Sanity SDK React toolkit for Content OS",
   "keywords": [
@@ -28,19 +28,36 @@
     "src"
   ],
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/_exports/components.js",
+    "./dist/components.css"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#styled-system/*": "./styled-system/*/index.js"
+  },
   "exports": {
     ".": {
       "source": "./src/_exports/index.ts",
       "default": "./dist/index.js"
     },
+    "./components.css": {
+      "types": "./dist/components-css.d.ts",
+      "browser": "./dist/components.css",
+      "style": "./dist/components.css",
+      "node": "./dist/components-css.js",
+      "default": "./dist/components-css.js"
+    },
     "./package.json": "./package.json",
     "./collaboration": {
       "source": "./src/_exports/collaboration.ts",
       "default": "./dist/_exports/collaboration.js"
+    },
+    "./components": {
+      "source": "./src/_exports/components.ts",
+      "default": "./dist/_exports/components.js"
     },
     "./dashboard": {
       "source": "./src/_exports/dashboard.ts",
@@ -54,8 +71,16 @@
   "publishConfig": {
     "exports": {
       ".": "./dist/index.js",
+      "./components.css": {
+        "types": "./dist/components-css.d.ts",
+        "browser": "./dist/components.css",
+        "style": "./dist/components.css",
+        "node": "./dist/components-css.js",
+        "default": "./dist/components-css.js"
+      },
       "./package.json": "./package.json",
       "./collaboration": "./dist/_exports/collaboration.js",
+      "./components": "./dist/_exports/components.js",
       "./dashboard": "./dist/_exports/dashboard.js",
       "./dashboard/_internal": "./dist/_exports/dashboard-internal.js"
     },
@@ -64,36 +89,48 @@
   "scripts": {
     "build": "pkg build --strict --clean --check",
     "build:bundle": "vite build --configLoader runner --config package.bundle.ts",
+    "build:storybook": "storybook build",
+    "chromatic": "chromatic --build-script-name build:storybook --only-changed --exit-zero-on-changes --auto-accept-changes main",
     "clean": "rimraf dist",
     "dev": "pkg watch",
     "docs": "typedoc --json docs/typedoc.json --tsconfig ./tsconfig.dist.json",
     "format": "oxfmt",
     "lint": "oxlint",
+    "prepare": "panda codegen",
     "prepublishOnly": "pnpm run build",
+    "storybook": "storybook dev -p 6006",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "ts:check": "${TSC:-tsc} --noEmit"
   },
   "dependencies": {
-    "@module-federation/runtime": "^2.9.4",
+    "@module-federation/runtime": "^2.9.7",
     "@sanity/client": "catalog:",
+    "@sanity/icons": "^5.4.1",
     "@sanity/message-protocol": "catalog:",
     "@sanity/sdk": "workspace:*",
     "@sanity/types": "catalog:",
+    "@sanity/ui": "5.0.0-alpha.34",
     "react-compiler-runtime": "catalog:",
     "react-error-boundary": "catalog:",
     "rxjs": "catalog:"
   },
   "devDependencies": {
+    "@pandacss/dev": "^2.7.0",
+    "@pandacss/vite": "^2.7.0",
     "@repo/config-oxlint": "workspace:*",
     "@repo/config-test": "workspace:*",
+    "@repo/dev-aliases": "workspace:*",
     "@repo/package.bundle": "workspace:*",
     "@repo/package.config": "workspace:*",
     "@repo/tsconfig": "workspace:*",
     "@sanity/browserslist-config": "catalog:",
     "@sanity/comlink": "catalog:",
+    "@sanity/pandacss-tsdown-plugin": "^0.4.2",
     "@sanity/pkg-utils": "catalog:",
+    "@storybook/addon-docs": "^11.0.5",
+    "@storybook/react-vite": "^11.0.5",
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
     "@types/node": "catalog:",
@@ -102,6 +139,7 @@
     "@vitejs/plugin-react": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "babel-plugin-react-compiler": "^1.0.0",
+    "chromatic": "^18.19.1",
     "groq": "catalog:",
     "groq-js": "catalog:",
     "jsdom": "catalog:",
@@ -110,17 +148,18 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "rolldown": "catalog:",
+    "storybook": "^11.0.5",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:",
-    "xstate": "5.33.4"
+    "xstate": "5.33.5"
   },
   "peerDependencies": {
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "browserslist": "extends @sanity/browserslist-config",
-  "packageManager": "pnpm@12.23.0",
+  "packageManager": "pnpm@12.29.0",
   "inlinedDependencies": {
     "@sanity/comlink": "4.0.3",
     "xstate": "5.32.6"

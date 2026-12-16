@@ -126,7 +126,11 @@ export function createActionBinder<
   }
 }
 
-const createResourceKey = (
+/**
+ * Resolves a resource key from an explicit resource or the Sanity instance config.
+ * @internal
+ */
+export const createResourceKey = (
   instance: SanityInstance,
   resource?: DocumentResource,
 ): BoundResourceKey => {

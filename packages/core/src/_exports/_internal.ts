@@ -1,12 +1,14 @@
 export {getApplicationOrigin} from '../applications/applicationOrigin'
 export {toAuthError} from '../auth/authError'
 export {isStudioConfig} from '../auth/authMode'
+export {getClientAuthState} from '../auth/authStore'
 export {
   getProjectAccessErrorDetails,
   getSignInMethodLabel,
   type ProjectAccessErrorDetails,
 } from '../auth/projectAccessError'
 export {type ApiErrorBody, getClientErrorApiBody} from '../auth/utils'
+export {retryRead, retryWithCredential} from '../client/retry'
 // only used for memoizing in React, not needed for actual functionality
 export {
   getCommentsQueryOptionsKey,
@@ -32,6 +34,7 @@ export {
 export type {ApplicationStatus, ApplicationStatusUpdate} from '../dashboard/messageBus/topics'
 export {getTopicState, resolveTopic} from '../dashboard/messageBus/topicStore'
 export {getWorkerClient, type WorkerConnection} from '../dashboard/messageBus/workerStore'
+export {DatasetAccessError} from '../document/datasetAccessError'
 export {reportError} from '../errorReporting/errorReporter'
 export {markSdkError} from '../errorReporting/sdkErrorOrigin'
 export {getBusFavoriteState, resolveBusFavorite, setBusFavorite} from '../favorites/busFavorites'

@@ -11,12 +11,9 @@ import {readEnv} from './utils/envVars.mts'
 
 const BASE_PATH = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 
-type KnownEnvVar = 'GOOGLE_PROJECT_ID' | 'GCLOUD_SERVICE_KEY' | 'GCLOUD_BUCKET'
+type KnownEnvVar = 'GOOGLE_PROJECT_ID' | 'GCLOUD_BUCKET'
 
-const storage = new Storage({
-  projectId: readEnv<KnownEnvVar>('GOOGLE_PROJECT_ID'),
-  credentials: JSON.parse(readEnv<KnownEnvVar>('GCLOUD_SERVICE_KEY')),
-})
+const storage = new Storage({projectId: readEnv<KnownEnvVar>('GOOGLE_PROJECT_ID')})
 
 const bucket = storage.bucket(readEnv<KnownEnvVar>('GCLOUD_BUCKET'))
 

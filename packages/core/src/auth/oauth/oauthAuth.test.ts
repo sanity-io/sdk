@@ -1,5 +1,5 @@
 import {BehaviorSubject, Subject} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {type SanityInstance} from '../../store/createSanityInstance'
 import {type StoreContext} from '../../store/defineStore'
@@ -12,12 +12,13 @@ import {getStorageEvents} from '../utils'
 import {
   getOauthInitialState,
   initializeOauthAuth,
+  OAUTH_STATE_KEY,
   OAUTH_TOKENS_KEY,
   scheduleOAuthTokenRefresh,
   subscribeToOAuthStorageEvents,
 } from './oauthAuth'
 import {deserializeTokens, serializeTokens} from './oauthClient'
-import {runOAuthTokenRefresh} from './oauthRefresh'
+import {createOAuthRequestHandler, runOAuthTokenRefresh} from './oauthRefresh'
 import {type OAuthTokens} from './types'
 
 vi.mock('../subscribeToStateAndFetchCurrentUser')
@@ -51,6 +52,13 @@ function createMemoryStorage(seed?: Record<string, string>): Storage {
   } as Storage
 }
 
+function stubSessionStorage(seed?: Record<string, string>): void {
+  vi.stubGlobal('sessionStorage', createMemoryStorage(seed))
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+}
+
 const baseOptions = (
   overrides: Partial<AuthStrategyOptions> & {
     oauthConfig?: {clientId: string; redirectUri: string; organizationId: string}
@@ -75,6 +83,11 @@ describe('serialize/deserialize tokens', () => {
     const raw = serializeTokens(tokens)
     expect(JSON.parse(raw).expiresAt).toBe('2030-01-01T00:00:00.000Z')
     expect(deserializeTokens(raw)).toEqual(tokens)
+  })
+
+  it('keeps when the user signed in', () => {
+    const signedIn = {...tokens, signedInAt: 1_700_000_000_000}
+    expect(deserializeTokens(serializeTokens(signedIn))).toEqual(signedIn)
   })
 
   it('omits refreshToken when absent', () => {
@@ -133,12 +146,70 @@ describe('getOauthInitialState', () => {
     expect(storageArea.getItem(OAUTH_TOKENS_KEY)).toBeNull()
   })
 
+  it('returns LOGGED_OUT and clears storage when expired tokens have a refresh token that timed out', () => {
+    const timedOut = {...expiredTokens, refreshTokenExpiresAt: expiredTokens.expiresAt}
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(timedOut)})
+    const result = getOauthInitialState(baseOptions({storageArea}))
+    expect(result.authState).toEqual({type: AuthStateType.LOGGED_OUT, isDestroyingSession: false})
+    expect(result.oauthTokens).toBeUndefined()
+    expect(storageArea.getItem(OAUTH_TOKENS_KEY)).toBeNull()
+  })
+
   it('returns LOGGING_IN when the callback URL matches the redirect URI', () => {
     const storageArea = createMemoryStorage()
     const result = getOauthInitialState(
       baseOptions({storageArea, initialLocationHref: 'https://app/callback?code=c&state=s'}),
     )
     expect(result.authState).toEqual({type: AuthStateType.LOGGING_IN, isExchangingToken: false})
+  })
+
+  it('keeps the stored session when the page reloads on a callback URL it already handled', () => {
+    // The exchange cleared this tab's pending sign-in
+    stubSessionStorage()
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(tokens)})
+    const result = getOauthInitialState(
+      baseOptions({storageArea, initialLocationHref: 'https://app/callback?code=c&state=s'}),
+    )
+    expect(result.authState).toMatchObject({type: AuthStateType.LOGGED_IN, token: 'access-1'})
+    expect(result.oauthTokens).toEqual(tokens)
+  })
+
+  it('keeps the stored session when the callback belongs to a sign-in other than the one this tab started', () => {
+    stubSessionStorage({[OAUTH_STATE_KEY]: 'other'})
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(tokens)})
+    const result = getOauthInitialState(
+      baseOptions({storageArea, initialLocationHref: 'https://app/callback?code=c&state=s'}),
+    )
+    expect(result.authState).toMatchObject({type: AuthStateType.LOGGED_IN, token: 'access-1'})
+  })
+
+  it('falls back to the stored session when session storage cannot be read', () => {
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError')
+      },
+    })
+    onTestFinished(() => {
+      Reflect.deleteProperty(globalThis, 'sessionStorage')
+    })
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(tokens)})
+    const result = getOauthInitialState(
+      baseOptions({storageArea, initialLocationHref: 'https://app/callback?code=c&state=s'}),
+    )
+    expect(result.authState).toMatchObject({type: AuthStateType.LOGGED_IN, token: 'access-1'})
+  })
+
+  it('keeps the stored session when a sign-in this tab started is refused', () => {
+    stubSessionStorage({[OAUTH_STATE_KEY]: 's'})
+    const storageArea = createMemoryStorage({[OAUTH_TOKENS_KEY]: serializeTokens(tokens)})
+    const result = getOauthInitialState(
+      baseOptions({
+        storageArea,
+        initialLocationHref: 'https://app/callback?error=access_denied&state=s',
+      }),
+    )
+    expect(result.authState).toMatchObject({type: AuthStateType.LOGGED_IN, token: 'access-1'})
   })
 
   it('returns LOGGED_OUT when a callback URL does not match the redirect URI', () => {
@@ -260,6 +331,19 @@ describe('initializeOauthAuth', () => {
     expect(() => result.dispose()).not.toThrow()
   })
 
+  it('fetches the current user through the OAuth request handler', () => {
+    const requestHandler = vi.fn()
+    vi.mocked(createOAuthRequestHandler).mockReturnValue(requestHandler)
+    const {context} = makeContext(createMemoryStorage())
+
+    initializeOauthAuth(context).dispose()
+
+    expect(subscribeToStateAndFetchCurrentUser).toHaveBeenCalledWith(context, {
+      useProjectHostname: false,
+      requestHandler,
+    })
+  })
+
   it('does not refresh when the persisted tokens are still valid', () => {
     initializeOauthAuth(makeContext(createMemoryStorage()).context).dispose()
     expect(runOAuthTokenRefresh).not.toHaveBeenCalled()
@@ -271,7 +355,7 @@ describe('initializeOauthAuth', () => {
       oauthTokens: expiredTokens,
     })
     initializeOauthAuth(context).dispose()
-    expect(runOAuthTokenRefresh).toHaveBeenCalledWith(context)
+    expect(runOAuthTokenRefresh).toHaveBeenCalledWith(context, 'expired')
   })
 
   it('surfaces a failed startup refresh as an auth error', async () => {
@@ -327,6 +411,7 @@ describe('scheduleOAuthTokenRefresh', () => {
     expect(runOAuthTokenRefresh).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(1)
+    expect(runOAuthTokenRefresh).toHaveBeenCalledWith(context, 'scheduled')
     subscription.unsubscribe()
   })
 
@@ -416,6 +501,122 @@ describe('scheduleOAuthTokenRefresh', () => {
 
     await vi.advanceTimersByTimeAsync(3540_000 + 60_000)
     expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(1)
+    subscription.unsubscribe()
+  })
+
+  // Stands in for the browser tab. Call it before scheduling, which is when it listens
+  function stubTab() {
+    const tab = Object.assign(new EventTarget(), {hidden: false})
+    vi.stubGlobal('document', tab)
+    onTestFinished(() => void vi.unstubAllGlobals())
+    const setHidden = (hidden: boolean) => {
+      tab.hidden = hidden
+      tab.dispatchEvent(new Event('visibilitychange'))
+    }
+    return {hide: () => setHidden(true), show: () => setHidden(false)}
+  }
+
+  it('refreshes as soon as the tab is shown when the refresh fell due while the machine slept', async () => {
+    const tab = stubTab()
+    const subscription = scheduleOAuthTokenRefresh(makeContext(freshTokens('access-1')).context)
+
+    await vi.advanceTimersByTimeAsync(1800_000)
+    tab.hide()
+    // Timers don't run while the machine sleeps, so only the clock moves
+    vi.setSystemTime(NOW + 8 * 3600_000)
+    tab.show()
+
+    expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(1)
+    expect(runOAuthTokenRefresh).toHaveBeenCalledWith(expect.anything(), 'tab-visible')
+    subscription.unsubscribe()
+  })
+
+  it('does not refresh when the tab is shown before the refresh is due', async () => {
+    const tab = stubTab()
+    const subscription = scheduleOAuthTokenRefresh(makeContext(freshTokens('access-1')).context)
+
+    await vi.advanceTimersByTimeAsync(1800_000)
+    tab.hide()
+    tab.show()
+    // Short of the scheduled refresh, 29 minutes away
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(runOAuthTokenRefresh).not.toHaveBeenCalled()
+    subscription.unsubscribe()
+  })
+
+  it('refreshes ahead of listeners added after it, like the fetcher cache refetching on show, also after the tokens change', () => {
+    const tab = stubTab()
+    const {context, state$} = makeContext(freshTokens('access-1'))
+    const subscription = scheduleOAuthTokenRefresh(context)
+    const refreshedFirst: boolean[] = []
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden)
+        refreshedFirst.push(vi.mocked(runOAuthTokenRefresh).mock.calls.length > 0)
+    })
+
+    state$.next({oauthTokens: freshTokens('access-2')} as AuthStoreState)
+    tab.hide()
+    vi.setSystemTime(NOW + 8 * 3600_000)
+    tab.show()
+
+    expect(refreshedFirst).toEqual([true])
+    subscription.unsubscribe()
+  })
+
+  it('refreshes once in a tab hidden after a refresh it ran while shown', async () => {
+    const tab = stubTab()
+    const {context, state$} = makeContext(freshTokens('access-1'))
+    vi.mocked(runOAuthTokenRefresh).mockImplementation(async () => {
+      state$.next({oauthTokens: freshTokens('access-renewed')} as AuthStoreState)
+      return null
+    })
+    const subscription = scheduleOAuthTokenRefresh(context)
+
+    await vi.advanceTimersByTimeAsync(3540_000)
+    tab.hide()
+    await vi.advanceTimersByTimeAsync(3540_000)
+
+    expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(2)
+    subscription.unsubscribe()
+  })
+
+  it('refreshes once while the tab is hidden, then waits until it is shown', async () => {
+    const tab = stubTab()
+    const {context, state$} = makeContext(freshTokens('access-1'))
+    vi.mocked(runOAuthTokenRefresh).mockImplementation(async () => {
+      state$.next({oauthTokens: freshTokens('access-renewed')} as AuthStoreState)
+      return null
+    })
+    const subscription = scheduleOAuthTokenRefresh(context)
+
+    tab.hide()
+    await vi.advanceTimersByTimeAsync(3540_000)
+    expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(3 * 3600_000)
+    expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(1)
+
+    tab.show()
+    expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(2)
+    subscription.unsubscribe()
+  })
+
+  it('refreshes once more after the tab has been shown and hidden again', async () => {
+    const tab = stubTab()
+    const {context, state$} = makeContext(freshTokens('access-1'))
+    vi.mocked(runOAuthTokenRefresh).mockImplementation(async () => {
+      state$.next({oauthTokens: freshTokens('access-renewed')} as AuthStoreState)
+      return null
+    })
+    const subscription = scheduleOAuthTokenRefresh(context)
+
+    tab.hide()
+    await vi.advanceTimersByTimeAsync(3540_000)
+    tab.show()
+    tab.hide()
+    await vi.advanceTimersByTimeAsync(3540_000)
+
+    expect(runOAuthTokenRefresh).toHaveBeenCalledTimes(2)
     subscription.unsubscribe()
   })
 })

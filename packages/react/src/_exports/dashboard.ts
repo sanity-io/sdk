@@ -11,6 +11,7 @@ export {
   type CreateIntentParameters,
   type DashboardUrl,
   type EditIntentParameters,
+  type InstallationUrl,
   type MediaLibraryUrl,
   type ReleaseIntentParameters,
   type StudioIntentUrl,

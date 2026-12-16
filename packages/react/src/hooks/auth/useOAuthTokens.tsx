@@ -33,14 +33,24 @@ export interface UseOAuthTokensResult {
   isExpired: () => boolean
   /**
    * Refresh via the OAuth `refresh_token` grant. When there is no refresh token,
-   * core clears the stored tokens, logs the user out, and this resolves `null`.
-   * Rejects on transient failures (network, 5xx, 408, 429), leaving tokens
-   * unchanged so the call can be retried. Also rejects when the server rejects
-   * the refresh token itself (other 4xx); core clears the tokens and logs out
-   * first, so check `tokens` before retrying.
+   * or it has passed the `refresh_token_timeout` the token endpoint gave it,
+   * core clears the stored tokens, logs the user out, and this resolves `null`
+   * without sending a request.
+   * Also resolves `null` when the session ended or was replaced while the
+   * refresh was in flight (a logout, or a sign-in in another tab), so check
+   * `tokens` to see whether the user is still signed in. Rejects when the
+   * server says the session can't be renewed (`invalid_grant`,
+   * `invalid_client`, `unauthorized_client`) or answers a 4xx once the access
+   * token has expired; core clears the tokens and logs out first, so check
+   * `tokens` before retrying. Rejects on any other failure too, leaving tokens
+   * unchanged so the call can be retried.
    */
   refresh: () => Promise<Omit<OAuthTokens, 'refreshToken'> | null>
-  /** Revoke the tokens at the OAuth server, clear them locally, and log out. */
+  /**
+   * Clear the tokens locally and log out, then revoke them at the OAuth server in the background.
+   * Resolves without waiting for the revoke. The next sign-in shows the login form, so the user
+   * can switch accounts.
+   */
   revoke: () => Promise<void>
 }
 

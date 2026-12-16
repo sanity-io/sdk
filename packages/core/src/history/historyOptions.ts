@@ -1,0 +1,121 @@
+import {DocumentId, getDraftId, getPublishedId, getVersionId, isVersionId} from '@sanity/id-utils'
+
+import {type DocumentResource, type PerspectiveHandle} from '../config/sanityConfig'
+import {getEffectiveDocumentModel} from '../document/resourceRules'
+import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
+import {type DocumentHistoryOptions} from './types'
+
+/**
+ * Default page size for the History Events API.
+ *
+ * @internal
+ */
+export const DEFAULT_HISTORY_LIMIT = 100
+
+/**
+ * Resolved timeline mode for a document history query.
+ *
+ * - `'liveEdit'` — reads only the published document (`<id>`), used for `liveEdit` documents
+ *   and live-edit resources such as Canvas or non-asset Media Library types.
+ * - `'drafts'` — reads `<id>` and `drafts.<id>` in one request and presents a unified timeline,
+ *   regardless of whether the caller passed `'drafts'`, `'published'`, `'raw'`, or omitted
+ *   `perspective`.
+ * - `'release'` — reads `versions.<release>.<id>`, `<id>`, and `drafts.<id>` in one request,
+ *   merging the release version's timeline with published history when present and falling back
+ *   to `'drafts'` otherwise.
+ * - `'version'` — reads an explicit `versions.<scope>.<id>` document alone (release version or
+ *   Content Variant) without assuming `<scope>` is a release name or falling back to base drafts.
+ *
+ * @internal
+ */
+export type DocumentHistoryMode = 'drafts' | 'liveEdit' | 'release' | 'version'
+
+/**
+ * Normalized request parameters for reading a single document's history timeline.
+ *
+ * @internal
+ */
+export interface ResolvedDocumentHistoryRequest {
+  resource: DocumentResource
+  publishedId: string
+  draftId: string
+  versionId?: string
+  releaseName?: string
+  targetDocumentIds: string[]
+  mode: DocumentHistoryMode
+  limit: number
+}
+
+/**
+ * Resolves {@link DocumentHistoryOptions} into a timeline mode and the exact Content Lake
+ * document IDs to request from `/history/events/documents/<ids>`. Resource and perspective
+ * should already be resolved by the binder (usually `key.resource` and a passed perspective).
+ *
+ * @internal
+ */
+export function resolveDocumentHistoryRequest(
+  resource: DocumentResource,
+  perspective: NonNullable<PerspectiveHandle['perspective']>,
+  options: DocumentHistoryOptions,
+): ResolvedDocumentHistoryRequest {
+  const docId = DocumentId(options.documentId)
+  const publishedId = getPublishedId(docId)
+  const draftId = getDraftId(docId)
+  const limit = options.limit ?? DEFAULT_HISTORY_LIMIT
+  const model = getEffectiveDocumentModel(resource, options.documentType)
+
+  // Resource rules describe how documents are stored and take precedence over caller hints.
+  if ((model.liveEdit ?? options.liveEdit) === true) {
+    return {
+      resource,
+      publishedId,
+      draftId,
+      targetDocumentIds: [publishedId],
+      mode: 'liveEdit',
+      limit,
+    }
+  }
+
+  if (model.supportsReleases && isReleasePerspective(perspective)) {
+    const {releaseName} = perspective
+    const versionId = getVersionId(docId, releaseName)
+    return {
+      resource,
+      publishedId,
+      draftId,
+      versionId,
+      releaseName,
+      targetDocumentIds: [versionId, publishedId, draftId],
+      mode: 'release',
+      limit,
+    }
+  }
+
+  // A standalone `versions.<scope>.<id>` without an explicit perspective (and without an
+  // resolved release perspective) may be a release version or a Content Variant. Query it
+  // in isolation instead of fabricating a releaseName or falling back to base drafts.
+  if (
+    options.perspective === undefined &&
+    !isReleasePerspective(perspective) &&
+    isVersionId(docId)
+  ) {
+    return {
+      resource,
+      publishedId,
+      draftId,
+      versionId: docId,
+      targetDocumentIds: [docId],
+      mode: 'version',
+      limit,
+    }
+  }
+
+  return {
+    resource,
+    publishedId,
+    draftId,
+    targetDocumentIds: [publishedId, draftId],
+    mode: 'drafts',
+    limit,
+  }
+}

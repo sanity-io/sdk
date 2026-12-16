@@ -2,12 +2,18 @@ import {
   type Auth as ClientAuth,
   type ClientConfig,
   createClient,
+  type RequestHandler,
   type SanityClient,
 } from '@sanity/client'
 import {type Observable} from 'rxjs'
 
 import {isStudioConfig} from '../auth/authMode'
-import {getAuthMethodState, getClientAuthState, getTokenState} from '../auth/authStore'
+import {
+  getAuthMethodState,
+  getClientAuthState,
+  getOAuthRequestHandler,
+  getTokenState,
+} from '../auth/authStore'
 import {
   type DocumentResource,
   isCanvasResource,
@@ -75,6 +81,11 @@ export interface ClientStoreState {
   authMethod?: 'localstorage' | 'cookie'
   /** Credential stream shared by every client in an OAuth app, which has no `token` here. */
   auth?: Observable<Promise<ClientAuth>>
+  /**
+   * Refreshes the token of an OAuth app's client when the API rejects it.
+   * @internal
+   */
+  requestHandler?: RequestHandler
 }
 
 /**
@@ -120,7 +131,12 @@ const clientStore = defineStore<ClientStoreState>({
   // wins over `auth.oauth`, as in `resolveAuthMode`.
   getInitialState: (instance) =>
     instance.config.auth?.oauth && !isStudioConfig(instance.config)
-      ? {clients: {}, token: null, auth: getClientAuthState(instance).observable}
+      ? {
+          clients: {},
+          token: null,
+          auth: getClientAuthState(instance).observable,
+          requestHandler: getOAuthRequestHandler(instance),
+        }
       : {clients: {}, token: getTokenState(instance).getCurrent()},
 
   initialize(context) {
@@ -197,7 +213,7 @@ export const getClient = bindActionGlobally(
       )
     }
 
-    const {clients, authMethod, auth} = state.get()
+    const {clients, authMethod, auth, requestHandler} = state.get()
     let projectId = options.projectId ?? instance.config.projectId
     let dataset = options.dataset ?? instance.config.dataset
 
@@ -223,6 +239,7 @@ export const getClient = bindActionGlobally(
       ...((options.scope === 'global' || !projectId || resource) && {useProjectHostname: false}),
       token: getStaticToken(instance, state.get()),
       auth,
+      requestHandler,
       ...options,
       requestTagPrefix:
         options.requestTagPrefix ?? resolveRequestTagPrefix(instance.config.requestTagPrefix),
@@ -251,6 +268,7 @@ export const getClient = bindActionGlobally(
     } else {
       // a caller's own token stays static; the client rejects it alongside `auth`
       delete effectiveOptions.auth
+      delete effectiveOptions.requestHandler
       delete effectiveOptions.withCredentials
     }
 

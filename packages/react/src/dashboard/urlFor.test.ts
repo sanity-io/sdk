@@ -5,6 +5,7 @@ import {
   type CanvasUrl,
   type CoreApplicationUrl,
   type DashboardUrl,
+  type InstallationUrl,
   type MediaLibraryUrl,
   type StudioIntentUrl,
   type StudioUrl,
@@ -175,9 +176,44 @@ describe('coreApp', () => {
     expect(urlFor.applications('inbox').url()).toBe('/applications/inbox')
   })
 
+  it('appends a path that is already encoded without encoding it again', () => {
+    expect(
+      urlFor
+        .applications('app-1')
+        .encodedPath('structure/media.tag;id%2Cinspect%3Dsanity%252Fcomments')
+        .url(),
+    ).toBe('/applications/app-1/structure/media.tag;id%2Cinspect%3Dsanity%252Fcomments')
+  })
+
+  it('encodes only what a path cannot hold, and joins a path that starts with a slash once', () => {
+    expect(urlFor.applications('app-1').encodedPath('//movies/caf%C3%A9 noir').url()).toBe(
+      '/applications/app-1/movies/caf%C3%A9%20noir',
+    )
+  })
+
+  it('leaves the URL as it is for an empty path', () => {
+    expect(urlFor.applications('app-1').encodedPath('').url()).toBe('/applications/app-1')
+  })
+
   it('exposes application-specific builder interfaces', () => {
     expectTypeOf(urlFor.applications()).toEqualTypeOf<DashboardUrl>()
     expectTypeOf(urlFor.applications('app-1')).toEqualTypeOf<CoreApplicationUrl>()
+  })
+})
+
+describe('installation', () => {
+  it('builds installation URLs at their slug', () => {
+    expect(urlFor.installations('context').url()).toBe('/context')
+    expect(urlFor.installations('my app').path('documents', 'document/1').url()).toBe(
+      '/my%20app/documents/document/1',
+    )
+    expect(urlFor.installations('context').encodedPath('movies/caf%C3%A9').url()).toBe(
+      '/context/movies/caf%C3%A9',
+    )
+  })
+
+  it('exposes the installation builder interface', () => {
+    expectTypeOf(urlFor.installations('context')).toEqualTypeOf<InstallationUrl>()
   })
 })
 

@@ -42,6 +42,7 @@ describe('createTelemetryManager', () => {
   const baseOptions = {
     sessionId: 'test-session-id',
     getClient,
+    hasToken: () => true,
     projectId: 'abc123',
     environment: 'development' as const,
     authMethod: 'token',
@@ -113,6 +114,39 @@ describe('createTelemetryManager', () => {
       authMethod: 'token',
       runtimeContext: 'app',
     })
+  })
+
+  it('sends kept OAuth events as logged at the time they happened', async () => {
+    createTelemetryManager(baseOptions).sendOAuthEvents([
+      {
+        name: 'SDK OAuth Session Ended',
+        data: {reason: 'refresh-refused', sessionAge: '1-24h'},
+        createdAt: '2026-12-11T10:00:00.000Z',
+      },
+    ])
+
+    await vi.waitFor(() => expect(mockClient.request).toHaveBeenCalled())
+    const [[{body}]] = mockClient.request.mock.calls as unknown as Array<
+      [{body: {batch: unknown[]}}]
+    >
+    expect(body.batch).toEqual([
+      {
+        type: 'log',
+        name: 'SDK OAuth Session Ended',
+        version: 1,
+        sessionId: 'test-session-id',
+        createdAt: '2026-12-11T10:00:00.000Z',
+        data: {reason: 'refresh-refused', sessionAge: '1-24h'},
+        context: expect.objectContaining({environment: 'development'}),
+      },
+    ])
+  })
+
+  it('fails to send kept OAuth events without a token, so they stay kept', async () => {
+    const manager = createTelemetryManager({...baseOptions, hasToken: () => false})
+
+    await expect(manager.sendOAuthEvents([])).rejects.toThrow()
+    expect(mockClient.request).not.toHaveBeenCalled()
   })
 
   it('tracks hooksUsed set', () => {
@@ -364,5 +398,23 @@ describe('createTelemetryManager', () => {
       expect(second).toEqual({status: 'granted'})
       expect(mockClient.request).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it('fails a send without a token, so the batched store keeps the batch instead of sending it', async () => {
+    createTelemetryManager({...baseOptions, hasToken: () => false})
+    const {sendEvents} = vi.mocked(createBatchedStore).mock.calls[0][1]
+
+    await expect(sendEvents([])).rejects.toThrow('Telemetry needs a token to send events')
+    expect(mockClient.request).not.toHaveBeenCalled()
+  })
+
+  it('sends a batch without a projectId for an instance with only an organization', async () => {
+    createTelemetryManager({...baseOptions, projectId: undefined})
+    const {sendEvents} = vi.mocked(createBatchedStore).mock.calls[0][1]
+
+    await sendEvents([])
+
+    const [[request]] = mockClient.request.mock.calls as unknown as Array<[{body: object}]>
+    expect(JSON.parse(JSON.stringify(request.body))).toEqual({batch: []})
   })
 })

@@ -75,13 +75,9 @@ describe('useOrganizationId (message bus)', () => {
     </ResourceProvider>
   )
 
-  it('is undefined before the host publishes the current organization', () => {
+  it('suspends until the host publishes the current organization, then returns its id', async () => {
     const {result} = renderHook(() => useOrganizationId(), {wrapper})
-    expect(result.current).toBeUndefined()
-  })
-
-  it('returns the organization id once the host publishes it', () => {
-    const {result} = renderHook(() => useOrganizationId(), {wrapper})
+    expect(result.current).toBeNull()
 
     act(() =>
       host.connections.subscribe((client) =>
@@ -89,14 +85,15 @@ describe('useOrganizationId (message bus)', () => {
       ),
     )
 
-    expect(result.current).toBe('org_123')
+    await vi.waitFor(() => expect(result.current).toBe('org_123'))
   })
 
-  it('is undefined when the host publishes no active organization', () => {
+  it('is undefined once the host publishes no active organization', async () => {
     const {result} = renderHook(() => useOrganizationId(), {wrapper})
+    expect(result.current).toBeNull()
 
     act(() => host.connections.subscribe((client) => client.emit('organizations.current', null)))
 
-    expect(result.current).toBeUndefined()
+    await vi.waitFor(() => expect(result.current).toBeUndefined())
   })
 })

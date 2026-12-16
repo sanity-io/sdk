@@ -2,7 +2,7 @@ import {ClientError} from '@sanity/client'
 import {type ApplicationsOptions} from '@sanity/sdk'
 import {act} from '@testing-library/react'
 import {type Observable, of, throwError} from 'rxjs'
-import {beforeEach, expect, it, vi} from 'vitest'
+import {beforeEach, expect, it, onTestFinished, vi} from 'vitest'
 
 import {renderHook} from '../../../test/test-utils'
 import {useApplications} from './useApplications'
@@ -88,4 +88,26 @@ it('keeps the applications shown when the next page fails to load, and can load 
   await vi.waitFor(() =>
     expect(result.current).toMatchObject({data: {data: apps(['a1', 'a2'])}, error: undefined}),
   )
+})
+
+it('does not read the list again when it re-renders with new but equal options after 30 seconds', async () => {
+  // React's scheduler runs on setImmediate, so it stays real
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']})
+  onTestFinished(() => void vi.useRealTimers())
+  read.mockImplementation(() => page(['a1'], null))
+  const {result, rerender} = renderHook(() =>
+    useApplications({organizationId: 'org1', include: ['activeDeployment']}),
+  )
+  await vi.waitFor(() => expect(result.current?.data.data).toEqual(apps(['a1'])))
+  const shown = result.current.data
+
+  for (let i = 0; i < 3; i++) {
+    vi.setSystemTime(Date.now() + 31_000)
+    rerender()
+    // Fires every pending timer, so a read that is only delayed shows up too
+    await act(() => vi.runAllTimersAsync())
+  }
+
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(result.current.data).toBe(shown)
 })

@@ -1,6 +1,7 @@
-import {NEVER, Observable, type Observer} from 'rxjs'
-import {describe, expect, it, vi} from 'vitest'
+import {defer, NEVER, Observable, type Observer, of, throwError} from 'rxjs'
+import {describe, expect, it, onTestFinished, vi} from 'vitest'
 
+import {setAuthToken} from '../auth/authStore'
 import {getQueryState, resolveQuery} from '../query/queryStore'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {type StateSource} from '../store/createStateSourceAction'
@@ -153,6 +154,70 @@ describe('subscribeToStateAndFetchBatches', () => {
 
     subscription.unsubscribe()
     expect(teardown).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the token changes', (target: SanityInstance) => setAuthToken(target, 'token')],
+    ['the browser is back online', () => window.dispatchEvent(new Event('online'))],
+  ])('fetches projections again once %s after a query fails', async (_trigger, comeBack) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', Object.assign(new EventTarget(), {hidden: false}))
+    onTestFinished(() => {
+      consoleError.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    const timestamp = '2026-12-01T10:00:00.000Z'
+    const projection = '{title}'
+    const projectionHash = hashString(projection)
+    let reachable = false
+    vi.mocked(getQueryState).mockImplementation(
+      (_, options) =>
+        ({
+          getCurrent: () => undefined,
+          observable: defer(() => {
+            if (!reachable) return throwError(() => new TypeError('Failed to fetch'))
+
+            return of(
+              options.perspective === 'raw'
+                ? [
+                    {_id: 'doc1', _updatedAt: timestamp},
+                    {_id: 'drafts.doc1', _updatedAt: timestamp},
+                  ]
+                : [
+                    {
+                      _id: 'drafts.doc1',
+                      _type: 'doc',
+                      _updatedAt: timestamp,
+                      result: {title: 'resolved'},
+                      __projectionHash: projectionHash,
+                    },
+                  ],
+            )
+          }),
+        }) as StateSource<ProjectionQueryResult[] | undefined>,
+    )
+    const subscription = subscribeToStateAndFetchBatches({instance, state, key})
+    state.set('addSubscription', {
+      documentProjections: {doc1: {[projectionHash]: projection}},
+      subscriptions: {doc1: {[projectionHash]: {sub1: true}}},
+    })
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalled())
+
+    reachable = true
+    comeBack(instance)
+
+    await vi.waitFor(() =>
+      expect(state.get().values['doc1']?.[projectionHash]).toEqual({
+        isPending: false,
+        data: {
+          title: 'resolved',
+          _status: {lastEditedDraftAt: timestamp, lastEditedPublishedAt: timestamp},
+        },
+      }),
+    )
+
+    subscription.unsubscribe()
   })
 
   it('handles new subscriptions optimistically with pending states', async () => {

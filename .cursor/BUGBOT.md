@@ -20,24 +20,11 @@ Do not post compliments, summaries of what the code does, or a comment saying no
 
 ## Report
 
-### 1. Missing Renovate changeset coverage for catalog runtime deps
-
-A new runtime dependency of `packages/core` or `packages/react` must be matched by a changeset-writing rule in `.github/renovate.json`, or Renovate bumps it with no changeset and the fix silently misses its patch release. **There is no CI guard for this.**
-
-Two rules write changesets:
-
-- The rule matching `packages/core/package.json` and `packages/react/package.json` with `matchDepTypes: ["dependencies"]` covers **inline** runtime deps automatically. Nothing to do.
-- A **catalog** runtime dep (`"catalog:"` in the package's `dependencies`) is invisible to that file-scoped rule, because its depType is resolved from the catalog rather than the file. It matches only the explicit `matchPackageNames` list on the rule described as "Catalog runtime deps of the published packages".
-
-So: if a PR adds a `catalog:` entry to `dependencies` in `packages/core/package.json` or `packages/react/package.json`, and the package name is not added to that rule's `matchPackageNames` array, flag it.
-
-Not an issue for `devDependencies` or `peerDependencies`, and not an issue for packages outside `packages/core` and `packages/react`.
-
-### 2. React leaking into `packages/core`
+### 1. React leaking into `packages/core`
 
 `packages/core` must stay framework-agnostic. Flag any React import, React hook, JSX, or React-specific type introduced under `packages/core/src/`. Flag React packages added to its `package.json`.
 
-### 3. Breaking changes to exported APIs
+### 2. Breaking changes to exported APIs
 
 These packages are published. For anything reachable from a package's public entry points, flag:
 
@@ -48,11 +35,11 @@ These packages are published. For anything reachable from a package's public ent
 
 Say whether the change is breaking under semver and whether the changeset accompanying the PR reflects that.
 
-### 4. Cross-package impact
+### 3. Cross-package impact
 
 A change in `packages/core` can break `packages/react` consumers. When core behaviour, types or exports change, check whether `packages/react` needs a corresponding update, and flag it if the PR changes one without the other.
 
-### 5. Major dependency upgrades
+### 4. Major dependency upgrades
 
 On a PR whose branch starts with `renovate/` and which raises a dependency by a major version, the diff is only `package.json` and `pnpm-lock.yaml`. The risk is in code the diff does not touch, so review the codebase rather than the diff:
 

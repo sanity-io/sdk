@@ -44,7 +44,6 @@ Focus on:
 - Ensure any new dependency installed is truly necessary or could be accomplished with existing dependencies
 - Breaking changes to publicly exported APIs — this is a published SDK and semver must be respected
 - Cross-package impact — changes in `packages/core` can have downstream effects on `packages/react` consumers; flag if related packages need corresponding updates
-- Renovate release coverage — a runtime dependency added to `packages/core` or `packages/react` must be matched by a changeset-writing rule in `.github/renovate.json` so Renovate's `postUpgradeTasks` hook writes a patch changeset when it bumps. An **inline (non-catalog)** `dependencies` entry is covered automatically by the file-scoped rule. A **catalog** runtime dep (its catalog depType hides it from any file path) matches only the explicit name list — so a new `catalog:` runtime dep must be added to `matchPackageNames` on that rule, or it gets no changeset and silently misses its patch release. Flag it. There is no CI guard for this
 - React leakage into `packages/core` — core is framework-agnostic; flag any React imports, hooks, or JSX introduced there
 
 If there is no actionable feedback, do not post a comment. If you have already posted a review comment on this PR, update it to indicate there are no further issues.
