@@ -304,8 +304,8 @@ snapshots:
 					"version": "6.27.0",
 				},
 				"tsx": {
-					"specifier": "^4.23.15",
-					"version": "4.23.15",
+					"specifier": "^4.23.16",
+					"version": "4.23.16",
 				},
 				"typescript": {
 					"specifier": "^7.0.2",
@@ -424,6 +424,26 @@ snapshots:
 			},
 		},
 
+		"apps/dashboard": {
+			"dependencies": {
+				"@sanity/sdk-react": "workspace:*",
+				"@sanity/ui": "5.0.0-alpha.33",
+				"react": "catalog:",
+				"react-dom": "catalog:",
+			},
+			"devDependencies": {
+				"@playwright/test": "catalog:",
+				"@repo/config-oxlint": "workspace:*",
+				"@repo/e2e": "workspace:*",
+				"@repo/tsconfig": "workspace:*",
+				"@types/react": "catalog:",
+				"oxlint": "catalog:",
+				"sanity": "catalog:",
+				"typescript": "catalog:",
+				"vite": "catalog:",
+			},
+		},
+
 		"apps/kitchensink-react": {
 			"dependencies": {
 				"@portabletext/editor": "8.2.15",
@@ -511,26 +531,6 @@ snapshots:
 				"@vitejs/plugin-react": "catalog:",
 				"oxlint": "catalog:",
 				"rimraf": "catalog:",
-				"typescript": "catalog:",
-				"vite": "catalog:",
-			},
-		},
-
-		"apps/dashboard": {
-			"dependencies": {
-				"@sanity/sdk-react": "workspace:*",
-				"@sanity/ui": "5.0.0-alpha.33",
-				"react": "catalog:",
-				"react-dom": "catalog:",
-			},
-			"devDependencies": {
-				"@playwright/test": "catalog:",
-				"@repo/config-oxlint": "workspace:*",
-				"@repo/e2e": "workspace:*",
-				"@repo/tsconfig": "workspace:*",
-				"@types/react": "catalog:",
-				"oxlint": "catalog:",
-				"sanity": "catalog:",
 				"typescript": "catalog:",
 				"vite": "catalog:",
 			},
@@ -7319,7 +7319,7 @@ snapshots:
 					"optional": true,
 				},
 				"tsx": {
-					"version": "4.23.15",
+					"version": "4.23.16",
 					"below": true,
 				},
 				"typescript": {
@@ -7397,7 +7397,7 @@ snapshots:
 					"optional": true,
 				},
 				"tsx": {
-					"version": "4.23.15",
+					"version": "4.23.16",
 					"below": true,
 				},
 				"vitest": {
@@ -7521,7 +7521,7 @@ snapshots:
 					"below": true,
 				},
 				"tsx": {
-					"version": "4.23.15",
+					"version": "4.23.16",
 					"below": true,
 				},
 				"typescript": {
@@ -8078,7 +8078,7 @@ snapshots:
 				"rxjs": "7.8.2",
 				"treeify": "1.1.0",
 				"tsdown": "0.23.10",
-				"tsx": "4.23.15",
+				"tsx": "4.23.16",
 				"zod": "4.6.7",
 				"zod-validation-error": "5.0.0",
 			},
@@ -8207,7 +8207,7 @@ snapshots:
 					"below": true,
 				},
 				"tsx": {
-					"version": "4.23.15",
+					"version": "4.23.16",
 					"below": true,
 				},
 				"typescript": {
@@ -8761,7 +8761,7 @@ snapshots:
 					"below": true,
 				},
 				"tsx": {
-					"version": "4.23.15",
+					"version": "4.23.16",
 					"below": true,
 				},
 				"typescript": {
@@ -15499,7 +15499,7 @@ snapshots:
 					"below": true,
 				},
 				"tsx": {
-					"version": "4.23.15",
+					"version": "4.23.16",
 					"below": true,
 				},
 				"typescript": {
@@ -16255,7 +16255,7 @@ snapshots:
 				},
 				"tsx": {
 					"specifier": "*",
-					"version": "4.23.15",
+					"version": "4.23.16",
 					"optional": true,
 				},
 				"typescript": {
@@ -16309,8 +16309,8 @@ snapshots:
 			"integrity": "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==",
 		},
 
-		"tsx@4.23.15": {
-			"integrity": "sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==",
+		"tsx@4.23.16": {
+			"integrity": "sha512-AdAQF29QXfohymtFo7DAJVTfkiWrfPNVxlfs0vrS9Sly/FZfPBJRG308k51LNHY6lxPCdjIlxKwCGVY2kyqmKA==",
 			"engines": {"node": ">=18.0.0"},
 			"hasBin": true,
 			"dependencies": {
@@ -16788,7 +16788,7 @@ snapshots:
 				},
 				"tsx": {
 					"specifier": "^4.8.1",
-					"version": "4.23.15",
+					"version": "4.23.16",
 					"optional": true,
 				},
 				"yaml": {
