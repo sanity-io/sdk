@@ -46,7 +46,7 @@ test('ApplicationInterface — matches the interface response', () => {
     icon?: string
   } | null>()
   expectTypeOf<Extract<ApplicationInterface, {type: 'panel'}>['metadata']>().toEqualTypeOf<{
-    dock?: {order?: number}
+    dock?: {group?: 'system' | 'applications'; order?: number}
     icon?: string
   } | null>()
   expectTypeOf<Extract<ApplicationInterface, {type: 'worker'}>['metadata']>().toEqualTypeOf<null>()

@@ -110,7 +110,7 @@ describe('dashboard topic types', () => {
       size: 'small' | 'large' | 'banner'
     }>()
     expectTypeOf<Extract<ListedInterface, {type: 'panel'}>['metadata']>().toEqualTypeOf<{
-      dock?: {order?: number}
+      dock?: {group?: 'system' | 'applications'; order?: number}
       icon?: string
     } | null>()
     expectTypeOf<ValueOf<'applications.foreground'>>().toEqualTypeOf<Application['id'] | null>()
