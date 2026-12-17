@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.22.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.21.0...sdk-v3.22.0)
+
+_2026-12-17_
+
+### Features
+
+- **core:** Legacy studios without deployed workspaces now expose their workspaces on `manifest`, and `useStudioWorkspacesByProjectIdDataset` includes them. ([#1747](https://github.com/sanity-io/sdk/pull/1747)) ([c486eee](https://github.com/sanity-io/sdk/commit/c486eee913b6e8f9d84b1c06543dd7180d650b64)) by [@gu-stav](https://github.com/gu-stav)
+- **core:** A `panel` interface's `metadata.dock` now includes `group`, like an `app` interface. ([#1757](https://github.com/sanity-io/sdk/pull/1757)) ([5ccf156](https://github.com/sanity-io/sdk/commit/5ccf156d024e13fd799612c62f218e7ca18f04da)) by [@gu-stav](https://github.com/gu-stav)
+- Preference keys and their value types now match the preferences API. ([#1754](https://github.com/sanity-io/sdk/pull/1754)) ([c4c6ccb](https://github.com/sanity-io/sdk/commit/c4c6ccb52a29da2b514b28c9f6ccaabeac23f1ee)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+
+### Bug Fixes
+
+- **deps:** Update dependencies: `@types/node@26.6.12` ([#1764](https://github.com/sanity-io/sdk/pull/1764)) ([2ac9417](https://github.com/sanity-io/sdk/commit/2ac9417f701292718bb6e3dbb90af6afb1e565a0)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sentry/browser@11.27.0` ([#1748](https://github.com/sanity-io/sdk/pull/1748)) ([3387e6a](https://github.com/sanity-io/sdk/commit/3387e6ab648df391cdd0ab152e053034b4e30f8b)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **core:** Stop retrying reads that fail without a token. From an origin outside the project's CORS list the browser blocks such a read as a network failure, so queries and projections kept retrying it, for example after logout. They now report the error and retry once a token is set. ([#1755](https://github.com/sanity-io/sdk/pull/1755)) ([be04f66](https://github.com/sanity-io/sdk/commit/be04f665bc7fe53be11d4dd367f43cd43392c1e8)) by [@sanity-sdk-wilson](https://github.com/apps/sanity-sdk-wilson)
+- **core:** Apps no longer bundle SDK code they don't use, such as the document store. ([#1774](https://github.com/sanity-io/sdk/pull/1774)) ([8c04e03](https://github.com/sanity-io/sdk/commit/8c04e0315d04e22599a3dfa0c242553db2ae470f)) by [@gu-stav](https://github.com/gu-stav)
+
 ## 3.21.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.20.0...sdk-v3.21.0)
