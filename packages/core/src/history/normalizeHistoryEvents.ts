@@ -1,6 +1,8 @@
+import {DocumentId, getVersionId} from '@sanity/id-utils'
 import {type TransactionLogEventWithEffects} from '@sanity/types'
 
 import {type DocumentHandle} from '../config/sanityConfig'
+import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
 import {createLogger} from '../utils/logger'
 import {
   getEffectState,
@@ -21,8 +23,6 @@ const MERGE_WINDOW_MS = 5 * 60 * 1000
 const MAX_GROUP_SPAN_MS = 60 * 60 * 1000
 const logger = createLogger('history')
 
-type HistoryDocument = Pick<DocumentHandle, 'documentId' | 'documentType' | 'resource'>
-
 function toResolvedAuthor(
   authorId: string,
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
@@ -39,6 +39,10 @@ const ACTION_SORT_RANK: Record<DocumentHistoryAction, number> = {
   created: 5,
 }
 
+/* Raw keys (the internal identifier the SDK uses to recognize the same event,
+ * like `createVersion:revisionId`) are used to reconcile pages
+ * within one stream from the API response.
+ */
 type RawEventFieldResolver<TType extends KnownDocumentHistoryEvent['type']> = (
   event: Extract<KnownDocumentHistoryEvent, {type: TType}>,
 ) => string
@@ -58,19 +62,40 @@ const RAW_EVENT_KEY_RESOLVERS: {
   deleteDocumentGroup: (ev) => `deleteGroup:${ev.timestamp || 'unknown'}`,
 }
 
+/* The SDK uses canonical IDs are used to dedupe the same lifecycle event
+ * across document copies (i.e., draft, published, etc.)
+ * For example, when we're combining events from draft and published history,
+ * "published" events may appear in both.
+ */
 type CanonicalIdResolver<TType extends KnownDocumentHistoryEvent['type']> = (
   event: Extract<KnownDocumentHistoryEvent, {type: TType}>,
-  fallbackReleaseId?: string,
+  document: DocumentHandle,
 ) => string
 
+/* Prefix each ID with its action.
+ * When we merge history, we store each event for each document copy (draft, published, etc.)
+ * in a keyed map.
+ *
+ * The revision ID alone isn't sufficient as a key.
+ * For example, creating and discarding a draft without making any edits:
+ * createDocumentVersion → versionRevisionId: "rev123"
+ * deleteDocumentVersion → versionRevisionId: "rev123"
+ *
+ * Both reference "rev123" because the draft’s content never changed.
+ * But they represent two separate actions, so their canonical IDs are:
+ * created:draft:rev123
+ * discarded:draft:rev123
+ *
+ * Keeping the action ensures they're separate keys in the map.
+ */
 const CANONICAL_ID_RESOLVERS: {
   [K in KnownDocumentHistoryEvent['type']]: CanonicalIdResolver<K>
 } = {
   publishDocumentVersion: (ev) => `published:${ev.revisionId || ev.timestamp || 'unknown'}`,
-  createDocumentVersion: (ev, fallbackReleaseId) =>
-    `created:${resolveVersionCopyState(ev.releaseId, fallbackReleaseId)}:${ev.versionRevisionId || ev.timestamp || 'unknown'}`,
-  deleteDocumentVersion: (ev, fallbackReleaseId) =>
-    `discarded:${resolveVersionCopyState(ev.releaseId, fallbackReleaseId)}:${ev.versionRevisionId || ev.timestamp || 'unknown'}`,
+  createDocumentVersion: (ev, document) =>
+    `created:${resolveVersionCopyState(resolveEventReleaseId(ev, document))}:${ev.versionRevisionId || ev.timestamp || 'unknown'}`,
+  deleteDocumentVersion: (ev, document) =>
+    `discarded:${resolveVersionCopyState(resolveEventReleaseId(ev, document))}:${ev.versionRevisionId || ev.timestamp || 'unknown'}`,
   unpublishDocument: (ev) =>
     ev.versionRevisionId
       ? `unpublished:${ev.versionRevisionId}:${ev.timestamp || 'unknown'}`
@@ -86,10 +111,6 @@ function isKnownEvent(event: RawDocumentHistoryEvent): event is KnownDocumentHis
   return false
 }
 
-function nonEmpty(value: string | undefined): string | undefined {
-  return value ? value : undefined
-}
-
 function isWithinMergeWindow(timestampA: string, timestampB: string): boolean {
   return Math.abs(Date.parse(timestampA) - Date.parse(timestampB)) < MERGE_WINDOW_MS
 }
@@ -99,12 +120,12 @@ function getRawEventKey(event: KnownDocumentHistoryEvent): string {
   return resolver(event)
 }
 
-function getCanonicalEventId(event: KnownDocumentHistoryEvent, fallbackReleaseId?: string): string {
+function getCanonicalEventId(event: KnownDocumentHistoryEvent, document: DocumentHandle): string {
   const resolver = CANONICAL_ID_RESOLVERS[event.type] as (
     ev: KnownDocumentHistoryEvent,
-    fallbackReleaseId?: string,
+    document: DocumentHandle,
   ) => string
-  return resolver(event, fallbackReleaseId)
+  return resolver(event, document)
 }
 
 function mergeTwoRawEvents(
@@ -112,9 +133,8 @@ function mergeTwoRawEvents(
   secondary: KnownDocumentHistoryEvent,
 ): KnownDocumentHistoryEvent {
   if (primary.type === 'publishDocumentVersion' && secondary.type === 'publishDocumentVersion') {
-    const versionRevisionId =
-      nonEmpty(primary.versionRevisionId) ?? nonEmpty(secondary.versionRevisionId)
-    const releaseId = nonEmpty(primary.releaseId) ?? nonEmpty(secondary.releaseId)
+    const versionRevisionId = primary.versionRevisionId || secondary.versionRevisionId
+    const releaseId = primary.releaseId || secondary.releaseId
     return {
       ...secondary,
       ...primary,
@@ -127,8 +147,12 @@ function mergeTwoRawEvents(
 }
 
 /**
- * Merges two raw event lists for a single document stream, deduplicating by canonical event key
- * and ordering newest first while preserving relative server order on equal timestamps.
+ * Merges two raw event lists for a single document copy.
+ * For example: an existing list for `drafts.book-1`
+ * and another page or refreshed results for `drafts.book-1`.
+ *
+ *  Deduplicates by canonical event key and orders newest first
+ * while preserving relative server order on equal timestamps.
  *
  * @internal
  */
@@ -150,13 +174,32 @@ export function mergeRawDocumentEvents(
   )
 }
 
-function resolveVersionCopyState(
-  releaseId: string | undefined,
-  releaseName?: string,
-): 'draft' | 'version' {
-  return nonEmpty(releaseId) !== undefined || nonEmpty(releaseName) !== undefined
-    ? 'version'
-    : 'draft'
+// Only use perspective context for the copy belonging to that release. Historical
+// published events and base-draft events can appear in the same unified timeline.
+function getDocumentReleaseName(document: DocumentHandle, copyId: string): string | undefined {
+  const {perspective} = document
+  if (
+    isReleasePerspective(perspective) &&
+    copyId === getVersionId(DocumentId(document.documentId), perspective.releaseName)
+  ) {
+    return perspective.releaseName || undefined
+  }
+  return undefined
+}
+
+function resolveEventReleaseId(
+  event: KnownDocumentHistoryEvent,
+  document: DocumentHandle,
+): string | undefined {
+  const releaseId = 'releaseId' in event ? event.releaseId : undefined
+  return (
+    releaseId ||
+    ('versionId' in event ? getDocumentReleaseName(document, event.versionId) : undefined)
+  )
+}
+
+function resolveVersionCopyState(releaseId: string | undefined): 'draft' | 'version' {
+  return releaseId ? 'version' : 'draft'
 }
 
 function resolveContributors(
@@ -168,14 +211,14 @@ function resolveContributors(
 }
 
 interface HistoryEventBuildContext {
-  base: HistoryDocument & {
+  base: DocumentHandle & {
     id: string
     timestamp: string
     author: DocumentHistoryAuthor
   }
   authors: Readonly<Record<string, DocumentHistoryAuthor>>
   releaseField: {releaseId?: string}
-  fallbackReleaseId?: string
+  document: DocumentHandle
 }
 
 type RawHistoryEventBuilder<TType extends KnownDocumentHistoryEvent['type']> = (
@@ -198,18 +241,18 @@ const RAW_EVENT_BUILDERS: {
     state: 'published',
     revision: {documentId: ev.documentId, id: ev.revisionId},
   }),
-  createDocumentVersion: (ev, {base, releaseField, fallbackReleaseId}) => ({
+  createDocumentVersion: (ev, {base, releaseField, document}) => ({
     ...base,
     action: 'created',
     revision: {documentId: ev.versionId, id: ev.versionRevisionId},
-    state: resolveVersionCopyState(ev.releaseId, fallbackReleaseId),
+    state: resolveVersionCopyState(resolveEventReleaseId(ev, document)),
     ...releaseField,
   }),
-  deleteDocumentVersion: (ev, {base, releaseField, fallbackReleaseId}) => ({
+  deleteDocumentVersion: (ev, {base, releaseField, document}) => ({
     ...base,
     action: 'discarded',
     revision: {documentId: ev.versionId, id: ev.versionRevisionId},
-    state: resolveVersionCopyState(ev.releaseId, fallbackReleaseId),
+    state: resolveVersionCopyState(resolveEventReleaseId(ev, document)),
     ...releaseField,
   }),
   publishDocumentVersion: (ev, {base, authors, releaseField}) => {
@@ -242,11 +285,9 @@ const RAW_EVENT_BUILDERS: {
 function toHistoryEvent(
   event: KnownDocumentHistoryEvent,
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
-  document: HistoryDocument,
-  fallbackReleaseId?: string,
+  document: DocumentHandle,
 ): DocumentHistoryEvent {
-  const rawReleaseId = 'releaseId' in event ? nonEmpty(event.releaseId) : undefined
-  const releaseId = rawReleaseId ?? nonEmpty(fallbackReleaseId)
+  const releaseId = resolveEventReleaseId(event, document)
   const builder = RAW_EVENT_BUILDERS[event.type] as (
     ev: KnownDocumentHistoryEvent,
     context: HistoryEventBuildContext,
@@ -255,13 +296,13 @@ function toHistoryEvent(
   return builder(event, {
     base: {
       ...document,
-      id: getCanonicalEventId(event, fallbackReleaseId),
+      id: getCanonicalEventId(event, document),
       timestamp: event.timestamp,
       author: toResolvedAuthor(event.author, authors),
     },
     authors,
     releaseField: releaseId !== undefined ? {releaseId} : {},
-    fallbackReleaseId,
+    document,
   })
 }
 
@@ -294,6 +335,8 @@ function mergeEditGroup(
   previous: DocumentHistoryEvent,
   event: Extract<DocumentHistoryEvent, {action: 'edited'}>,
 ): DocumentHistoryEvent {
+  // Keep the oldest edit's identity and starting revision as the group grows, but expose
+  // the newest edit's timestamp, actor, and ending revision.
   const revision = event.revision
     ? {
         documentId: event.revision.documentId,
@@ -327,12 +370,14 @@ function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistory
 function normalizeStream(
   rawEvents: readonly RawDocumentHistoryEvent[],
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
-  document: HistoryDocument,
-  fallbackReleaseId?: string,
+  document: DocumentHandle,
 ): DocumentHistoryEvent[] {
+  // Input streams are newest first. Walk forward to
+  // link revisions to each other (via the `fromId` field) before grouping.
+  // Only the immediately preceding event on the same copy can supply fromId.
   const chronological = rawEvents
     .filter(isKnownEvent)
-    .map((ev) => toHistoryEvent(ev, authors, document, fallbackReleaseId))
+    .map((ev) => toHistoryEvent(ev, authors, document))
     .reverse()
   let previousRevision: DocumentHistoryRevision | undefined
   for (const event of chronological) {
@@ -360,19 +405,10 @@ function resolveOpenVersionEditState(
   return 'version'
 }
 
-function resolveOpenVersionReleaseId(
-  newestEvent: RawDocumentHistoryEvent | undefined,
-): string | undefined {
-  if (newestEvent && 'releaseId' in newestEvent) {
-    return nonEmpty(newestEvent.releaseId)
-  }
-  return undefined
-}
-
 function toTransactionEdit(
   tx: TransactionLogEventWithEffects,
   targetDocumentId: string,
-  document: HistoryDocument,
+  document: DocumentHandle,
   state: DocumentHistoryState,
   author: DocumentHistoryAuthor,
   previousId?: string,
@@ -395,32 +431,46 @@ function toTransactionEdit(
   }
 }
 
+function getOpenEditContext(
+  document: DocumentHandle,
+  targetDocumentId: string,
+  baseline?: DocumentHistoryEvent,
+): {previousId?: string; releaseId?: string} {
+  const releaseId = getDocumentReleaseName(document, targetDocumentId)
+  if (baseline?.revision?.documentId !== targetDocumentId) return {releaseId}
+  return {
+    previousId: baseline.revision.id,
+    releaseId: getEventReleaseId(baseline) || releaseId,
+  }
+}
+
 function synthesizeOpenEditEvents(
   transactions: readonly TransactionLogEventWithEffects[] | undefined,
   {
     targetDocumentId,
     state,
     authors,
-    releaseId,
     document,
     baseline,
   }: {
     targetDocumentId: string
     state: DocumentHistoryState
     authors: Readonly<Record<string, DocumentHistoryAuthor>>
-    releaseId?: string
-    document: HistoryDocument
-    baseline?: DocumentHistoryRevision
+    document: DocumentHandle
+    baseline?: DocumentHistoryEvent
   },
 ): DocumentHistoryEvent[] {
   const chronological = [...(transactions ?? [])].sort(
     (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp),
   )
   const events: DocumentHistoryEvent[] = []
-  let previousId = baseline?.documentId === targetDocumentId ? baseline.id : undefined
+  const context = getOpenEditContext(document, targetDocumentId, baseline)
+  let previousId = context.previousId
   for (const tx of chronological) {
     const effect = getEffectState(tx.effects?.[targetDocumentId])
     if (effect === 'noop') continue
+    // Lifecycle events already represent creation/deletion. Their effects still advance
+    // or clear the revision baseline used by the next modification.
     if (effect === 'modified') {
       events.push(
         toTransactionEdit(
@@ -430,7 +480,7 @@ function synthesizeOpenEditEvents(
           state,
           toResolvedAuthor(tx.author, authors),
           previousId,
-          releaseId,
+          context.releaseId,
         ),
       )
     }
@@ -500,10 +550,11 @@ function mergeMilestones(
  * `/transactions` logs into a unified, non-destructive history timeline ordered newest first.
  *
  * Preserves all lifecycle events (`createDocumentVersion` stays `'created'`), annotates copy-scoped
- * events (`created`, `edited`, `discarded`) with their document copy `state`, synthesizes
- * grouped `'edited'` events from open transactions, deduplicates shared publish/unpublish/delete
- * events across streams, and merges release timelines with published history (falling back to
- * drafts when the document has no events in the requested release). Edits from any author merge
+ * events (`created`, `edited`, `discarded`) with their document copy `state` (draft or version),
+ * synthesizes grouped `'edited'` events from open transactions,
+ * deduplicates shared publish/unpublish/delete events across streams,
+ * and merges release timelines with published history (falling back to drafts
+ * when the document has no events in the requested release). Edits from any author merge
  * until a five-minute gap or a total span exceeding one hour starts a new group.
  *
  * @internal
@@ -512,25 +563,20 @@ export function normalizeDocumentHistoryTimeline(
   rawByDocument: Readonly<Record<string, readonly RawDocumentHistoryEvent[]>>,
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
   {
-    documentId,
-    documentType,
-    resource,
     mode,
     publishedId,
     draftId,
     versionId,
-    releaseName,
     openTransactions,
-  }: HistoryDocument & {
+    ...document
+  }: DocumentHandle & {
     mode: DocumentHistoryMode
     publishedId: string
     draftId: string
     versionId?: string
-    releaseName?: string
     openTransactions?: Readonly<Record<string, readonly TransactionLogEventWithEffects[]>>
   },
 ): DocumentHistoryEvent[] {
-  const document: HistoryDocument = {documentId, documentType, ...(resource ? {resource} : {})}
   if (mode === 'liveEdit') {
     return normalizeStream(rawByDocument[publishedId] ?? [], authors, document).sort(
       compareMilestones,
@@ -542,11 +588,10 @@ export function normalizeDocumentHistoryTimeline(
     const versionEvents = normalizeStream(versionRaw, authors, document)
     const openEdits = synthesizeOpenEditEvents(openTransactions?.[versionId], {
       document,
-      baseline: versionEvents[0]?.revision,
+      baseline: versionEvents[0],
       targetDocumentId: versionId,
       state: resolveOpenVersionEditState(versionRaw[0]),
       authors,
-      releaseId: resolveOpenVersionReleaseId(versionRaw[0]),
     })
     return mergeMilestones(openEdits, versionEvents)
   }
@@ -555,15 +600,17 @@ export function normalizeDocumentHistoryTimeline(
 
   if (mode === 'release' && versionId) {
     const versionRaw = (rawByDocument[versionId] ?? []).filter(isKnownEvent)
+    // Fall back based on known lifecycle events.
+    // If the release stream contains only unknown event types,
+    // fall back to draft and published history.
     if (versionRaw.length > 0) {
-      const versionEvents = normalizeStream(versionRaw, authors, document, releaseName)
+      const versionEvents = normalizeStream(versionRaw, authors, document)
       const openEdits = synthesizeOpenEditEvents(openTransactions?.[versionId], {
         document,
-        baseline: versionEvents[0]?.revision,
+        baseline: versionEvents[0],
         targetDocumentId: versionId,
         state: 'version',
         authors,
-        releaseId: nonEmpty(releaseName),
       })
       return mergeMilestones([...openEdits, ...versionEvents], publishedEvents)
     }
@@ -572,7 +619,7 @@ export function normalizeDocumentHistoryTimeline(
   const draftEvents = normalizeStream(rawByDocument[draftId] ?? [], authors, document)
   const openEdits = synthesizeOpenEditEvents(openTransactions?.[draftId], {
     document,
-    baseline: draftEvents[0]?.revision,
+    baseline: draftEvents[0],
     targetDocumentId: draftId,
     state: 'draft',
     authors,
