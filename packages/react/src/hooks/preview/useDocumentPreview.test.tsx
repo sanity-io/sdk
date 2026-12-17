@@ -121,4 +121,14 @@ describe('useDocumentPreview', () => {
       }),
     )
   })
+
+  test('returns null data when the document does not exist', () => {
+    vi.mocked(useDocumentProjection).mockReturnValue({
+      data: null,
+      isPending: false,
+    } as unknown as ReturnType<typeof useDocumentProjection>)
+
+    const {result} = renderHook(() => useDocumentPreview(mockDocument))
+    expect(result.current).toEqual({data: null, isPending: false})
+  })
 })

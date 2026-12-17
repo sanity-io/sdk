@@ -192,6 +192,7 @@ export const subscribeToStateAndFetchBatches = ({
           map(([projection, status]) => ({
             data: projection,
             ids,
+            documentProjections,
             statusResults: status,
           })),
         )
@@ -204,7 +205,7 @@ export const subscribeToStateAndFetchBatches = ({
           return race(changed, browserComesBack())
         })
       }),
-      map(({ids, data, statusResults}) => {
+      map(({ids, data, documentProjections, statusResults}) => {
         // Process status results into documentStatuses (same shape as _status returned to users)
         const documentStatuses = processStatusQueryResults(statusResults)
         state.set('updateStatuses', (prev) => ({
@@ -219,6 +220,7 @@ export const subscribeToStateAndFetchBatches = ({
         return processProjectionQuery({
           ids,
           results: data,
+          documentProjections,
           documentStatuses: currentState.documentStatuses,
           perspective: perspective,
         })

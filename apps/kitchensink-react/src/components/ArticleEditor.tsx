@@ -66,16 +66,18 @@ function ArticleListItem({
   selected: boolean
 }): JSX.Element {
   const {data} = useDocumentProjection<ArticlePreview>({...handle, projection: PROJECTION})
+  // `data` is null when the document doesn't exist or can't be read
+  const article: Partial<typeof data> = data ?? {}
 
   return (
     <List.Item>
       <List.ItemButton
         current={selected}
-        end={<StatusIndicators {...data._status} />}
+        end={<StatusIndicators {...article._status} />}
         onClick={() => onSelect(handle.documentId)}
         start={<Icon aria-hidden icon={DocumentIcon} />}
-        subtext={data.subtitle}
-        text={data.title || 'Untitled'}
+        subtext={article.subtitle}
+        text={article.title || 'Untitled'}
       />
     </List.Item>
   )
@@ -219,8 +221,8 @@ function ArticleForm({
         </Text>
         <ArticleActions
           handle={handle}
-          hasDraft={Boolean(data._status?.lastEditedDraftAt)}
-          hasPublished={Boolean(data._status?.lastEditedPublishedAt)}
+          hasDraft={Boolean(data?._status?.lastEditedDraftAt)}
+          hasPublished={Boolean(data?._status?.lastEditedPublishedAt)}
           showAllActions={showAllActions}
         />
       </Flex>
