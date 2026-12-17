@@ -161,8 +161,6 @@ export const createResourceKey = (
   return {name: `${projectId}.${dataset}`, resource: {projectId, dataset}}
 }
 
-// Bundlers can't tell a call's result is pure, so annotated wrappers let them drop unused actions.
-
 /**
  * Binds an action to a store that's scoped to a specific document resource.
  **/
