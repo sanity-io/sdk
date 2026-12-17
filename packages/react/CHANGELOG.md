@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.22.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.21.0...sdk-v3.22.0)
+
+_2026-12-17_
+
+### Bug Fixes
+
+- **dev-deps:** Update dependencies: `@pandacss/dev@2.7.0`, `@pandacss/vite@2.7.0`, `@sanity/pandacss-tsdown-plugin@0.4.2`, `@storybook/addon-docs@11.0.5`, `@storybook/react-vite@11.0.5`, `chromatic@18.19.1`, `storybook@11.0.5`, `xstate@5.33.5` ([#1761](https://github.com/sanity-io/sdk/pull/1761)) ([30991b2](https://github.com/sanity-io/sdk/commit/30991b2a79fc393640e610d63db7576a0cae009e)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `jsdom@31.3.0` ([#1768](https://github.com/sanity-io/sdk/pull/1768)) ([e49c98d](https://github.com/sanity-io/sdk/commit/e49c98da6cc3378335dace67b08b360e0b54241d)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@types/node@26.6.12` ([#1764](https://github.com/sanity-io/sdk/pull/1764)) ([2ac9417](https://github.com/sanity-io/sdk/commit/2ac9417f701292718bb6e3dbb90af6afb1e565a0)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `react-error-boundary@6.1.7` ([#1765](https://github.com/sanity-io/sdk/pull/1765)) ([c4a1c5d](https://github.com/sanity-io/sdk/commit/c4a1c5d6dcbc7f6eb60e5d84c9bb759e1a268be4)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **dev-deps:** Update dependencies: `@types/react@19.3.4` ([#1763](https://github.com/sanity-io/sdk/pull/1763)) ([7b3d098](https://github.com/sanity-io/sdk/commit/7b3d098f189f7ec22e0bab2bb2008482825928fc)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **deps:** Update dependencies: `@sanity/ui@5.0.0-alpha.34` ([#1750](https://github.com/sanity-io/sdk/pull/1750)) ([ae68a26](https://github.com/sanity-io/sdk/commit/ae68a262c1e0f7e76adbbe1f5b737ab5c04f357c)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- **core:** Apps no longer bundle SDK code they don't use, such as the document store. ([#1774](https://github.com/sanity-io/sdk/pull/1774)) ([8c04e03](https://github.com/sanity-io/sdk/commit/8c04e0315d04e22599a3dfa0c242553db2ae470f)) by [@gu-stav](https://github.com/gu-stav)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.22.0
+
 ## 3.21.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.20.0...sdk-v3.21.0)
