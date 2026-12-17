@@ -24,12 +24,12 @@ This creates a new Sanity App with the React SDK configured and ready to use. Yo
 ## Which Package Should I Use?
 
 - **Building a React app?** → Use `@sanity/sdk-react` (most common use case)
-- **Building for another framework or need low-level control?** → Use `@sanity/sdk-core` and build your own integration
+- **Building for another framework or need low-level control?** → Use `@sanity/sdk` and build your own integration
 
 ## Documentation
 
 - Familiarize yourself with the App SDK via a conceptual overview, a quickstart guide, and a step by step walkthrough on **[the Sanity Docs site](https://sanity.io/docs/app-sdk)**
-- Go in depth with the **[App SDK reference docs](https://sdk-docs.sanity.dev)**
+- Go in depth with the **[App SDK reference docs](https://reference.sanity.io/_sanity/sdk-react)**
 - View example implementations on the **[SDK Explorer](https://sdk-examples.sanity.dev)**
 
 ## Packages
@@ -42,11 +42,11 @@ React hooks and components for building Sanity Apps. Includes real-time data sub
 - **Docs:** https://sanity.io/docs/app-sdk
 - **Reference:** https://reference.sanity.io/_sanity/sdk-react
 
-### [@sanity/sdk-core](./packages/core)
+### [@sanity/sdk](./packages/core)
 
 Framework-agnostic TypeScript core powering the React SDK. Use this if you're building your own framework integration.
 
-- **NPM:** https://www.npmjs.com/package/@sanity/sdk-core
+- **NPM:** https://www.npmjs.com/package/@sanity/sdk
 
 ## Repository Structure
 
