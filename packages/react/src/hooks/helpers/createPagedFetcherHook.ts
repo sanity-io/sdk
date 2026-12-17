@@ -33,6 +33,7 @@ const joinPages = <TPage extends CursorPage>(pages: TPage[]): TPage => ({
  *
  * @internal
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createPagedFetcherHook<TParams extends unknown[], TPage extends CursorPage>(
   fetcher: PagedFetcher<TParams, TPage>,
 ): (...params: TParams) => PagedFetcherHookResult<TPage> {

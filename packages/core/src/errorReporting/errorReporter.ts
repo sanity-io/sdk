@@ -158,6 +158,7 @@ function getEnvironment(): string {
  *
  * @internal
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createErrorReporter(options: ErrorReporterOptions = {}): {
   reportError: (error: unknown, info?: ReportErrorInfo) => void
 } {

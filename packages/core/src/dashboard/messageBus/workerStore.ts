@@ -33,7 +33,7 @@ const dashboardWorkersStore = defineStore<DashboardWorkersState>({
  * committing gets the same client when it renders again, and callers can key caches on it.
  * @internal
  */
-export const getWorkerClient = bindActionByInstance(
+export const getWorkerClient = /*#__PURE__*/ bindActionByInstance(
   dashboardWorkersStore,
   ({instance, state}, name: string): WorkerConnection => {
     const current = state.get().workers[name]

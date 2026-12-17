@@ -17,6 +17,7 @@ interface Read<TAnswer> {
  * carries keys from two scopes. The answer is shared, so the cache stopping one key's read doesn't
  * cancel it for the others.
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createBatchedRead<TAnswer>({
   delayMs,
   maxKeys,

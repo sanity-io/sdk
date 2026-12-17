@@ -21,7 +21,7 @@ const selectOptions = (
   options: PerspectiveHandle & {projectId?: string; dataset?: string; resource?: DocumentResource},
 ) => options
 
-const memoizedOptionsSelector = createSelector(
+const memoizedOptionsSelector = /*#__PURE__*/ createSelector(
   [selectActiveReleases, selectOptions],
   (activeReleases, options) => {
     if (!options || !activeReleases) return options
@@ -46,7 +46,7 @@ const memoizedOptionsSelector = createSelector(
 )
 
 const _getPerspectiveStateSelector = createStateSourceAction({
-  selector: createSelector(
+  selector: /*#__PURE__*/ createSelector(
     [selectInstancePerspective, selectActiveReleases, memoizedOptionsSelector],
     (instancePerspective, activeReleases, memoizedOptions) => {
       const perspective = memoizedOptions?.perspective ?? instancePerspective ?? DEFAULT_PERSPECTIVE

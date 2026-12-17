@@ -49,6 +49,7 @@ type MutationState<TResult> =
  *
  * @internal
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createMutationHook<TInput, TResult>(
   mutation: (
     instance: SanityInstance,

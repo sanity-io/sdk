@@ -446,6 +446,7 @@ function sanitizeContext(context?: LogContext): LogContext | undefined {
  * multi-instance scenarios.
  * @public
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createLogger(namespace: string, baseContext?: LogContext): Logger {
   const logAtLevel = (level: LogLevel, message: string, context?: LogContext) => {
     // Early return if namespace or level not enabled

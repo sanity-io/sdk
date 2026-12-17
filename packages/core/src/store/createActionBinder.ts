@@ -60,6 +60,7 @@ export type BoundStoreAction<_TState, TParams extends unknown[], TReturn> = (
  * )
  * ```
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createActionBinder<
   TKey extends {name: string},
   TKeyParams extends unknown[] = unknown[],
@@ -163,7 +164,7 @@ export const createResourceKey = (
 /**
  * Binds an action to a store that's scoped to a specific document resource.
  **/
-export const bindActionByResource = createActionBinder<
+const resourceBinder = createActionBinder<
   BoundResourceKey,
   // `resource` is optional because it falls back to the instance config in
   // `createResourceKey` — see the note there on why that fallback still exists.
@@ -171,6 +172,11 @@ export const bindActionByResource = createActionBinder<
 >((instance, {resource}) => {
   return createResourceKey(instance, resource)
 })
+
+export const bindActionByResource: typeof resourceBinder = /* @__NO_SIDE_EFFECTS__ */ (
+  store,
+  action,
+) => resourceBinder(store, action)
 
 /**
  * Binds an action to a store that's scoped to a specific document resource and perspective.
@@ -206,31 +212,33 @@ export const bindActionByResource = createActionBinder<
  * fetchDocument(sanityInstance, 'doc123')
  * ```
  */
-export const bindActionByResourceAndPerspective = createActionBinder<
-  BoundPerspectiveKey,
-  [DatasetHandle, ...unknown[]]
->((instance, options): BoundPerspectiveKey => {
-  const {resource, perspective} = options
-  // Same trade-off as the resource fallback in `createResourceKey`: configured once on the
-  // instance rather than passed to every call. Kept for the same reason.
-  const utilizedPerspective = perspective ?? instance.config.perspective ?? 'drafts'
-  let perspectiveKey: string
-  if (isReleasePerspective(utilizedPerspective)) {
-    perspectiveKey = utilizedPerspective.releaseName
-  } else if (typeof utilizedPerspective === 'string') {
-    perspectiveKey = utilizedPerspective
-  } else {
-    // "StackablePerspective", shouldn't be a common case, but just in case
-    perspectiveKey = JSON.stringify(utilizedPerspective)
-  }
-  const sourceKey = createResourceKey(instance, resource)
+const perspectiveBinder = createActionBinder<BoundPerspectiveKey, [DatasetHandle, ...unknown[]]>(
+  (instance, options): BoundPerspectiveKey => {
+    const {resource, perspective} = options
+    // Same trade-off as the resource fallback in `createResourceKey`: configured once on the
+    // instance rather than passed to every call. Kept for the same reason.
+    const utilizedPerspective = perspective ?? instance.config.perspective ?? 'drafts'
+    let perspectiveKey: string
+    if (isReleasePerspective(utilizedPerspective)) {
+      perspectiveKey = utilizedPerspective.releaseName
+    } else if (typeof utilizedPerspective === 'string') {
+      perspectiveKey = utilizedPerspective
+    } else {
+      // "StackablePerspective", shouldn't be a common case, but just in case
+      perspectiveKey = JSON.stringify(utilizedPerspective)
+    }
+    const sourceKey = createResourceKey(instance, resource)
 
-  return {
-    name: `${sourceKey.name}:${perspectiveKey}`,
-    resource: sourceKey.resource,
-    perspective: utilizedPerspective,
-  }
-})
+    return {
+      name: `${sourceKey.name}:${perspectiveKey}`,
+      resource: sourceKey.resource,
+      perspective: utilizedPerspective,
+    }
+  },
+)
+
+export const bindActionByResourceAndPerspective: typeof perspectiveBinder =
+  /* @__NO_SIDE_EFFECTS__ */ (store, action) => perspectiveBinder(store, action)
 
 /**
  * Binds an action to a global store that's shared across all Sanity instances
@@ -270,4 +278,7 @@ export const bindActionByResourceAndPerspective = createActionBinder<
  * getCurrentUser(sanityInstance)
  * ```
  */
-export const bindActionGlobally = createActionBinder((..._rest) => ({name: 'global'}))
+const globalBinder = createActionBinder((..._rest) => ({name: 'global'}))
+
+export const bindActionGlobally: typeof globalBinder = /* @__NO_SIDE_EFFECTS__ */ (store, action) =>
+  globalBinder(store, action)

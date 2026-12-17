@@ -106,6 +106,7 @@ export interface StoreDefinition<TState, TKey = unknown> {
  * @param storeDefinition - Configuration object defining the store
  * @returns The finalized store definition
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function defineStore<TState, TKey = unknown>(
   storeDefinition: StoreDefinition<TState, TKey>,
 ): StoreDefinition<TState, TKey> {

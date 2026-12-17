@@ -395,7 +395,7 @@ type TopicManifestEntry<T> = T extends {kind: 'state'; value: infer V}
   : {readonly kind: 'event'; readonly ownership: TopicOwnership}
 
 // The value a connection's copy of the topic starts with; `undefined` means unpublished.
-const stateTopic = <const V>(seed: V) => ({kind: 'state', seed}) as const
+const stateTopic = /* @__NO_SIDE_EFFECTS__ */ <const V>(seed: V) => ({kind: 'state', seed}) as const
 
 // `same_app` restricts responding to the application that installed the bus.
 const dashboardEvent = {kind: 'event', ownership: {type: 'same_app'}} as const

@@ -399,7 +399,7 @@ export const forgetSentOAuthEvents = bindActionGlobally(
 // Memoised so `getCurrent()` keeps returning the same object while
 // `oauthTokens` is unchanged; `useSyncExternalStore` loops on a snapshot
 // that changes identity every read. One slot suffices: no params, global store.
-const selectPublicOAuthTokens = createSelector(
+const selectPublicOAuthTokens = /*#__PURE__*/ createSelector(
   (state: AuthStoreState) => state.oauthTokens,
   (oauthTokens): Omit<OAuthTokens, 'refreshToken'> | null => {
     if (!oauthTokens) return null

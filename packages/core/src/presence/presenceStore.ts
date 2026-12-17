@@ -478,7 +478,7 @@ const createUnresolvedUser = (userId: string): SanityUser => ({
   memberships: [],
 })
 
-const selectPresence = createSelector(
+const selectPresence = /*#__PURE__*/ createSelector(
   selectLocations,
   selectUsers,
   (locations, users): UserPresence[] => {

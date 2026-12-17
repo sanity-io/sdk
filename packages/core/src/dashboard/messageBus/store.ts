@@ -24,7 +24,7 @@ const dashboardMessageBusStore = defineStore<DashboardMessageBusState>({
       state.get().connection?.disconnect(),
 })
 
-const connectDashboardMessageBus = bindActionByInstance(
+const connectDashboardMessageBus = /*#__PURE__*/ bindActionByInstance(
   dashboardMessageBusStore,
   ({state}, moduleId?: string, parentKey?: string): MessageBusConnection | undefined => {
     const current = state.get().connection

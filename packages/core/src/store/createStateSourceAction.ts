@@ -177,6 +177,7 @@ interface StateSourceOptions<TState, TParams extends unknown[], TReturn, TKey> {
  * })
  * ```
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createStateSourceAction<TState, TParams extends unknown[], TReturn, TKey = unknown>(
   options: Selector<TState, TParams, TReturn> | StateSourceOptions<TState, TParams, TReturn, TKey>,
 ): StoreAction<TState, TParams, StateSource<TReturn>, TKey> {

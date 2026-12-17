@@ -17,7 +17,7 @@ interface TelemetryAttribution {
 }
 
 /** @internal */
-export const SDKSessionStarted = defineEvent<
+export const SDKSessionStarted = /*#__PURE__*/ defineEvent<
   TelemetryAttribution & {
     version: string
     /** Missing for an instance with only an organization, such as the Dashboard's own. */
@@ -32,7 +32,7 @@ export const SDKSessionStarted = defineEvent<
 })
 
 /** @internal */
-export const SDKHookMounted = defineEvent<
+export const SDKHookMounted = /*#__PURE__*/ defineEvent<
   TelemetryAttribution & {
     hookName: string
   }
@@ -43,7 +43,7 @@ export const SDKHookMounted = defineEvent<
 })
 
 /** @internal */
-export const SDKSessionEnded = defineEvent<
+export const SDKSessionEnded = /*#__PURE__*/ defineEvent<
   TelemetryAttribution & {
     durationSeconds: number
     hooksUsed: string[]
@@ -55,7 +55,7 @@ export const SDKSessionEnded = defineEvent<
 })
 
 /** @internal */
-export const SDKError = defineEvent<{
+export const SDKError = /*#__PURE__*/ defineEvent<{
   errorType: string
   hookName: string
 }>({
@@ -67,14 +67,16 @@ export const SDKError = defineEvent<{
 type OAuthEventData<Name extends OAuthEvent['name']> = Extract<OAuthEvent, {name: Name}>['data']
 
 /** @internal */
-export const SDKOAuthSignInStarted = defineEvent<OAuthEventData<'SDK OAuth Sign-In Started'>>({
+export const SDKOAuthSignInStarted = /*#__PURE__*/ defineEvent<
+  OAuthEventData<'SDK OAuth Sign-In Started'>
+>({
   name: 'SDK OAuth Sign-In Started',
   version: 1,
   description: 'The user started signing in with OAuth',
 })
 
 /** @internal */
-export const SDKOAuthCodeExchangeCompleted = defineEvent<
+export const SDKOAuthCodeExchangeCompleted = /*#__PURE__*/ defineEvent<
   OAuthEventData<'SDK OAuth Code Exchange Completed'>
 >({
   name: 'SDK OAuth Code Exchange Completed',
@@ -83,21 +85,27 @@ export const SDKOAuthCodeExchangeCompleted = defineEvent<
 })
 
 /** @internal */
-export const SDKOAuthTokenRenewed = defineEvent<OAuthEventData<'SDK OAuth Token Renewed'>>({
+export const SDKOAuthTokenRenewed = /*#__PURE__*/ defineEvent<
+  OAuthEventData<'SDK OAuth Token Renewed'>
+>({
   name: 'SDK OAuth Token Renewed',
   version: 1,
   description: 'Result of a renewal of the OAuth access token',
 })
 
 /** @internal */
-export const SDKOAuthSessionEnded = defineEvent<OAuthEventData<'SDK OAuth Session Ended'>>({
+export const SDKOAuthSessionEnded = /*#__PURE__*/ defineEvent<
+  OAuthEventData<'SDK OAuth Session Ended'>
+>({
   name: 'SDK OAuth Session Ended',
   version: 1,
   description: 'An OAuth session ended, and why',
 })
 
 /** @internal */
-export const SDKOAuthRequestRetried = defineEvent<OAuthEventData<'SDK OAuth Request Retried'>>({
+export const SDKOAuthRequestRetried = /*#__PURE__*/ defineEvent<
+  OAuthEventData<'SDK OAuth Request Retried'>
+>({
   name: 'SDK OAuth Request Retried',
   version: 1,
   description: 'A request rejected as an invalid session was sent again with a newer token',

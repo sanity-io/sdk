@@ -961,6 +961,7 @@ const invalidateByTags = bindActionGlobally(
  *
  * @internal
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function defineFetcher<TParams extends unknown[], TData>(
   definition: FetcherDefinition<TParams, TData>,
 ): Fetcher<TParams, TData> {
@@ -1145,6 +1146,7 @@ export interface PagedFetcher<TParams extends unknown[], TPage extends CursorPag
  *
  * @internal
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function definePagedFetcher<TParams extends unknown[], TPage extends CursorPage>({
   fetch: fetchPage,
   ...definition
@@ -1264,6 +1266,7 @@ let mutationCount = 0
  *
  * @internal
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function defineMutation<TInput, TResult>(
   definition: MutationDefinition<TInput, TResult>,
 ): (instance: SanityInstance, input: TInput) => Promise<MutationResult<TResult>> {
