@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.22.1
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.22.0...sdk-v3.22.1)
+
+_2026-12-17_
+
+No changes in this release.
+
 ## 3.22.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.21.0...sdk-v3.22.0)
