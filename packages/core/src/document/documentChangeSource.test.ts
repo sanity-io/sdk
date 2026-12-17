@@ -97,6 +97,7 @@ describe('documentChangeSource', () => {
         previousRev: 'rev-0',
         resultRev: 'rev-1',
         mutations: [],
+        effects: {apply: [], revert: []},
       },
       {type: 'resync'},
       {type: 'resync'},
