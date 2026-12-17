@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.22.1
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.22.0...sdk-v3.22.1)
+
+_2026-12-17_
+
+### Bug Fixes
+
+- **react:** `useDocuments` and `usePaginatedDocuments` now honor the `nulls` option of each `orderings` item. Before, `nulls: 'first'` and `nulls: 'last'` were ignored. ([#1777](https://github.com/sanity-io/sdk/pull/1777)) ([1050ab5](https://github.com/sanity-io/sdk/commit/1050ab5195d66608af4ae7df84bc5dd2062eef61)) by [@ryanbonial](https://github.com/ryanbonial)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.22.1
+
 ## 3.22.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.21.0...sdk-v3.22.0)
