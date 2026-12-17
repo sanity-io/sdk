@@ -51,7 +51,7 @@ export function createGrantsLookup(datasetAcl: DatasetAcl): Record<Grant, ExprNo
 }
 
 // Cache for documents based on an array of document objects.
-const documentsCache = new MultiKeyWeakMap<DocumentSet>()
+const documentsCache = /*#__PURE__*/ new MultiKeyWeakMap<DocumentSet>()
 // Use a WeakMap so that when a computed DocumentSet is no longer in use,
 // its nested cache for actions can be garbage-collected.
 const actionsCache = new WeakMap<DocumentSet, Map<string, DocumentAction[]>>()
@@ -60,7 +60,7 @@ const nullReplacer: object = {}
 
 // Compute documents from state and actions.
 // (If the same documents are computed, the MultiKeyWeakMap will return the same instance.)
-const documentsSelector = createSelector(
+const documentsSelector = /*#__PURE__*/ createSelector(
   [
     ({state: {documentStates}}: SelectorContext<SyncTransactionState>) => documentStates,
     (_context: SelectorContext<SyncTransactionState>, {actions}: {actions: DocumentAction[]}) =>
@@ -116,7 +116,7 @@ const documentsSelector = createSelector(
 // Cache the actions array based on a serialized version, but “attach” the cache
 // to the computed documents. That way if the computed documents object is no longer in use,
 // the cache is eligible for GC.
-const memoizedActionsSelector = createSelector(
+const memoizedActionsSelector = /*#__PURE__*/ createSelector(
   [
     documentsSelector,
     (_state: SelectorContext<SyncTransactionState>, {actions}: {actions: DocumentAction[]}) =>
@@ -161,7 +161,10 @@ export type DocumentPermissionsResult =
     }
   | {allowed: true; message?: undefined; reasons?: undefined}
 
-const enNarrowConjunction = new Intl.ListFormat('en', {style: 'narrow', type: 'conjunction'})
+const enNarrowConjunction = /*#__PURE__*/ new Intl.ListFormat('en', {
+  style: 'narrow',
+  type: 'conjunction',
+})
 
 export function calculatePermissions(
   ...args: Parameters<typeof _calculatePermissions>
@@ -169,7 +172,7 @@ export function calculatePermissions(
   return _calculatePermissions(...args)
 }
 
-const _calculatePermissions = createSelector(
+const _calculatePermissions = /*#__PURE__*/ createSelector(
   [
     ({state: {grants}}: SelectorContext<SyncTransactionState>) => grants,
     ({state: {identity}}: SelectorContext<SyncTransactionState>) => identity,

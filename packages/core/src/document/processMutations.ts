@@ -50,7 +50,7 @@ type SupportedPatchOperation = Exclude<keyof PatchOperations, 'merge'>
  *
  * @internal
  */
-export const patchOperations = Object.freeze({
+export const patchOperations = /*#__PURE__*/ Object.freeze({
   ifRevisionID,
   set,
   setIfMissing,

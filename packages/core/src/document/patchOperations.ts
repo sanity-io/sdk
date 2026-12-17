@@ -143,7 +143,7 @@ function memoize<TFunction extends (input: unknown) => unknown>(fn: TFunction): 
  * each object item has a _key property. Memoized such that sub-objects that
  * have not changed aren't re-computed.
  */
-export const ensureArrayKeysDeep = memoize(<R>(input: R): R => {
+export const ensureArrayKeysDeep = /*#__PURE__*/ memoize(<R>(input: R): R => {
   if (!input || typeof input !== 'object') return input
 
   if (Array.isArray(input)) {

@@ -21,7 +21,7 @@ const selectOptions = (
   options: PerspectiveHandle & {projectId?: string; dataset?: string; resource?: DocumentResource},
 ) => options
 
-const memoizedOptionsSelector = createSelector(
+const memoizedOptionsSelector = /*#__PURE__*/ createSelector(
   [selectActiveReleases, selectOptions],
   (activeReleases, options) => {
     if (!options || !activeReleases) return options

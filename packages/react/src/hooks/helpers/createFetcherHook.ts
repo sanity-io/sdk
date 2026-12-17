@@ -34,6 +34,7 @@ export interface FetcherHookResult<TData> {
  *
  * @internal
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createFetcherHook<TParams extends unknown[], TData>(
   fetcher: Fetcher<TParams, TData>,
 ): (...params: TParams) => FetcherHookResult<TData> {

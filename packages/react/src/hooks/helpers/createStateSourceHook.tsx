@@ -16,6 +16,7 @@ interface CreateStateSourceHookOptions<TParams extends unknown[], TState> {
   getConfig?: (...params: TParams) => SanityConfig | undefined
 }
 
+/* @__NO_SIDE_EFFECTS__ */
 export function createStateSourceHook<TParams extends unknown[], TState>(
   options: StateSourceFactory<TParams, TState> | CreateStateSourceHookOptions<TParams, TState>,
 ): (...params: TParams) => TState {

@@ -291,7 +291,7 @@ const selectToken = (s: AuthStoreState) =>
 
 // Keyed on primitives so a `currentUser` fetch, which replaces `authState`,
 // does not emit a new credential and make clients reconnect their streams.
-const selectClientAuth = createSelector(
+const selectClientAuth = /*#__PURE__*/ createSelector(
   [
     selectToken,
     (s: AuthStoreState) => s.options.authMethod,
