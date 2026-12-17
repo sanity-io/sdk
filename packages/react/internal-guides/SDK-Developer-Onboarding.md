@@ -1079,6 +1079,7 @@ This repo tests the real hosting model, not just a plain localhost SPA.
 3. `packages/core/guides/AboutSDKCore.md`
 4. `packages/react/guides/Typescript.md`
 5. `packages/@repo/e2e/README.md`
+6. [Document History Internals](../../core/internal-guides/Document-History.md)
 
 ---
 

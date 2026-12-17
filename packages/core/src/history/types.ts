@@ -1,4 +1,4 @@
-import {type DocumentHandle, type DocumentResource} from '../config/sanityConfig'
+import {type DocumentHandle} from '../config/sanityConfig'
 
 /**
  * Types of known actions in a document history timeline.
@@ -48,13 +48,7 @@ export interface DocumentHistoryRevision {
   fromId?: string
 }
 
-interface DocumentHistoryEventBase {
-  /** Document ID supplied by the caller. */
-  documentId: string
-  /** Document type supplied by the caller. */
-  documentType: string
-  /** Resource supplied by the caller, when present. */
-  resource?: DocumentResource
+interface DocumentHistoryEventBase extends DocumentHandle {
   /** Revision addressed by this event. Not present for deletions. */
   revision?: DocumentHistoryRevision
   /** Deterministic identifier for deduplication and UI keys. */

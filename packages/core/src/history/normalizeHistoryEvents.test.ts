@@ -206,7 +206,7 @@ describe('normalizeHistoryEvents', () => {
       publishedId: 'book-1',
       draftId: 'drafts.book-1',
       versionId: 'versions.r5WVF9hmL.book-1',
-      releaseName: 'r5WVF9hmL',
+      perspective: {releaseName: 'r5WVF9hmL'},
       openTransactions: {
         'versions.r5WVF9hmL.book-1': [
           makeModifiedTx('tx-rel-edit', 'versions.r5WVF9hmL.book-1', '2026-12-01T20:40:00Z'),
@@ -219,6 +219,7 @@ describe('normalizeHistoryEvents', () => {
         id: 'edited:version:tx-rel-edit',
         documentId: 'book-1',
         documentType: 'book',
+        perspective: {releaseName: 'r5WVF9hmL'},
         revision: {
           documentId: 'versions.r5WVF9hmL.book-1',
           id: 'tx-rel-edit',
@@ -235,6 +236,7 @@ describe('normalizeHistoryEvents', () => {
         id: 'created:version:evt_release_create',
         documentId: 'book-1',
         documentType: 'book',
+        perspective: {releaseName: 'r5WVF9hmL'},
         revision: {documentId: 'versions.r5WVF9hmL.book-1', id: 'evt_release_create'},
         action: 'created',
         state: 'version',
@@ -246,6 +248,7 @@ describe('normalizeHistoryEvents', () => {
         id: 'published:evt_publish_1',
         documentId: 'book-1',
         documentType: 'book',
+        perspective: {releaseName: 'r5WVF9hmL'},
         revision: {documentId: 'book-1', id: 'evt_publish_1'},
         action: 'published',
         publishCause: 'document',
@@ -288,7 +291,7 @@ describe('normalizeHistoryEvents', () => {
       publishedId: 'book-1',
       draftId: 'drafts.book-1',
       versionId: 'versions.r5WVF9hmL.book-1',
-      releaseName: 'r5WVF9hmL',
+      perspective: {releaseName: 'r5WVF9hmL'},
       openTransactions: {
         'drafts.book-1': [makeModifiedTx('tx-draft-edit', 'drafts.book-1', '2026-12-01T20:02:00Z')],
       },
@@ -991,6 +994,15 @@ describe('history event contract', () => {
 
   it('copies the request handle and resource and survives JSON serialization', () => {
     const resource = {projectId: 'project', dataset: 'production'}
+    const handle = {
+      documentId: 'drafts.book-1',
+      documentType: 'book',
+      projectId: 'project',
+      dataset: 'production',
+      perspective: 'published' as const,
+      liveEdit: false,
+      resource,
+    }
     const timeline = normalizeDocumentHistoryTimeline(
       {
         'drafts.book-1': [
@@ -1005,14 +1017,12 @@ describe('history event contract', () => {
         ],
       },
       AUTHORS,
-      {...DRAFT_REQUEST, documentId: 'drafts.book-1', resource},
+      {...DRAFT_REQUEST, ...handle},
     )
 
     expect(timeline).toEqual([
       {
-        documentId: 'drafts.book-1',
-        documentType: 'book',
-        resource,
+        ...handle,
         id: 'created:draft:draft-rev',
         action: 'created',
         state: 'draft',
@@ -1130,6 +1140,69 @@ describe('history event contract', () => {
     ])
   })
 
+  it.each([undefined, '', 'server-release'])(
+    'uses the handle perspective only for matching copies when API releaseId is %s',
+    (releaseId) => {
+      const versionId = 'versions.current.book-1'
+      const base = {author: MAYA.id, documentId: 'book-1', timestamp: timestampAtMinute(0)}
+      const timeline = normalizeDocumentHistoryTimeline(
+        {
+          [versionId]: [
+            {
+              ...base,
+              type: 'createDocumentVersion',
+              versionId,
+              versionRevisionId: 'version-rev',
+              releaseId,
+            },
+            {
+              ...base,
+              type: 'createDocumentVersion',
+              versionId: 'drafts.book-1',
+              versionRevisionId: 'draft-rev',
+              releaseId: '',
+            },
+          ],
+          'book-1': [
+            {
+              ...base,
+              type: 'publishDocumentVersion',
+              versionId: 'versions.earlier.book-1',
+              revisionId: 'pub-rev',
+              releaseId: 'earlier',
+              publishCause: 'release.publish',
+            },
+          ],
+        },
+        AUTHORS,
+        {
+          ...DRAFT_REQUEST,
+          mode: 'release',
+          versionId,
+          perspective: {releaseName: 'current'},
+          openTransactions: {
+            [versionId]: [makeModifiedTx('edit-rev', versionId, timestampAtMinute(1))],
+          },
+        },
+      )
+      expect(timeline.find((event) => event.id === 'created:version:version-rev')).toMatchObject({
+        state: 'version',
+        releaseId: releaseId || 'current',
+      })
+      const draft = timeline.find((event) => event.id === 'created:draft:draft-rev')
+      expect(draft).toMatchObject({state: 'draft'})
+      expect(draft).not.toHaveProperty('releaseId')
+      expect(timeline.find((event) => event.action === 'edited')).toMatchObject({
+        state: 'version',
+        releaseId: releaseId || 'current',
+      })
+      expect(timeline.find((event) => event.action === 'published')).toMatchObject({
+        releaseId: 'earlier',
+      })
+      expect(timeline.every((event) => !('releaseName' in event))).toBe(true)
+    },
+  )
+
   it('falls back to draft history when a release stream only contains unknown events', () => {
     const timeline = normalizeDocumentHistoryTimeline(
       {
@@ -1146,7 +1219,12 @@ describe('history event contract', () => {
         ],
       },
       AUTHORS,
-      {...DRAFT_REQUEST, mode: 'release', versionId: 'versions.r1.book-1', releaseName: 'r1'},
+      {
+        ...DRAFT_REQUEST,
+        mode: 'release',
+        versionId: 'versions.r1.book-1',
+        perspective: {releaseName: 'r1'},
+      },
     )
     expect(timeline).toHaveLength(1)
     expect(timeline[0]).toMatchObject({action: 'created', state: 'draft'})

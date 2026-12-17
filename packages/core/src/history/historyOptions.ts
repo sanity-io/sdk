@@ -35,12 +35,11 @@ export type DocumentHistoryMode = 'drafts' | 'liveEdit' | 'release' | 'version'
  *
  * @internal
  */
-export interface ResolvedDocumentHistoryRequest {
+export interface ResolvedDocumentHistoryRequest extends DocumentHistoryOptions {
   resource: DocumentResource
   publishedId: string
   draftId: string
   versionId?: string
-  releaseName?: string
   targetDocumentIds: string[]
   mode: DocumentHistoryMode
   limit: number
@@ -63,10 +62,12 @@ export function resolveDocumentHistoryRequest(
   const draftId = getDraftId(docId)
   const limit = options.limit ?? DEFAULT_HISTORY_LIMIT
   const model = getEffectiveDocumentModel(resource, options.documentType)
+  const document = {...options, resource, perspective}
 
   // Resource rules describe how documents are stored and take precedence over caller hints.
   if ((model.liveEdit ?? options.liveEdit) === true) {
     return {
+      ...document,
       resource,
       publishedId,
       draftId,
@@ -80,11 +81,11 @@ export function resolveDocumentHistoryRequest(
     const {releaseName} = perspective
     const versionId = getVersionId(docId, releaseName)
     return {
+      ...document,
       resource,
       publishedId,
       draftId,
       versionId,
-      releaseName,
       targetDocumentIds: [versionId, publishedId, draftId],
       mode: 'release',
       limit,
@@ -100,6 +101,7 @@ export function resolveDocumentHistoryRequest(
     isVersionId(docId)
   ) {
     return {
+      ...document,
       resource,
       publishedId,
       draftId,
@@ -111,6 +113,7 @@ export function resolveDocumentHistoryRequest(
   }
 
   return {
+    ...document,
     resource,
     publishedId,
     draftId,

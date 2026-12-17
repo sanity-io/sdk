@@ -13,6 +13,9 @@ describe('historyOptions', () => {
       })
 
       expect(resolved).toEqual({
+        documentId: 'book-1',
+        documentType: 'book',
+        perspective: 'drafts',
         resource: {projectId: 'p1', dataset: 'prod'},
         publishedId: 'book-1',
         draftId: 'drafts.book-1',
@@ -95,11 +98,13 @@ describe('historyOptions', () => {
       )
 
       expect(resolved).toEqual({
+        documentId: 'book-1',
+        documentType: 'book',
         resource: {projectId: 'p1', dataset: 'prod'},
         publishedId: 'book-1',
         draftId: 'drafts.book-1',
         versionId: 'versions.r5WVF9hmL.book-1',
-        releaseName: 'r5WVF9hmL',
+        perspective: {releaseName: 'r5WVF9hmL'},
         targetDocumentIds: ['versions.r5WVF9hmL.book-1', 'book-1', 'drafts.book-1'],
         mode: 'release',
         limit: DEFAULT_HISTORY_LIMIT,
@@ -113,7 +118,7 @@ describe('historyOptions', () => {
       })
 
       expect(resolved.mode).toBe('version')
-      expect(resolved.releaseName).toBeUndefined()
+      expect(resolved.perspective).toBe('published')
       expect(resolved.versionId).toBe('versions.6jcXGpLSqfVvqzVC.book-1')
       expect(resolved.targetDocumentIds).toEqual(['versions.6jcXGpLSqfVvqzVC.book-1'])
     })
@@ -129,7 +134,7 @@ describe('historyOptions', () => {
       )
 
       expect(resolved.mode).toBe('release')
-      expect(resolved.releaseName).toBe('ambient')
+      expect(resolved.perspective).toEqual({releaseName: 'ambient'})
       expect(resolved.versionId).toBe('versions.ambient.book-1')
       expect(resolved.targetDocumentIds).toEqual([
         'versions.ambient.book-1',
@@ -173,7 +178,7 @@ describe('historyOptions', () => {
         ),
       ).toMatchObject({
         mode: 'release',
-        releaseName: 'r2',
+        perspective: {releaseName: 'r2'},
         versionId: 'versions.r2.book-1',
         targetDocumentIds: ['versions.r2.book-1', 'book-1', 'drafts.book-1'],
       })
@@ -190,7 +195,7 @@ describe('historyOptions', () => {
       )
 
       expect(resolved.mode).toBe('release')
-      expect(resolved.releaseName).toBe('summer')
+      expect(resolved.perspective).toEqual({releaseName: 'summer'})
     })
 
     it('forces liveEdit mode for Canvas resources and drops release perspectives', () => {
