@@ -120,6 +120,24 @@ describe('usePaginatedDocuments', () => {
     expect(result.current.data[0].documentId).toBe('movie3')
   })
 
+  it('should honor nulls in orderings', () => {
+    const {result} = renderHook(
+      () =>
+        usePaginatedDocuments({
+          orderings: [{field: 'releaseYear', direction: 'desc', nulls: 'last'}],
+        }),
+      {wrapper},
+    )
+
+    const {query} = vi.mocked(useQuery).mock.lastCall![0]
+    expect(query).toContain('| order(select(defined(releaseYear) => 0, 1),releaseYear desc)')
+
+    // The book has no releaseYear, so it sorts after every movie
+    const ids = result.current.data.map((doc) => doc.documentId)
+    expect(ids[0]).toBe('movie3')
+    expect(ids.at(-1)).toBe('book1')
+  })
+
   it('should calculate pagination values correctly', () => {
     const pageSize = 2
     const {result} = renderHook(() => usePaginatedDocuments({pageSize}), {wrapper})

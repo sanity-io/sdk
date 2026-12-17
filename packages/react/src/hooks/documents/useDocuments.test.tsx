@@ -135,6 +135,30 @@ describe('useDocuments', () => {
     expect(result.current.data[0].documentId).toBe('movie3')
   })
 
+  it('should honor nulls in orderings', () => {
+    const {result} = renderHook(
+      () =>
+        useDocuments({
+          orderings: [{field: 'releaseYear', direction: 'desc', nulls: 'last'}],
+        }),
+      {
+        wrapper: ({children}) => (
+          <ResourceProvider projectId="test-project" dataset="test-dataset" fallback={null}>
+            {children}
+          </ResourceProvider>
+        ),
+      },
+    )
+
+    const {query} = vi.mocked(useQuery).mock.lastCall![0]
+    expect(query).toContain('| order(select(defined(releaseYear) => 0, 1),releaseYear desc)')
+
+    // The book has no releaseYear, so it sorts after every movie
+    const ids = result.current.data.map((doc) => doc.documentId)
+    expect(ids[0]).toBe('movie3')
+    expect(ids.at(-1)).toBe('book1')
+  })
+
   it('should load more data when loadMore is called', () => {
     const batchSize = 2
     const {result} = renderHook(() => useDocuments({batchSize: batchSize}), {

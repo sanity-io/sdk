@@ -3,6 +3,7 @@ import {createGroqSearchFilter, pickProperties} from '@sanity/sdk/_internal'
 import {type SortOrderingItem} from '@sanity/types'
 import {useCallback, useMemo, useState} from 'react'
 
+import {buildOrderClause} from '../helpers/buildOrderClause'
 import {
   useNormalizedResourceOptions,
   type WithResourceNameSupport,
@@ -287,16 +288,7 @@ export function usePaginatedDocuments<
     return conditions.length ? `[${conditions.join(' && ')}]` : ''
   }, [filter, search, documentTypes?.length])
 
-  const orderClause = orderings
-    ? `| order(${orderings
-        .map((ordering) =>
-          [ordering.field, ordering.direction.toLowerCase()]
-            .map((str) => str.trim())
-            .filter(Boolean)
-            .join(' '),
-        )
-        .join(',')})`
-    : ''
+  const orderClause = buildOrderClause(orderings)
 
   const dataQuery = `*${filterClause}${orderClause}[${startIndex}...${endIndex}]{"documentId":_id,"documentType":_type,...$__handle}`
   const countQuery = `count(*${filterClause})`

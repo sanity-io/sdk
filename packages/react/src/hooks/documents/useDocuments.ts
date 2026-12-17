@@ -4,6 +4,7 @@ import {type SortOrderingItem} from '@sanity/types'
 import {useCallback, useMemo, useState} from 'react'
 
 import {type ResourceHandle} from '../../config/handles'
+import {buildOrderClause} from '../helpers/buildOrderClause'
 import {useNormalizedResourceOptions} from '../helpers/useNormalizedResourceOptions'
 import {useTrackHookUsage} from '../helpers/useTrackHookUsage'
 import {useQuery} from '../query/useQuery'
@@ -259,16 +260,7 @@ export function useDocuments<
     return conditions.length ? `[${conditions.join(' && ')}]` : ''
   }, [filter, search, documentTypes])
 
-  const orderClause = orderings
-    ? `| order(${orderings
-        .map((ordering) =>
-          [ordering.field, ordering.direction.toLowerCase()]
-            .map((str) => str.trim())
-            .filter(Boolean)
-            .join(' '),
-        )
-        .join(',')})`
-    : ''
+  const orderClause = buildOrderClause(orderings)
 
   const dataQuery = `*${filterClause}${orderClause}[0...${limit}]{"documentId":_id,"documentType":_type,...$__handle}`
   const countQuery = `count(*${filterClause})`
