@@ -87,7 +87,7 @@
     "ts:check": "${TSC:-tsc} --noEmit"
   },
   "dependencies": {
-    "@sanity/bifur-client": "^2.0.2",
+    "@sanity/bifur-client": "^3.0.1",
     "@sanity/client": "catalog:",
     "@sanity/comlink": "catalog:",
     "@sanity/diff-match-patch": "^3.2.1",
