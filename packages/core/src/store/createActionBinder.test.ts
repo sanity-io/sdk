@@ -313,6 +313,29 @@ describe('bindActionByResourceAndPerspective', () => {
     )
   })
 
+  it('keys the store by variant when one is given', () => {
+    const storeDefinition = {
+      name: 'PerspectiveStore',
+      getInitialState: () => ({counter: 0}),
+    }
+    const action = vi.fn((context) => context.key)
+    const boundAction = bindActionByResourceAndPerspective(storeDefinition, action)
+    const instance = createSanityInstance({projectId: 'proj1', dataset: 'ds1'})
+
+    expect(boundAction(instance, {perspective: 'drafts'})).toEqual({
+      name: 'proj1.ds1:drafts',
+      resource: {projectId: 'proj1', dataset: 'ds1'},
+      perspective: 'drafts',
+    })
+    expect(boundAction(instance, {perspective: 'drafts', variant: 'de-DE'})).toEqual({
+      name: 'proj1.ds1:drafts:variant:"de-DE"',
+      resource: {projectId: 'proj1', dataset: 'ds1'},
+      perspective: 'drafts',
+      variant: 'de-DE',
+    })
+    instance.dispose()
+  })
+
   it('should create separate store instances for different perspectives', () => {
     const storeDefinition = {
       name: 'PerspectiveStore',

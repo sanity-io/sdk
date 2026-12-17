@@ -1,3 +1,5 @@
+import {type ClientVariant} from '@sanity/client'
+
 import {type DocumentHandle} from '../config/sanityConfig'
 
 /** Options for reading a projection of one document */
@@ -8,6 +10,12 @@ export interface ProjectionOptions<
   TProjectId extends string = string,
 > extends DocumentHandle<TDocumentType, TDataset, TProjectId> {
   projection: TProjection
+  /**
+   * @beta
+   * Content variant to read, passed to the query as the `@sanity/client` `variant` option.
+   * Projections with different variants are batched and cached separately.
+   */
+  variant?: ClientVariant
 }
 
 /**

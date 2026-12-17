@@ -20,7 +20,7 @@ import {createSanityInstance, type SanityInstance} from '../store/createSanityIn
 import {type StateSource} from '../store/createStateSourceAction'
 import {UPSTREAM_CLOSE_DELAY_MS} from '../store/createStoreInstance'
 import {getQueryState, resolveQuery} from './queryStore'
-import {QUERY_STATE_CLEAR_DELAY} from './queryStoreConstants'
+import {QUERY_STATE_CLEAR_DELAY, QUERY_STORE_API_VERSION} from './queryStoreConstants'
 
 vi.mock('../client/clientStore', () => ({
   getClientState: vi.fn(),
@@ -770,6 +770,69 @@ describe('queryStore', () => {
     unsubPublished()
 
     base.dispose()
+  })
+
+  it('separates cache entries by variant and passes the variant to fetch', async () => {
+    vi.mocked(fetch).mockImplementation(((_q, _p, options) => {
+      const variant = (options as {variant?: unknown})?.variant
+      const result = variant === 'de-DE' ? [{_id: 'variant'}] : [{_id: 'base'}]
+      return of({result, syncTags: []}).pipe(delay(0)) as unknown as ReturnType<
+        SanityClient['observable']['fetch']
+      >
+    }) as SanityClient['observable']['fetch'])
+
+    const query = '*[_type == "movie"]'
+    const sBase = getQueryState<{_id: string}[]>(instance, {query})
+    const sVariant = getQueryState<{_id: string}[]>(instance, {query, variant: 'de-DE'})
+
+    const unsubBase = sBase.subscribe()
+    const unsubVariant = sVariant.subscribe()
+
+    const baseResult = await advanceAndAwait(
+      firstValueFrom(sBase.observable.pipe(filter((i) => i !== undefined))),
+    )
+    const variantResult = await advanceAndAwait(
+      firstValueFrom(sVariant.observable.pipe(filter((i) => i !== undefined))),
+    )
+
+    expect(baseResult).toEqual([{_id: 'base'}])
+    expect(variantResult).toEqual([{_id: 'variant'}])
+    expect(fetch).toHaveBeenCalledWith(
+      query,
+      undefined,
+      expect.objectContaining({variant: 'de-DE'}),
+    )
+
+    unsubBase()
+    unsubVariant()
+  })
+
+  it('creates the client with the query apiVersion, or the store default when omitted', async () => {
+    const query = '*[_type == "movie"]'
+    const sDefault = getQueryState(instance, {query})
+    const sPinned = getQueryState(instance, {query, apiVersion: 'v2025-02-19'})
+
+    const unsubDefault = sDefault.subscribe()
+    const unsubPinned = sPinned.subscribe()
+
+    await advanceAndAwait(firstValueFrom(sDefault.observable.pipe(filter((i) => i !== undefined))))
+    await advanceAndAwait(firstValueFrom(sPinned.observable.pipe(filter((i) => i !== undefined))))
+
+    const apiVersions = vi
+      .mocked(getClientState)
+      .mock.calls.map(([, options]) => options.apiVersion)
+    expect(apiVersions).toContain('v2025-02-19')
+    expect(apiVersions).toContain(QUERY_STORE_API_VERSION)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    // apiVersion configures the client, it is not a fetch option
+    expect(fetch).not.toHaveBeenCalledWith(
+      query,
+      undefined,
+      expect.objectContaining({apiVersion: expect.anything()}),
+    )
+
+    unsubDefault()
+    unsubPinned()
   })
 
   it('uses resource from params when passed in query options (listenForNewSubscribersAndFetch)', async () => {

@@ -1,4 +1,4 @@
-import {type ClientPerspective} from '@sanity/client'
+import {type ClientPerspective, type ClientVariant} from '@sanity/client'
 
 import {
   type DatasetHandle,
@@ -20,6 +20,7 @@ export interface BoundResourceKey {
 }
 export interface BoundPerspectiveKey extends BoundResourceKey {
   perspective: ClientPerspective | ReleasePerspective
+  variant?: ClientVariant
 }
 /**
  * Defines a store action that operates on a specific state type
@@ -208,9 +209,9 @@ export const bindActionByResource = createActionBinder<
  */
 export const bindActionByResourceAndPerspective = createActionBinder<
   BoundPerspectiveKey,
-  [DatasetHandle, ...unknown[]]
+  [DatasetHandle & {variant?: ClientVariant}, ...unknown[]]
 >((instance, options): BoundPerspectiveKey => {
-  const {resource, perspective} = options
+  const {resource, perspective, variant} = options
   // Same trade-off as the resource fallback in `createResourceKey`: configured once on the
   // instance rather than passed to every call. Kept for the same reason.
   const utilizedPerspective = perspective ?? instance.config.perspective ?? 'drafts'
@@ -225,10 +226,19 @@ export const bindActionByResourceAndPerspective = createActionBinder<
   }
   const sourceKey = createResourceKey(instance, resource)
 
+  // A variant changes the content every query in the batch reads, so it gets its own store.
+  if (variant === undefined) {
+    return {
+      name: `${sourceKey.name}:${perspectiveKey}`,
+      resource: sourceKey.resource,
+      perspective: utilizedPerspective,
+    }
+  }
   return {
-    name: `${sourceKey.name}:${perspectiveKey}`,
+    name: `${sourceKey.name}:${perspectiveKey}:variant:${JSON.stringify(variant)}`,
     resource: sourceKey.resource,
     perspective: utilizedPerspective,
+    variant,
   }
 })
 

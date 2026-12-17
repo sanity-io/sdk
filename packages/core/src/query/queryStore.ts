@@ -64,9 +64,14 @@ export interface QueryOptions<
   TProjectId extends string = string,
 >
   extends
-    Pick<ResponseQueryOptions, 'useCdn' | 'cache' | 'next' | 'cacheMode' | 'tag'>,
+    Pick<ResponseQueryOptions, 'useCdn' | 'cache' | 'next' | 'cacheMode' | 'tag' | 'variant'>,
     DatasetHandle<TDataset, TProjectId> {
   query: TQuery
+  /**
+   * API version for this query's request. Defaults to the query store's own API version.
+   * Queries with different API versions are cached and fetched separately.
+   */
+  apiVersion?: string
   /**
    * The query's parameters. For a query carrying a `__groqParams` brand, such as the default
    * export of a `.groq` file imported through `@sanity-labs/groq-content-mapper`, these are
@@ -172,6 +177,7 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
               dataset,
               tag,
               resource,
+              apiVersion,
               perspective: perspectiveFromOptions,
               ...restOptions
             } = parseQueryKey(group$.key)
@@ -186,7 +192,7 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
               : of(perspectiveFromOptions ?? QUERY_STORE_DEFAULT_PERSPECTIVE)
 
             const client$ = getClientState(instance, {
-              apiVersion: QUERY_STORE_API_VERSION,
+              apiVersion: apiVersion ?? QUERY_STORE_API_VERSION,
               projectId,
               dataset,
               resource,

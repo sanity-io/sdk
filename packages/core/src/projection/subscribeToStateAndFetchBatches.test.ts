@@ -86,6 +86,35 @@ describe('subscribeToStateAndFetchBatches', () => {
     subscription.unsubscribe()
   })
 
+  it('passes the key variant to the projection query and not to the status query', async () => {
+    const subscription = subscribeToStateAndFetchBatches({
+      instance,
+      state,
+      key: {...key, name: 'test.test:drafts:variant:"de-DE"', variant: 'de-DE'},
+    })
+    const projection = '{title}'
+    const projectionHash = hashString(projection)
+
+    state.set('addSubscription', {
+      documentProjections: {doc1: {[projectionHash]: projection}},
+      subscriptions: {doc1: {[projectionHash]: {sub1: true}}},
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const calls = vi.mocked(getQueryState).mock.calls.map(([, options]) => options)
+    const projectionCall = calls.find((options) => options.perspective === 'drafts')
+    const statusCall = calls.find((options) => options.perspective === 'raw')
+    expect(projectionCall?.variant).toBe('de-DE')
+    expect(statusCall?.variant).toBeUndefined()
+    expect(resolveQuery).toHaveBeenCalledWith(
+      instance,
+      expect.objectContaining({perspective: 'drafts', variant: 'de-DE'}),
+    )
+
+    subscription.unsubscribe()
+  })
+
   it('processes query results and updates state with resolved values', async () => {
     const teardown = vi.fn()
     const projectionObservers: Observer<ProjectionQueryResult[] | undefined>[] = []
