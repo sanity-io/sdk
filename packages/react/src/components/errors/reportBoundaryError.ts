@@ -14,6 +14,7 @@ import {ConfigurationError} from '../auth/ConfigurationError'
  * only errors whose throwing frame is in the SDK. Auth, configuration, CORS, and chunk load errors
  * are expected states and are never reported.
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function reportBoundaryError(errorBoundary: string) {
   return (error: unknown): void => {
     if (

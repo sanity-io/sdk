@@ -3,4 +3,4 @@
 '@sanity/sdk-react': patch
 ---
 
-Apps that don't use documents or queries no longer bundle the document store.
+Apps no longer bundle SDK code they don't use, such as the document store.

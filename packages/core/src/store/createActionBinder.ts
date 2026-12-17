@@ -60,6 +60,7 @@ export type BoundStoreAction<_TState, TParams extends unknown[], TReturn> = (
  * )
  * ```
  */
+/* @__NO_SIDE_EFFECTS__ */
 export function createActionBinder<
   TKey extends {name: string},
   TKeyParams extends unknown[] = unknown[],

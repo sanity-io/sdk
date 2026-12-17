@@ -283,7 +283,7 @@ const listenForLoadMoreAndFetch = ({state, instance}: StoreContext<UsersStoreSta
 export const getUsersState = bindActionGlobally(
   usersStore,
   createStateSourceAction({
-    selector: createSelector(
+    selector: /*#__PURE__*/ createSelector(
       [
         ({instance, state}: SelectorContext<UsersStoreState>, options?: GetUsersOptions) =>
           state.error ?? state.users[getUsersKey(instance, options)]?.error,

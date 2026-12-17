@@ -57,7 +57,7 @@ export function getNodeState<
 const _getNodeState = bindActionGlobally(
   comlinkNodeStore,
   createStateSourceAction<ComlinkNodeState, [NodeInput], NodeState | undefined>({
-    selector: createSelector([selectNode], (nodeEntry) => {
+    selector: /*#__PURE__*/ createSelector([selectNode], (nodeEntry) => {
       return nodeEntry?.status === 'connected'
         ? {
             node: nodeEntry.node,

@@ -46,7 +46,7 @@ const memoizedOptionsSelector = /*#__PURE__*/ createSelector(
 )
 
 const _getPerspectiveStateSelector = createStateSourceAction({
-  selector: createSelector(
+  selector: /*#__PURE__*/ createSelector(
     [selectInstancePerspective, selectActiveReleases, memoizedOptionsSelector],
     (instancePerspective, activeReleases, memoizedOptions) => {
       const perspective = memoizedOptions?.perspective ?? instancePerspective ?? DEFAULT_PERSPECTIVE

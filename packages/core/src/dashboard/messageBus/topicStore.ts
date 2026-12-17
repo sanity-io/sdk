@@ -115,7 +115,7 @@ const removeSubscriber = (topic: string) =>
  * ends the subscription, so a reader recovers by subscribing again.
  * @internal
  */
-export const getTopicState = bindActionByInstance(
+export const getTopicState = /*#__PURE__*/ bindActionByInstance(
   dashboardTopicsStore,
   createStateSourceAction({
     selector: ({state, instance}, topic: StateTopic) => {
@@ -154,7 +154,7 @@ export const getTopicState = bindActionByInstance(
  * reading component has gone is dropped with it, rather than thrown at the next mount.
  * @internal
  */
-export const resolveTopic = bindActionByInstance(
+export const resolveTopic = /*#__PURE__*/ bindActionByInstance(
   dashboardTopicsStore,
   ({state, instance}, topic: StateTopic): Promise<void> => {
     const existing = state.get().topics[topic]?.pending

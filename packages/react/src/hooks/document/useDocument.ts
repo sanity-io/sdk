@@ -32,7 +32,7 @@ const useDocumentValue = createStateSourceHook({
   ) => DocumentOptions<string | undefined>,
 })
 
-const wrapHookWithData = <TParams extends unknown[], TReturn>(
+const wrapHookWithData = /* @__NO_SIDE_EFFECTS__ */ <TParams extends unknown[], TReturn>(
   useValue: (...params: TParams) => TReturn,
 ) => {
   function useHook(...params: TParams) {
