@@ -61,18 +61,7 @@ describe('createProjectionQuery', () => {
 describe('processProjectionQuery', () => {
   const testProjectionHash = '{...}'
 
-  it('returns structure with empty object if no results found', () => {
-    const ids = new Set(['doc1'])
-    const result = processProjectionQuery({
-      ids,
-      results: [], // no results
-      perspective: 'published',
-    })
-
-    expect(result['doc1']).toEqual({})
-  })
-
-  it('returns structure with isPending:false and null data for ids with no results', () => {
+  it('returns null data, not pending, for a requested projection the query does not return', () => {
     const ids = new Set(['doc1', 'doc2'])
     const results = [
       {
@@ -86,6 +75,10 @@ describe('processProjectionQuery', () => {
 
     const processed = processProjectionQuery({
       ids,
+      documentProjections: {
+        doc1: {[testProjectionHash]: '{title, description}'},
+        doc2: {[testProjectionHash]: '{title, description}'},
+      },
       results,
       perspective: 'published',
       documentStatuses: {
@@ -105,7 +98,7 @@ describe('processProjectionQuery', () => {
       },
       isPending: false,
     })
-    expect(processed['doc2']).toEqual({})
+    expect(processed['doc2']).toEqual({[testProjectionHash]: {data: null, isPending: false}})
   })
 
   it('processes query results into projection values', () => {
@@ -121,6 +114,7 @@ describe('processProjectionQuery', () => {
 
     const processed = processProjectionQuery({
       ids: new Set(['doc1']),
+      documentProjections: {doc1: {[testProjectionHash]: '{title}'}},
       results,
       perspective: 'published',
       documentStatuses: {
@@ -155,6 +149,7 @@ describe('processProjectionQuery', () => {
 
     const processed = processProjectionQuery({
       ids: new Set(['doc1']),
+      documentProjections: {doc1: {[testProjectionHash]: '{title}'}},
       results,
       perspective: {releaseName: 'release1'},
       documentStatuses: {
@@ -201,6 +196,7 @@ describe('processProjectionQuery', () => {
 
     const processed = processProjectionQuery({
       ids: new Set(['doc1']),
+      documentProjections: {doc1: {[hash1]: '{title}', [hash2]: '{description}'}},
       results,
       perspective: 'published',
       documentStatuses: {

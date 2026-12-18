@@ -8,7 +8,7 @@ export const PROJECTION_STATE_CLEAR_DELAY = 1000
 
 export const STABLE_EMPTY_PROJECTION = {
   data: null,
-  isPending: false,
+  isPending: true,
 }
 
 export function validateProjection(projection: string): string {

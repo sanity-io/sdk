@@ -8,6 +8,7 @@ import {type StateSource} from '../store/createStateSourceAction'
 import {createStoreState, type StoreState} from '../store/createStoreState'
 import {hashString} from '../utils/hashString'
 import {type ProjectionQueryResult} from './projectionQuery'
+import {resolveProjection} from './resolveProjection'
 import {subscribeToStateAndFetchBatches} from './subscribeToStateAndFetchBatches'
 import {type ProjectionStoreState} from './types'
 
@@ -284,6 +285,26 @@ describe('subscribeToStateAndFetchBatches', () => {
     subscription.unsubscribe()
   })
 
+  it('keeps a missing document resolved when it is subscribed to again', async () => {
+    const projection = '{title}'
+    const projectionHash = hashString(projection)
+
+    state.set('initializeMissingDocument', {
+      documentProjections: {doc1: {[projectionHash]: projection}},
+      values: {doc1: {[projectionHash]: {data: null, isPending: false}}},
+    })
+
+    const subscription = subscribeToStateAndFetchBatches({instance, state, key})
+
+    state.set('resubscribe', {subscriptions: {doc1: {[projectionHash]: {sub1: true}}}})
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(getQueryState).toHaveBeenCalled()
+    expect(state.get().values['doc1']?.[projectionHash]).toEqual({data: null, isPending: false})
+
+    subscription.unsubscribe()
+  })
+
   it('cancels and restarts fetches when subscription set changes', async () => {
     const abortSpy = vi.spyOn(AbortController.prototype, 'abort')
     const subscription = subscribeToStateAndFetchBatches({instance, state, key})
@@ -386,5 +407,26 @@ describe('subscribeToStateAndFetchBatches', () => {
     })
 
     subscription.unsubscribe()
+  })
+
+  it('resolveProjection resolves to null data for a document that does not exist', async () => {
+    vi.mocked(getQueryState).mockReturnValue({
+      getCurrent: (): ProjectionQueryResult[] => [],
+      observable: of<ProjectionQueryResult[]>([]),
+    } as StateSource<ProjectionQueryResult[] | undefined>)
+
+    const result = await resolveProjection(instance, {
+      documentId: 'deleted-doc',
+      documentType: 'article',
+      projection: '{title}',
+      resource: key.resource,
+      perspective: key.perspective,
+    })
+
+    expect(getQueryState).toHaveBeenCalledWith(
+      instance,
+      expect.objectContaining({params: {statusIds: ['drafts.deleted-doc', 'deleted-doc']}}),
+    )
+    expect(result).toEqual({data: null, isPending: false})
   })
 })

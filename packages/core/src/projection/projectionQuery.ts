@@ -65,6 +65,7 @@ export function createProjectionQuery(
 
 interface ProcessProjectionQueryOptions {
   ids: Set<string>
+  documentProjections: ProjectionStoreState['documentProjections']
   results: ProjectionQueryResult[]
   documentStatuses?: ProjectionStoreState['documentStatuses']
   perspective: ClientPerspective | ReleasePerspective
@@ -72,6 +73,7 @@ interface ProcessProjectionQueryOptions {
 
 export function processProjectionQuery({
   ids,
+  documentProjections,
   results,
   documentStatuses,
 }: ProcessProjectionQueryOptions): {
@@ -106,12 +108,8 @@ export function processProjectionQuery({
   for (const originalId of ids) {
     finalValues[originalId] = {}
 
-    const projectionsForDoc = groupedResults[originalId]
-    if (!projectionsForDoc) continue
-
-    for (const hash in projectionsForDoc) {
-      const projectionResult = projectionsForDoc[hash]
-      const projectionResultData = projectionResult?.result
+    for (const hash in documentProjections[originalId]) {
+      const projectionResultData = groupedResults[originalId]?.[hash]?.result
 
       if (!projectionResultData) {
         finalValues[originalId][hash] = {data: null, isPending: false}

@@ -41,7 +41,7 @@ function TodoItem({handle}: {handle: DocumentHandle<'todo'>}): JSX.Element {
     projection: '{text, completed, createdAtMs}',
   })
   const apply = useApplyDocumentActions()
-  const completed = data.completed ?? false
+  const completed = data?.completed ?? false
 
   const updateCompleted = async (nextCompleted: boolean) => {
     const result = await apply([

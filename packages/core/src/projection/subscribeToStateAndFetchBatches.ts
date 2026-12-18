@@ -77,6 +77,8 @@ export const subscribeToStateAndFetchBatches = ({
 
             for (const hash in projectionsForDoc) {
               const currentValue = updatedValuesForDoc[hash]
+              if (currentValue && !currentValue.data) continue
+
               updatedValuesForDoc[hash] = {
                 data: currentValue?.data ?? null,
                 isPending: true,
@@ -192,6 +194,7 @@ export const subscribeToStateAndFetchBatches = ({
           map(([projection, status]) => ({
             data: projection,
             ids,
+            documentProjections,
             statusResults: status,
           })),
         )
@@ -204,7 +207,7 @@ export const subscribeToStateAndFetchBatches = ({
           return race(changed, browserComesBack())
         })
       }),
-      map(({ids, data, statusResults}) => {
+      map(({ids, documentProjections, data, statusResults}) => {
         // Process status results into documentStatuses (same shape as _status returned to users)
         const documentStatuses = processStatusQueryResults(statusResults)
         state.set('updateStatuses', (prev) => ({
@@ -218,6 +221,7 @@ export const subscribeToStateAndFetchBatches = ({
         const currentState = state.get()
         return processProjectionQuery({
           ids,
+          documentProjections,
           results: data,
           documentStatuses: currentState.documentStatuses,
           perspective: perspective,

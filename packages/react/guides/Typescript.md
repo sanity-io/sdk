@@ -222,6 +222,8 @@ export const bookCardProjection = defineProjection('book', '{title, "authorName"
 export function BookCard({doc}: {doc: DocumentHandle<'book', 'production', 'abc123'>}) {
   // {title: string; authorName: string | null}
   const {data} = useDocumentProjection({...doc, projection: bookCardProjection})
+  if (!data) return null
+
   return (
     <span>
       {data.title} by {data.authorName ?? 'Unknown'}
