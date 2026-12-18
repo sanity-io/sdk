@@ -143,6 +143,24 @@ describe('getDocumentVersionsState', () => {
     expect(a.getCurrent()).toEqual({published: {_id: 'a', _updatedAt: '1'}, versions: []})
   })
 
+  it('does not keep an error for a document that left the batch before its query failed', async () => {
+    const a = getDocumentVersionsState(instance, {documentId: 'a', documentType: 'book'})
+    const unsubscribeA = subscribe(a)
+    subscribe(getDocumentVersionsState(instance, {documentId: 'b', documentType: 'book'}))
+    await vi.advanceTimersByTimeAsync(50)
+    expect(idsOf(batches[0]!.options)).toEqual(['a', 'b'])
+
+    // `a` leaves the batch, and the old query fails before the next batch replaces it
+    unsubscribeA()
+    await vi.advanceTimersByTimeAsync(1000)
+    fail(0, new Error('query failed'))
+
+    expect(a.getCurrent()).toBeUndefined()
+    subscribe(a)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(idsOf(batches.at(-1)!.options)).toContain('a')
+  })
+
   it('handles document IDs that are also Object.prototype keys', async () => {
     const ids = ['constructor', 'toString', '__proto__']
     const sources = ids.map((documentId) =>

@@ -50,8 +50,12 @@ function subscribeToVersionBatches({
     // once they leave the batch, the next subscriber fetches again (see removeSubscription).
     return results$.pipe(
       catchError((error: unknown) => {
+        // Only documents still subscribed get the error. One that left the batch while this
+        // query was in flight has no removal left to clear it.
         state.set('setVersionsError', (prev) => ({
-          errors: publishedIds.reduce((errors, id) => ({...errors, [id]: error}), prev.errors),
+          errors: publishedIds
+            .filter((id) => Object.hasOwn(prev.subscriptions, id))
+            .reduce((errors, id) => ({...errors, [id]: error}), prev.errors),
         }))
         return EMPTY
       }),
