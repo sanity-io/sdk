@@ -49,11 +49,9 @@ export const setQueryError =
   (key: string, error: unknown) =>
   (prev: QueryStoreState): QueryStoreState => {
     const prevQuery = prev.queries[key]
-    if (!prevQuery) return prev
-    // A cleared error ends the failure, so the failed attempt goes in the same update
-    const failedAttempt = error === undefined ? undefined : prevQuery.failedAttempt
-    if (prevQuery.error === error && prevQuery.failedAttempt === failedAttempt) return prev
-    return {...prev, queries: {...prev.queries, [key]: {...prevQuery, error, failedAttempt}}}
+    if (!prevQuery || prevQuery.error === error) return prev
+    // The failed attempt stays: an error is also cleared while a hidden failure is retried
+    return {...prev, queries: {...prev.queries, [key]: {...prevQuery, error}}}
   }
 
 export const setFailedAttempt =
@@ -77,7 +75,14 @@ export const bumpRetryNonce =
       ...prev,
       queries: {
         ...prev.queries,
-        [key]: {...prevQuery, retryNonce, retryPending: true, failedAttempt: undefined},
+        // The restarted fetch starts with no failure shown, so the shown error goes too
+        [key]: {
+          ...prevQuery,
+          retryNonce,
+          retryPending: true,
+          error: undefined,
+          failedAttempt: undefined,
+        },
       },
     }
   }
@@ -95,9 +100,10 @@ export const setQueryData =
           ...prevQuery,
           result: result ?? null,
           syncTags,
+          // A result ends the failure, so it clears all of it in one update
+          error: undefined,
+          failedAttempt: undefined,
           retryPending: undefined,
-          // A shown error is cleared right after this, together with its failed attempt
-          failedAttempt: prevQuery.error === undefined ? undefined : prevQuery.failedAttempt,
         },
       },
     }

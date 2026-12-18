@@ -222,9 +222,6 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
               ),
               tap(({result, syncTags}) => {
                 state.set('setQueryData', setQueryData(group$.key, result, syncTags))
-                // After `retryQuery`, the restarted retry never showed the error, so it won't
-                // clear it. Otherwise `retryRead` clears it right after this, in the same tick.
-                state.set('setQueryError', setQueryError(group$.key, undefined))
               }),
               // Retry inside the per-event stream: erroring the group pipe would
               // complete the group's subscription, and since `groupBy` above never
@@ -238,7 +235,15 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
                     setQueryError(group$.key, withProjectAccessMessage(instance, error)),
                   ),
                 undefined,
-                (attempt) => state.set('setFailedAttempt', setFailedAttempt(group$.key, attempt)),
+                // The same error `getQueryState` throws, with the project access message
+                ({error, ...attempt}) =>
+                  state.set(
+                    'setFailedAttempt',
+                    setFailedAttempt(group$.key, {
+                      ...attempt,
+                      error: withProjectAccessMessage(instance, error),
+                    }),
+                  ),
               ),
             )
 
@@ -387,7 +392,10 @@ function subscribeToQuery(
 export interface QueryStatus<TData = unknown> {
   /** The latest result, kept while later fetches fail. `undefined` until the first fetch succeeds. */
   data: TData | undefined
-  /** The latest failed fetch, reported from its first failure on. Cleared once a fetch succeeds. */
+  /**
+   * The latest failed fetch, reported from its first failure on. Cleared once a fetch succeeds or
+   * `retryQuery` is called.
+   */
   error: unknown
   /**
    * How the latest failure is retried: `transient` after a backoff, `session` and `access` once
@@ -477,7 +485,8 @@ function shallowEqual(a: QueryStatus, b: QueryStatus): boolean {
 /**
  * Fetches a query again now, without waiting for a pending retry. This also refetches a query
  * whose fetch failed in a way that isn't retried, like a 400. The retry count starts again from
- * zero. Does nothing for a query with no subscribers.
+ * zero, and the error is cleared, so {@link getQueryState} stops throwing it until the new fetch
+ * fails in a way that is shown. Does nothing for a query with no subscribers.
  *
  * @beta
  */

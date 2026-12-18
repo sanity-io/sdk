@@ -24,7 +24,10 @@ import {setAuthToken} from '../auth/authStore'
 import {getClientState} from '../client/clientStore'
 import {LIVE_EVENTS_RETRY_DELAY} from '../client/liveEvents'
 import {isCanvasResource} from '../config/sanityConfig'
-import {OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
+import {
+  OUT_OF_SYNC_RETRY_BASE_DELAY,
+  OUT_OF_SYNC_RETRY_MAX_DELAY,
+} from '../document/documentConstants'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {type StateSource} from '../store/createStateSourceAction'
 import {UPSTREAM_CLOSE_DELAY_MS} from '../store/createStoreInstance'
@@ -57,6 +60,22 @@ vi.mock('../releases/getPerspectiveState', async () => {
 // clock, then await it.
 const badRequest = (message: string) =>
   new ClientError({statusCode: 400, headers: {}, body: {error: 'Bad Request', message}})
+
+const projectUserNotFound = () =>
+  new ClientError({
+    statusCode: 401,
+    headers: {},
+    body: {
+      error: {
+        type: 'projectUserNotFoundError',
+        description: 'project user not found for user ID "gUser123" in project "test"',
+        projectID: 'test',
+        userID: 'gUser123',
+      },
+    },
+    url: 'https://test.api.sanity.io/v2025-01-01/data/query/test',
+    method: 'GET',
+  } as ConstructorParameters<typeof ClientError>[0])
 
 async function advanceAndAwait<T>(promise: Promise<T>, ms = 0): Promise<T> {
   await vi.advanceTimersByTimeAsync(ms)
@@ -425,22 +444,7 @@ describe('queryStore', () => {
   it('rewrites a projectUserNotFoundError message before hooks throw it', async () => {
     vi.mocked(fetch).mockReturnValueOnce(
       new Observable((observer) => {
-        observer.error(
-          new ClientError({
-            statusCode: 401,
-            headers: {},
-            body: {
-              error: {
-                type: 'projectUserNotFoundError',
-                description: 'project user not found for user ID "gUser123" in project "test"',
-                projectID: 'test',
-                userID: 'gUser123',
-              },
-            },
-            url: 'https://test.api.sanity.io/v2025-01-01/data/query/test',
-            method: 'GET',
-          } as ConstructorParameters<typeof ClientError>[0]),
-        )
+        observer.error(projectUserNotFound())
       }),
     )
 
@@ -934,6 +938,30 @@ describe('queryStore', () => {
       subscription.unsubscribe()
     })
 
+    it('reports the error getQueryState throws, and keeps a hidden retry after it', async () => {
+      vi.mocked(fetch)
+        .mockReturnValueOnce(throwError(() => projectUserNotFound()))
+        .mockReturnValueOnce(throwError(() => new TypeError('Failed to fetch')))
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(status.getCurrent()).toMatchObject({failure: 'access', throwing: true})
+      expect((status.getCurrent().error as Error).message).toMatch(
+        /^Your Sanity account isn't a member of project test\./,
+      )
+
+      // The access error is cleared for a transient failure that isn't shown yet
+      await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_BASE_DELAY)
+      expect(status.getCurrent()).toMatchObject({
+        error: expect.any(TypeError),
+        failure: 'transient',
+        retryCount: 2,
+        retrying: true,
+        throwing: false,
+      })
+      unsubscribe()
+    })
+
     it('returns the same snapshot from getCurrent while the status is unchanged', async () => {
       const status = getQueryStatus(instance, {query})
       const unsubscribe = status.subscribe()
@@ -976,7 +1004,7 @@ describe('queryStore', () => {
 
       // A restart before the reopened connection's welcome refetches nothing
       liveEvents.next({type: 'restart', id: 'r1'} as LiveEvent)
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.runAllTimersAsync()
       expect(vi.mocked(fetch).mock.calls.map(([, , o]) => o?.lastLiveEventId)).not.toContain('r1')
       unsubscribeAgain()
     })
@@ -997,7 +1025,7 @@ describe('queryStore', () => {
       clients.next({...client} as SanityClient)
       expect(status.getCurrent().live).toBe('connecting')
       liveEvents.next({type: 'restart', id: 'r1'} as LiveEvent)
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.runAllTimersAsync()
 
       expect(vi.mocked(fetch).mock.calls.map(([, , o]) => o?.lastLiveEventId)).not.toContain('r1')
       unsubscribe()
@@ -1100,6 +1128,30 @@ describe('queryStore', () => {
       // The dropped backoff sends nothing later
       await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY)
       expect(fetch).toHaveBeenCalledTimes(3)
+      unsubscribe()
+    })
+
+    it('clears the shown error, so a hidden failure of the new fetch does not keep it', async () => {
+      vi.mocked(fetch)
+        .mockReturnValueOnce(throwError(() => projectUserNotFound()))
+        .mockReturnValueOnce(throwError(() => new TypeError('Failed to fetch')))
+      const state = getQueryState(instance, {query})
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(() => state.getCurrent()).toThrow()
+
+      retryQuery(instance, {query})
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(state.getCurrent()).toBeUndefined()
+      expect(status.getCurrent()).toMatchObject({
+        failure: 'transient',
+        retryCount: 1,
+        retrying: true,
+        throwing: false,
+      })
       unsubscribe()
     })
 
