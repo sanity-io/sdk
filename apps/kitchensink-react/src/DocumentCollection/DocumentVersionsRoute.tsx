@@ -1,4 +1,4 @@
-import {useQuery} from '@sanity/sdk-react'
+import {useDocumentVersions, useQuery} from '@sanity/sdk-react'
 import {type JSX, type ReactNode, Suspense} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
 
@@ -28,6 +28,11 @@ function QueryDump({
   return <pre data-testid="dump">{JSON.stringify(data, null, 2)}</pre>
 }
 
+function HookDump({documentId}: {documentId: string}) {
+  const value = useDocumentVersions({documentId, documentType: 'book'})
+  return <pre data-testid="hook-dump">{JSON.stringify(value, null, 2)}</pre>
+}
+
 function VersionDumps() {
   const {data: sampleIds} = useQuery<string[]>({
     query: `*[_id in path("versions.**")] | order(_updatedAt desc)[0...20]._id`,
@@ -41,6 +46,9 @@ function VersionDumps() {
   return (
     <>
       <pre>sample published ids: {JSON.stringify(publishedIds)}</pre>
+      <Dump label="useDocumentVersions(draft id of first)">
+        <HookDump documentId={`drafts.${first}`} />
+      </Dump>
       <Dump label="raw: versionOf($id)">
         <QueryDump
           query={`*[sanity::versionOf($id)]{_id, _type, _updatedAt}`}

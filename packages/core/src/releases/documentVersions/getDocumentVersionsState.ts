@@ -1,0 +1,60 @@
+import {DocumentId, getPublishedId} from '@sanity/id-utils'
+
+import {type DocumentHandle} from '../../config/sanityConfig'
+import {bindActionByResource} from '../../store/createActionBinder'
+import {type SanityInstance} from '../../store/createSanityInstance'
+import {
+  createStateSourceAction,
+  type SelectorContext,
+  type StateSource,
+} from '../../store/createStateSourceAction'
+import {randomId} from '../../utils/ids'
+import {omitProperty} from '../../utils/object'
+import {documentVersionsStore} from './documentVersionsStore'
+import {type DocumentVersions, type DocumentVersionsStoreState} from './types'
+
+const toPublishedId = (documentId: string): string => getPublishedId(DocumentId(documentId))
+
+const _getDocumentVersionsState = bindActionByResource(
+  documentVersionsStore,
+  createStateSourceAction({
+    selector: (
+      {state}: SelectorContext<DocumentVersionsStoreState>,
+      handle: DocumentHandle,
+    ): DocumentVersions | undefined => state.values[toPublishedId(handle.documentId)],
+    onSubscribe: ({state}, handle: DocumentHandle) => {
+      const publishedId = toPublishedId(handle.documentId)
+      const subscriptionId = randomId(16)
+      state.set('addSubscription', (prev) => ({
+        subscriptions: {
+          ...prev.subscriptions,
+          [publishedId]: {...prev.subscriptions[publishedId], [subscriptionId]: true},
+        },
+      }))
+      return () => {
+        state.set('removeSubscription', (prev) => {
+          const remaining = omitProperty(prev.subscriptions[publishedId], subscriptionId)
+          const subscriptions = {...prev.subscriptions, [publishedId]: remaining}
+          if (!Object.keys(remaining).length) delete subscriptions[publishedId]
+          return {subscriptions}
+        })
+      }
+    },
+  }),
+)
+
+/**
+ * Lists every version of a document: the published document, its draft, and one entry per
+ * release that holds a version of it. Any ID of the document works as `documentId`; the handle's
+ * `perspective` is ignored. Requests from many subscribers are batched into one query per
+ * resource, and the result stays current through the Live Content API.
+ *
+ * @returns A state source whose value is `undefined` until the first fetch completes.
+ * @beta
+ */
+export function getDocumentVersionsState(
+  instance: SanityInstance,
+  handle: DocumentHandle,
+): StateSource<DocumentVersions | undefined> {
+  return _getDocumentVersionsState(instance, handle)
+}
