@@ -5,9 +5,9 @@ import {
   useDocumentVersions,
   usePaginatedDocuments,
 } from '@sanity/sdk-react'
-import {type JSX, Suspense} from 'react'
+import {type JSX, type ReactNode, Suspense} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
-import {Card, Spinner, Text, VStack} from 'ui5'
+import {Button, Card, Spinner, Text, VStack} from 'ui5'
 
 import {PageLayout} from '../components/PageLayout'
 import {Table, TD, TH, TR} from '../components/TableElements'
@@ -43,24 +43,36 @@ function VersionCells({handle}: {handle: DocumentHandle}) {
   )
 }
 
+// Fills the three value cells so the columns line up while a row loads or fails
+function RowMessage({children}: {children: ReactNode}) {
+  return (
+    <>
+      <TD padding={2}>{children}</TD>
+      <TD padding={2} />
+      <TD padding={2} />
+    </>
+  )
+}
+
 function VersionRow({handle}: {handle: DocumentHandle}) {
   return (
     <TR data-testid={`versions-row-${handle.documentId}`}>
       <TD padding={2}>{handle.documentId}</TD>
       <ErrorBoundary
-        fallbackRender={({error}) => (
-          <TD padding={2}>
+        fallbackRender={({error, resetErrorBoundary}) => (
+          <RowMessage>
             <Card density="compact" tone="critical">
               <Text size={1}>Error: {String(error)}</Text>
+              <Button text="Retry" onClick={resetErrorBoundary} />
             </Card>
-          </TD>
+          </RowMessage>
         )}
       >
         <Suspense
           fallback={
-            <TD padding={2}>
+            <RowMessage>
               <Spinner />
-            </TD>
+            </RowMessage>
           }
         >
           <VersionCells handle={handle} />

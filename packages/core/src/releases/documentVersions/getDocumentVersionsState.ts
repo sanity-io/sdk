@@ -26,8 +26,9 @@ const _getDocumentVersionsState = bindActionByResource(
       handle: DocumentHandle,
     ): DocumentVersions | undefined => {
       const publishedId = toPublishedId(handle.documentId)
-      if (publishedId in state.errors) throw state.errors[publishedId]
-      return state.values[publishedId]
+      // Own properties only: a document ID can be `constructor` or `toString`
+      if (Object.hasOwn(state.errors, publishedId)) throw state.errors[publishedId]
+      return Object.hasOwn(state.values, publishedId) ? state.values[publishedId] : undefined
     },
     onSubscribe: ({state}, handle: DocumentHandle) => {
       const publishedId = toPublishedId(handle.documentId)
@@ -35,7 +36,12 @@ const _getDocumentVersionsState = bindActionByResource(
       state.set('addSubscription', (prev) => ({
         subscriptions: {
           ...prev.subscriptions,
-          [publishedId]: {...prev.subscriptions[publishedId], [subscriptionId]: true},
+          [publishedId]: {
+            ...(Object.hasOwn(prev.subscriptions, publishedId)
+              ? prev.subscriptions[publishedId]
+              : undefined),
+            [subscriptionId]: true,
+          },
         },
       }))
       // Removal waits so a component that suspends and then mounts keeps its ID in the batch.
@@ -43,10 +49,19 @@ const _getDocumentVersionsState = bindActionByResource(
       return () => {
         setCleanupTimeout(() => {
           state.set('removeSubscription', (prev) => {
-            const remaining = omitProperty(prev.subscriptions[publishedId], subscriptionId)
-            const subscriptions = {...prev.subscriptions, [publishedId]: remaining}
-            if (!Object.keys(remaining).length) delete subscriptions[publishedId]
-            return {subscriptions}
+            const remaining = omitProperty(
+              Object.hasOwn(prev.subscriptions, publishedId) ? prev.subscriptions[publishedId] : {},
+              subscriptionId,
+            )
+            if (Object.keys(remaining).length) {
+              return {subscriptions: {...prev.subscriptions, [publishedId]: remaining}}
+            }
+            // The document leaves the batch. Its error goes too, so the next subscriber, such as
+            // a component an error boundary remounts, fetches again instead of rethrowing it.
+            return {
+              subscriptions: omitProperty(prev.subscriptions, publishedId),
+              errors: omitProperty(prev.errors, publishedId),
+            }
           })
         }, DOCUMENT_VERSIONS_CLEAR_DELAY)
       }

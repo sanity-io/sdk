@@ -1,14 +1,7 @@
-import {
-  catchError,
-  debounceTime,
-  distinctUntilChanged,
-  filter,
-  map,
-  merge,
-  of,
-  switchMap,
-} from 'rxjs'
+import {debounceTime, distinctUntilChanged, filter, map, merge, race, switchMap} from 'rxjs'
 
+import {getClientAuthState} from '../../auth/authStore'
+import {browserComesBack, retryWithCredential} from '../../client/retry'
 import {getQueryState} from '../../query/queryStore'
 import {type BoundResourceKey} from '../../store/createActionBinder'
 import {defineStore, type StoreContext} from '../../store/defineStore'
@@ -35,7 +28,7 @@ function subscribeToVersionBatches({
 }: StoreContext<DocumentVersionsStoreState, BoundResourceKey>) {
   const fetchChunk = (publishedIds: string[]) => {
     const {query, params} = createDocumentVersionsQuery(publishedIds)
-    return getQueryState<DocumentVersion[][]>(instance, {
+    const results$ = getQueryState<DocumentVersion[][]>(instance, {
       query,
       params,
       perspective: 'raw',
@@ -43,11 +36,18 @@ function subscribeToVersionBatches({
       resource,
     }).observable.pipe(
       filter((results) => results !== undefined),
-      map((results) => ({publishedIds, results, error: undefined})),
-      // A failed chunk reports its error to its own subscribers and leaves the other chunks and
-      // later batches running.
-      catchError((error: unknown) => of({publishedIds, results: [], error})),
+      map((results) => ({publishedIds, results})),
     )
+    // The query store's observable ends on an error, and the failed query keeps its error until
+    // it has no subscribers. Report the error to this chunk's documents, then resubscribe when
+    // the credential changes or the browser comes back, the same triggers the projection store
+    // uses. The other chunks and later batches keep running.
+    return retryWithCredential(results$, getClientAuthState(instance), (error, _, changed) => {
+      state.set('setVersionsError', (prev) => ({
+        errors: publishedIds.reduce((errors, id) => ({...errors, [id]: error}), prev.errors),
+      }))
+      return race(changed, browserComesBack())
+    })
   }
 
   return state.observable
@@ -57,18 +57,16 @@ function subscribeToVersionBatches({
       debounceTime(BATCH_DEBOUNCE_TIME),
       switchMap((publishedIds) => merge(...chunk(publishedIds, BATCH_MAX_IDS).map(fetchChunk))),
     )
-    .subscribe(({publishedIds, results, error}) => {
+    .subscribe(({publishedIds, results}) => {
       state.set('updateVersions', (prev) => {
-        const values = {...prev.values}
+        let values = prev.values
         const errors = {...prev.errors}
         publishedIds.forEach((publishedId, index) => {
-          if (error !== undefined) {
-            errors[publishedId] = error
-            return
-          }
           delete errors[publishedId]
           const next = toDocumentVersions(results[index] ?? [])
-          if (!isDeepEqual(values[publishedId], next)) values[publishedId] = next
+          const current = Object.hasOwn(values, publishedId) ? values[publishedId] : undefined
+          // A computed key, not an assignment, so an ID like `__proto__` stays an own property
+          if (!isDeepEqual(current, next)) values = {...values, [publishedId]: next}
         })
         return {values, errors}
       })
