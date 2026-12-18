@@ -25,10 +25,8 @@ export function DocumentPreview(documentPreviewProps: DocumentPreviewProps): Rea
 function DocumentPreviewResolved({onClick, ...docHandle}: DocumentPreviewProps): React.ReactNode {
   const ref = useRef(null)
   const {data} = useDocumentPreview({...docHandle, ref})
-
-  if (!data) return null
-
-  const {title, subtitle, media, _status} = data
+  const title = data?.title ?? 'Document not found'
+  const _status = data?._status
 
   let statusLabel
   if (_status?.lastEditedPublishedAt && _status?.lastEditedDraftAt) {
@@ -50,9 +48,9 @@ function DocumentPreviewResolved({onClick, ...docHandle}: DocumentPreviewProps):
     <DocumentPreviewLayout
       ref={ref}
       title={title}
-      subtitle={subtitle}
+      subtitle={data?.subtitle}
       docType={docHandle.documentType}
-      media={media}
+      media={data?.media}
       status={statusLabel}
       documentId={docHandle.documentId}
       onClick={() => (onClick ? onClick() : alert(`Hello from ${title}`))}

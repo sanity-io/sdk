@@ -30,5 +30,5 @@ const preview = useDocumentProjection({...handle, projection}).data
 export type Checks = [
   Assert<Equal<NonNullable<typeof document>['title'], string>>,
   Assert<Equal<(typeof posts)[number]['title'], string>>,
-  Assert<Equal<typeof preview.title, string>>,
+  Assert<Equal<NonNullable<typeof preview>['title'], string>>,
 ]
