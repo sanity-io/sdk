@@ -415,7 +415,16 @@ export function getQueryStatus<TData = unknown>(
   instance: SanityInstance,
   queryOptions: QueryOptions,
 ): StateSource<QueryStatus<TData>> {
-  return _getQueryStatus(instance, queryOptions) as StateSource<QueryStatus<TData>>
+  const source = _getQueryStatus(instance, queryOptions) as StateSource<QueryStatus<TData>>
+  // The selector builds a new object on every read. Return the previous one while it is equal, so
+  // `getCurrent` is a stable snapshot, which `useSyncExternalStore` requires.
+  let last: QueryStatus<TData> | undefined
+  const getCurrent = () => {
+    const next = source.getCurrent()
+    if (last === undefined || !shallowEqual(last, next)) last = next
+    return last
+  }
+  return {...source, getCurrent}
 }
 
 const _getQueryStatus = bindActionByResource(
