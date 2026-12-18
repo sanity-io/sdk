@@ -24,9 +24,11 @@ export function DocumentPreview(documentPreviewProps: DocumentPreviewProps): Rea
 
 function DocumentPreviewResolved({onClick, ...docHandle}: DocumentPreviewProps): React.ReactNode {
   const ref = useRef(null)
-  const {
-    data: {title, subtitle, media, _status},
-  } = useDocumentPreview({...docHandle, ref})
+  const {data} = useDocumentPreview({...docHandle, ref})
+
+  if (!data) return null
+
+  const {title, subtitle, media, _status} = data
 
   let statusLabel
   if (_status?.lastEditedPublishedAt && _status?.lastEditedDraftAt) {

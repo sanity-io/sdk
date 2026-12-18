@@ -52,8 +52,8 @@ function TestComponent({document, projection}: {document: DocumentHandle; projec
 
   return (
     <div ref={ref}>
-      <h1>{data.title}</h1>
-      <p>{data.description}</p>
+      <h1>{data?.title}</h1>
+      <p>{data?.description}</p>
       {isPending && <div>Pending...</div>}
     </div>
   )
@@ -191,6 +191,28 @@ describe('useDocumentProjection', () => {
     expect(
       vi.mocked(getProjectionState).mock.calls.some(([, options]) => options === resolveOptions),
     ).toBe(true)
+  })
+
+  test('returns null data without suspending for a document that does not exist', () => {
+    getCurrent.mockReturnValue({data: null, isPending: false})
+    subscribe.mockReturnValue(() => {})
+
+    function MissingDocument() {
+      const {data} = useDocumentProjection<ProjectionResult>({
+        ...mockDocument,
+        projection: '{title}',
+      })
+      return <p>{data === null ? 'Not found' : data.title}</p>
+    }
+
+    render(
+      <ResourceProvider fallback={<div>Loading...</div>}>
+        <MissingDocument />
+      </ResourceProvider>,
+    )
+
+    expect(screen.getByText('Not found')).toBeInTheDocument()
+    expect(resolveProjection).not.toHaveBeenCalled()
   })
 
   test('it handles environments without IntersectionObserver', async () => {
@@ -389,8 +411,8 @@ describe('useDocumentProjection', () => {
       const {data} = useDocumentProjection<ProjectionResult>({...docHandle, projection}) // No ref provided
       return (
         <div>
-          <h1>{data.title}</h1>
-          <p>{data.description}</p>
+          <h1>{data?.title}</h1>
+          <p>{data?.description}</p>
         </div>
       )
     }
@@ -422,8 +444,8 @@ describe('useDocumentProjection', () => {
       const {data} = useDocumentProjection<ProjectionResult>({...docHandle, projection, ref})
       return (
         <div>
-          <h1>{data.title}</h1>
-          <p>{data.description}</p>
+          <h1>{data?.title}</h1>
+          <p>{data?.description}</p>
         </div>
       )
     }

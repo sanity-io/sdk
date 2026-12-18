@@ -16,12 +16,16 @@ const handle = {documentId: 'a', documentType: 'article', projection: '{title}'}
 
 test('useDocumentProjection adds _status to an explicit result type', () => {
   const {data} = useDocumentProjection<{title?: string}>(handle)
+  expectTypeOf(data).toBeNullable()
+  if (!data) return
   expectTypeOf(data._status).toEqualTypeOf<DocumentStatus | undefined>()
   expectTypeOf(data.title).toEqualTypeOf<string | undefined>()
 })
 
 test('useDocumentProjection adds _status to a Typegen result type', () => {
   const {data} = useDocumentProjection({...handle, projectId: 'projection1', dataset: 'test'})
+  expectTypeOf(data).toBeNullable()
+  if (!data) return
   expectTypeOf(data._status).toEqualTypeOf<DocumentStatus | undefined>()
   expectTypeOf(data.title).toEqualTypeOf<string | null>()
 })

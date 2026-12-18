@@ -39,8 +39,8 @@ export interface useDocumentProjectionOptions<
  * @category Documents
  */
 export interface useDocumentProjectionResults<TData> {
-  /** The projected data, plus the document's `_status` */
-  data: TData & {_status?: DocumentStatus}
+  /** The projected data, plus the document's `_status`, or `null` if the document doesn't exist */
+  data: (TData & {_status?: DocumentStatus}) | null
   /** True if the projection is currently being resolved */
   isPending: boolean
 }
@@ -60,7 +60,7 @@ export interface useDocumentProjectionResults<TData> {
  * - Using explicit type parameter: Allows specifying a custom return type `TData`.
  *
  * @param options - An object containing the `DocumentHandle` properties (`documentId`, `documentType`, etc.), the `projection` string, optional `params`, and an optional `ref`.
- * @returns An object containing the projection results (`data`) and a boolean indicating whether the resolution is pending (`isPending`). Note: Suspense handles initial loading states; `data` being `undefined` after initial loading means the document doesn't exist or the projection yielded no result.
+ * @returns An object containing the projection results (`data`) and a boolean indicating whether the resolution is pending (`isPending`). Note: Suspense handles initial loading states; `data` is `null` after initial loading if the document doesn't exist.
  */
 
 // Overload 1: Relies on Typegen
@@ -227,7 +227,8 @@ export function useDocumentProjection<TData extends object>({
     [instance, projectionOptions],
   )
 
-  if (stateSource.getCurrent()?.data === null) {
+  const current = stateSource.getCurrent()
+  if (current?.data === null && current.isPending) {
     throw resolveProjection(instance, projectionOptions)
   }
 

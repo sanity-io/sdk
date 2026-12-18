@@ -8,6 +8,7 @@ import {type StateSource} from '../store/createStateSourceAction'
 import {createStoreState, type StoreState} from '../store/createStoreState'
 import {hashString} from '../utils/hashString'
 import {type ProjectionQueryResult} from './projectionQuery'
+import {resolveProjection} from './resolveProjection'
 import {subscribeToStateAndFetchBatches} from './subscribeToStateAndFetchBatches'
 import {type ProjectionStoreState} from './types'
 
@@ -386,5 +387,26 @@ describe('subscribeToStateAndFetchBatches', () => {
     })
 
     subscription.unsubscribe()
+  })
+
+  it('resolveProjection resolves to null data for a document that does not exist', async () => {
+    vi.mocked(getQueryState).mockReturnValue({
+      getCurrent: (): ProjectionQueryResult[] => [],
+      observable: of<ProjectionQueryResult[]>([]),
+    } as StateSource<ProjectionQueryResult[] | undefined>)
+
+    const result = await resolveProjection(instance, {
+      documentId: 'deleted-doc',
+      documentType: 'article',
+      projection: '{title}',
+      resource: key.resource,
+      perspective: key.perspective,
+    })
+
+    expect(getQueryState).toHaveBeenCalledWith(
+      instance,
+      expect.objectContaining({params: {statusIds: ['drafts.deleted-doc', 'deleted-doc']}}),
+    )
+    expect(result).toEqual({data: null, isPending: false})
   })
 })

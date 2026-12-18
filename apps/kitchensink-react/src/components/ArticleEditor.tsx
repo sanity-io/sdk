@@ -71,11 +71,11 @@ function ArticleListItem({
     <List.Item>
       <List.ItemButton
         current={selected}
-        end={<StatusIndicators {...data._status} />}
+        end={<StatusIndicators {...data?._status} />}
         onClick={() => onSelect(handle.documentId)}
         start={<Icon aria-hidden icon={DocumentIcon} />}
-        subtext={data.subtitle}
-        text={data.title || 'Untitled'}
+        subtext={data?.subtitle}
+        text={data?.title || 'Untitled'}
       />
     </List.Item>
   )
@@ -219,8 +219,8 @@ function ArticleForm({
         </Text>
         <ArticleActions
           handle={handle}
-          hasDraft={Boolean(data._status?.lastEditedDraftAt)}
-          hasPublished={Boolean(data._status?.lastEditedPublishedAt)}
+          hasDraft={Boolean(data?._status?.lastEditedDraftAt)}
+          hasPublished={Boolean(data?._status?.lastEditedPublishedAt)}
           showAllActions={showAllActions}
         />
       </Flex>

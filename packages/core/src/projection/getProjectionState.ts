@@ -122,7 +122,7 @@ export const _getProjectionState = bindActionByResourceAndPerspective(
               delete nextDocumentProjections[documentId]![projectionHash]
 
               const currentProjectionValue = prev.values[documentId]?.[projectionHash]
-              if (currentProjectionValue && nextValues[documentId]) {
+              if (currentProjectionValue?.data && nextValues[documentId]) {
                 nextValues[documentId]![projectionHash] = {
                   data: currentProjectionValue.data,
                   isPending: false,

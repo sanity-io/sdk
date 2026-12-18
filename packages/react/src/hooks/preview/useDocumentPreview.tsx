@@ -27,8 +27,8 @@ export interface useDocumentPreviewOptions extends DocumentHandle {
  * @category Documents
  */
 export interface useDocumentPreviewResults {
-  /** The results of inferring the document's preview values */
-  data: PreviewValue
+  /** The results of inferring the document's preview values, or `null` if the document doesn't exist */
+  data: PreviewValue | null
   /** True when inferred preview values are being refreshed */
   isPending: boolean
 }
@@ -104,10 +104,9 @@ export function useDocumentPreview({
     ref,
   })
 
-  // Contract: useDocumentProjection suspends while data is null, so data is always available here.
-  // Keep this non-null assumption aligned with useDocumentPreviewResults.data.
   const previewValue = useMemo(
     () =>
+      projectionResult.data &&
       transformProjectionToPreview(instance, projectionResult.data, normalizedDocHandle.resource),
     [projectionResult.data, instance, normalizedDocHandle.resource],
   )

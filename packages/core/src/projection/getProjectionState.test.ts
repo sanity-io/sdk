@@ -9,7 +9,7 @@ import {randomId} from '../utils/ids'
 import {getProjectionState} from './getProjectionState'
 import {subscribeToStateAndFetchBatches} from './subscribeToStateAndFetchBatches'
 import {type ProjectionStoreState} from './types'
-import {PROJECTION_STATE_CLEAR_DELAY, STABLE_EMPTY_PROJECTION} from './util'
+import {PROJECTION_STATE_CLEAR_DELAY} from './util'
 // mocking subscription counts is a little tricky.
 // all test ids in this file start at 2 because the first call to onSubscribe
 // happens within createStateSourceAction
@@ -68,7 +68,7 @@ describe('getProjectionState', () => {
 
   it('returns a state source that emits when the specific projection value changes', () => {
     const projectionState = getProjectionState(instance, {projection: projection1, ...docHandle})
-    expect(projectionState.getCurrent()).toEqual(STABLE_EMPTY_PROJECTION)
+    expect(projectionState.getCurrent()).toEqual({data: null, isPending: true})
 
     const subscriber = vi.fn()
     const unsubscribe = projectionState.subscribe(subscriber)
@@ -244,6 +244,22 @@ describe('getProjectionState', () => {
     })
     expect(state.get().subscriptions[docHandle.documentId]?.[hash]).toBeUndefined()
     expect(state.get().documentProjections[docHandle.documentId]?.[hash]).toBeUndefined()
+  })
+
+  it('keeps a projection that was never fetched pending on final unsubscribe', () => {
+    const projectionState = getProjectionState(instance, {projection: projection1, ...docHandle})
+    const hash = hashString(projection1)
+
+    state.set('presetValueToPending', (prev: ProjectionStoreState) => ({
+      values: {...prev.values, [docHandle.documentId]: {[hash]: {data: null, isPending: true}}},
+    }))
+
+    const unsubscribe = projectionState.subscribe(vi.fn())
+    unsubscribe()
+    vi.advanceTimersByTime(PROJECTION_STATE_CLEAR_DELAY)
+
+    expect(state.get().subscriptions[docHandle.documentId]).toBeUndefined()
+    expect(state.get().values[docHandle.documentId]?.[hash]).toEqual({data: null, isPending: true})
   })
 
   it('validates the document id once per state source, not on every read', () => {
