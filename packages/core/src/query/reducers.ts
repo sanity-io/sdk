@@ -1,3 +1,4 @@
+import {type LiveConnectionState} from '../client/liveEvents'
 import {type FailedReadAttempt} from '../client/retry'
 import {omitProperty} from '../utils/object'
 
@@ -16,7 +17,14 @@ interface QueryState {
 export interface QueryStoreState {
   queries: {[key: string]: QueryState | undefined}
   error?: unknown
+  /** The live connection's state, `undefined` until it is first opened. */
+  live?: LiveConnectionState
 }
+
+export const setLiveConnectionState =
+  (live: LiveConnectionState) =>
+  (prev: QueryStoreState): QueryStoreState =>
+    prev.live === live ? prev : {...prev, live}
 
 export const setQueryError =
   (key: string, error: unknown) =>

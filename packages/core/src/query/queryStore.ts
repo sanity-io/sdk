@@ -24,7 +24,7 @@ import {
 import {getClientAuthState} from '../auth/authStore'
 import {withProjectAccessMessage} from '../auth/projectAccessError'
 import {getClientState} from '../client/clientStore'
-import {observeLiveEvents} from '../client/liveEvents'
+import {type LiveConnectionState, observeLiveEvents} from '../client/liveEvents'
 import {retryRead} from '../client/retry'
 import {type DatasetHandle} from '../config/sanityConfig'
 import {getPerspectiveState} from '../releases/getPerspectiveState'
@@ -53,6 +53,7 @@ import {
   retryQuery as retryQueryReducer,
   setFailedAttempt,
   setLastLiveEventId,
+  setLiveConnectionState,
   setQueryData,
   setQueryError,
 } from './reducers'
@@ -259,6 +260,7 @@ const listenToLiveClientAndSetLastLiveEventIds = ({
     // reach the outer subscription's errorHandler, set the store-wide
     // `state.error`, and permanently brick every query selector.
     onCorsError: (error) => state.set('setError', {error}),
+    onConnectionState: (live) => state.set('setLiveConnectionState', setLiveConnectionState(live)),
   }).pipe(share())
 
   return state.observable
@@ -386,6 +388,8 @@ export interface QueryStatus<TData = unknown> {
   retrying: boolean
   /** When the next retry is sent, in milliseconds since the epoch, if it waits on a timer. */
   nextRetryAt: number | undefined
+  /** The state of the live connection that refetches the query when its documents change. */
+  live: LiveConnectionState
 }
 
 /**
@@ -418,6 +422,7 @@ const _getQueryStatus = bindActionByResource(
         retryCount: attempt?.retryCount ?? 0,
         retrying: attempt !== undefined && attempt.failure !== 'terminal',
         nextRetryAt: attempt?.retryAt,
+        live: state.live ?? 'connecting',
       } satisfies QueryStatus
     },
     onSubscribe: subscribeToQuery,

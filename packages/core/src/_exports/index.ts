@@ -62,6 +62,7 @@ export {type OAuthTokens} from '../auth/oauth/types'
 export {getProjectAccessErrorProjectId} from '../auth/projectAccessError'
 export type {ClientStoreState as ClientState} from '../client/clientStore'
 export {type ClientOptions, getClient, getClientState} from '../client/clientStore'
+export {type LiveConnectionState} from '../client/liveEvents'
 export {
   createComment,
   type CreateCommentOptions,
