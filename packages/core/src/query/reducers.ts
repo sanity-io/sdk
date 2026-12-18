@@ -62,7 +62,7 @@ export const setFailedAttempt =
     return {...prev, queries: {...prev.queries, [key]: {...prevQuery, failedAttempt}}}
   }
 
-export const retryQuery =
+export const bumpRetryNonce =
   (key: string) =>
   (prev: QueryStoreState): QueryStoreState => {
     const prevQuery = prev.queries[key]

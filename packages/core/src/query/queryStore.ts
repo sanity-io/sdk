@@ -25,7 +25,7 @@ import {getClientAuthState} from '../auth/authStore'
 import {withProjectAccessMessage} from '../auth/projectAccessError'
 import {getClientState} from '../client/clientStore'
 import {type LiveConnectionState, observeLiveEvents} from '../client/liveEvents'
-import {retryRead} from '../client/retry'
+import {type FailedReadAttempt, retryRead} from '../client/retry'
 import {type DatasetHandle} from '../config/sanityConfig'
 import {getPerspectiveState} from '../releases/getPerspectiveState'
 import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
@@ -48,9 +48,9 @@ import {
 } from './queryStoreConstants'
 import {
   addSubscriber,
+  bumpRetryNonce,
   type QueryStoreState,
   removeSubscriber,
-  retryQuery as retryQueryReducer,
   setFailedAttempt,
   setLastLiveEventId,
   setLastLiveEventIdOnStatusQueries,
@@ -432,18 +432,15 @@ const _getQueryStatus = bindActionByResource(
   createStateSourceAction({
     selector: ({state, instance}: SelectorContext<QueryStoreState>, options: QueryOptions) => {
       const queryState = state.queries[getQueryKey(instance, options)]
-      const attempt = queryState?.failedAttempt
       // What `getQueryState` throws, which can be a store-wide error with no failed attempt
       const thrown = state.error ?? queryState?.error
+      const attempt = queryState?.failedAttempt
       return {
         data: queryState?.result,
-        error: attempt?.error ?? thrown,
         throwing: thrown !== undefined,
-        failure: attempt?.failure,
-        retryCount: attempt?.retryCount ?? 0,
-        retrying: attempt !== undefined && attempt.failure !== 'terminal',
-        nextRetryAt: attempt?.retryAt,
         live: state.live ?? 'connecting',
+        ...attemptStatus(attempt),
+        error: attempt ? attempt.error : thrown,
       } satisfies QueryStatus
     },
     // Marked, so a live `restart` refetches only the queries a status subscriber watches
@@ -452,6 +449,18 @@ const _getQueryStatus = bindActionByResource(
     isEqual: shallowEqual,
   }),
 )
+
+function attemptStatus(
+  attempt: FailedReadAttempt | undefined,
+): Pick<QueryStatus, 'failure' | 'retryCount' | 'retrying' | 'nextRetryAt'> {
+  if (!attempt) return {failure: undefined, retryCount: 0, retrying: false, nextRetryAt: undefined}
+  return {
+    failure: attempt.failure,
+    retryCount: attempt.retryCount,
+    retrying: attempt.failure !== 'terminal',
+    nextRetryAt: attempt.retryAt,
+  }
+}
 
 function shallowEqual(a: QueryStatus, b: QueryStatus): boolean {
   return (Object.keys(a) as (keyof QueryStatus)[]).every((k) => Object.is(a[k], b[k]))
@@ -467,7 +476,7 @@ function shallowEqual(a: QueryStatus, b: QueryStatus): boolean {
 export const retryQuery = bindActionByResource(
   queryStore,
   ({state, instance}, options: QueryOptions): void => {
-    state.set('retryQuery', retryQueryReducer(getQueryKey(instance, options)))
+    state.set('bumpRetryNonce', bumpRetryNonce(getQueryKey(instance, options)))
   },
 )
 

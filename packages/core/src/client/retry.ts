@@ -193,6 +193,21 @@ export function browserComesBack(): Observable<unknown> {
 }
 
 /**
+ * How long {@link retryRead} waits before retrying a failure that isn't terminal, or `undefined`
+ * when the retry waits for the credential to change or the browser to come back instead.
+ */
+function backoff(
+  failure: Exclude<ReturnType<typeof classifyFailure>, 'terminal'>,
+  retryCount: number,
+  baseDelay: number,
+  maxDelay: number,
+): number | undefined {
+  if (failure === 'blocked' || failure === 'session') return undefined
+  if (failure === 'access' && retryCount > OUT_OF_SYNC_RETRY_COUNT) return undefined
+  return Math.min(baseDelay * 2 ** (retryCount - 1), maxDelay)
+}
+
+/**
  * Retries a failed read:
  *
  * - a 401 or a {@link DocumentInaccessibleError} retries once `credential`
@@ -257,16 +272,12 @@ export function retryRead<T>(
         }
 
         const visible = failure !== 'transient' || retryCount > count ? failure : undefined
-        const waitsForEvent =
-          failure === 'blocked' ||
-          failure === 'session' ||
-          (failure === 'access' && retryCount > OUT_OF_SYNC_RETRY_COUNT)
-        const wait = Math.min(baseDelay * 2 ** (retryCount - 1), maxDelay)
+        const wait = backoff(failure, retryCount, baseDelay, maxDelay)
         onAttempt?.({
           error,
           failure,
           retryCount,
-          retryAt: waitsForEvent ? undefined : Date.now() + wait,
+          retryAt: wait === undefined ? undefined : Date.now() + wait,
         })
 
         if (visible !== shown) {
@@ -275,7 +286,7 @@ export function retryRead<T>(
         }
 
         if (failure === 'blocked') return race(credentialChanged, browserComesBack())
-        if (waitsForEvent) return credentialChanged
+        if (wait === undefined) return credentialChanged
 
         return race(timer(wait), credentialChanged)
       })
