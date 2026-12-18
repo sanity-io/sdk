@@ -37,4 +37,6 @@ export interface DocumentVersionsStoreState {
   subscriptions: {[publishedId: string]: {[subscriptionId: string]: true}}
   /** The last fetched version set per published document ID */
   values: {[publishedId: string]: DocumentVersions}
+  /** The error from the last failed fetch per published document ID, cleared by a later success */
+  errors: {[publishedId: string]: unknown}
 }

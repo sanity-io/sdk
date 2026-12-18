@@ -1,4 +1,13 @@
-import {debounceTime, distinctUntilChanged, filter, map, merge, switchMap} from 'rxjs'
+import {
+  catchError,
+  debounceTime,
+  distinctUntilChanged,
+  filter,
+  map,
+  merge,
+  of,
+  switchMap,
+} from 'rxjs'
 
 import {getQueryState} from '../../query/queryStore'
 import {type BoundResourceKey} from '../../store/createActionBinder'
@@ -34,7 +43,10 @@ function subscribeToVersionBatches({
       resource,
     }).observable.pipe(
       filter((results) => results !== undefined),
-      map((results) => ({publishedIds, results})),
+      map((results) => ({publishedIds, results, error: undefined})),
+      // A failed chunk reports its error to its own subscribers and leaves the other chunks and
+      // later batches running.
+      catchError((error: unknown) => of({publishedIds, results: [], error})),
     )
   }
 
@@ -45,21 +57,27 @@ function subscribeToVersionBatches({
       debounceTime(BATCH_DEBOUNCE_TIME),
       switchMap((publishedIds) => merge(...chunk(publishedIds, BATCH_MAX_IDS).map(fetchChunk))),
     )
-    .subscribe(({publishedIds, results}) => {
+    .subscribe(({publishedIds, results, error}) => {
       state.set('updateVersions', (prev) => {
         const values = {...prev.values}
+        const errors = {...prev.errors}
         publishedIds.forEach((publishedId, index) => {
+          if (error !== undefined) {
+            errors[publishedId] = error
+            return
+          }
+          delete errors[publishedId]
           const next = toDocumentVersions(results[index] ?? [])
           if (!isDeepEqual(values[publishedId], next)) values[publishedId] = next
         })
-        return {values}
+        return {values, errors}
       })
     })
 }
 
 export const documentVersionsStore = defineStore<DocumentVersionsStoreState, BoundResourceKey>({
   name: 'DocumentVersions',
-  getInitialState: () => ({subscriptions: {}, values: {}}),
+  getInitialState: () => ({subscriptions: {}, values: {}, errors: {}}),
   initialize(context) {
     const subscription = subscribeToVersionBatches(context)
     return () => subscription.unsubscribe()

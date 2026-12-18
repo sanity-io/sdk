@@ -24,7 +24,11 @@ const _getDocumentVersionsState = bindActionByResource(
     selector: (
       {state}: SelectorContext<DocumentVersionsStoreState>,
       handle: DocumentHandle,
-    ): DocumentVersions | undefined => state.values[toPublishedId(handle.documentId)],
+    ): DocumentVersions | undefined => {
+      const publishedId = toPublishedId(handle.documentId)
+      if (publishedId in state.errors) throw state.errors[publishedId]
+      return state.values[publishedId]
+    },
     onSubscribe: ({state}, handle: DocumentHandle) => {
       const publishedId = toPublishedId(handle.documentId)
       const subscriptionId = randomId(16)
