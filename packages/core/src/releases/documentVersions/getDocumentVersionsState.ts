@@ -10,8 +10,11 @@ import {
 } from '../../store/createStateSourceAction'
 import {randomId} from '../../utils/ids'
 import {omitProperty} from '../../utils/object'
+import {setCleanupTimeout} from '../../utils/setCleanupTimeout'
 import {documentVersionsStore} from './documentVersionsStore'
 import {type DocumentVersions, type DocumentVersionsStoreState} from './types'
+
+const DOCUMENT_VERSIONS_CLEAR_DELAY = 1000
 
 const toPublishedId = (documentId: string): string => getPublishedId(DocumentId(documentId))
 
@@ -31,13 +34,17 @@ const _getDocumentVersionsState = bindActionByResource(
           [publishedId]: {...prev.subscriptions[publishedId], [subscriptionId]: true},
         },
       }))
+      // Removal waits so a component that suspends and then mounts keeps its ID in the batch.
+      // Otherwise the batch query changes twice and refetches every ID in it.
       return () => {
-        state.set('removeSubscription', (prev) => {
-          const remaining = omitProperty(prev.subscriptions[publishedId], subscriptionId)
-          const subscriptions = {...prev.subscriptions, [publishedId]: remaining}
-          if (!Object.keys(remaining).length) delete subscriptions[publishedId]
-          return {subscriptions}
-        })
+        setCleanupTimeout(() => {
+          state.set('removeSubscription', (prev) => {
+            const remaining = omitProperty(prev.subscriptions[publishedId], subscriptionId)
+            const subscriptions = {...prev.subscriptions, [publishedId]: remaining}
+            if (!Object.keys(remaining).length) delete subscriptions[publishedId]
+            return {subscriptions}
+          })
+        }, DOCUMENT_VERSIONS_CLEAR_DELAY)
       }
     },
   }),

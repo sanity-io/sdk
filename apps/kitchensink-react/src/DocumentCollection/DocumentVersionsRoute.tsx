@@ -1,4 +1,4 @@
-import {useDocumentVersions, useQuery} from '@sanity/sdk-react'
+import {type DocumentHandle, useDocuments, useDocumentVersions, useQuery} from '@sanity/sdk-react'
 import {type JSX, type ReactNode, Suspense} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
 
@@ -31,6 +31,29 @@ function QueryDump({
 function HookDump({documentId}: {documentId: string}) {
   const value = useDocumentVersions({documentId, documentType: 'book'})
   return <pre data-testid="hook-dump">{JSON.stringify(value, null, 2)}</pre>
+}
+
+function VersionRow({handle}: {handle: DocumentHandle}) {
+  const {published, draft, versions} = useDocumentVersions(handle)
+  return (
+    <li data-testid="version-row">
+      {handle.documentId}: {published ? 'published' : '-'} {draft ? 'draft' : '-'} {versions.length}{' '}
+      release versions
+    </li>
+  )
+}
+
+function VersionRows() {
+  const {data} = useDocuments({documentType: 'book', batchSize: 20})
+  return (
+    <ul>
+      {data.map((handle) => (
+        <Suspense key={handle.documentId} fallback={<li>loading…</li>}>
+          <VersionRow handle={handle} />
+        </Suspense>
+      ))}
+    </ul>
+  )
 }
 
 function VersionDumps() {
@@ -84,6 +107,9 @@ function VersionDumps() {
 export function DocumentVersionsRoute(): JSX.Element {
   return (
     <PageLayout title="Document versions">
+      <Dump label="rows">
+        <VersionRows />
+      </Dump>
       <Dump label="versionOf dumps">
         <VersionDumps />
       </Dump>
