@@ -1,0 +1,430 @@
+// Coordinates entry loading, credential-aware retries, and live updates in one resource store.
+
+import {
+  AsyncSubject,
+  catchError,
+  concatMap,
+  defer,
+  distinctUntilChanged,
+  EMPTY,
+  filter,
+  finalize,
+  first,
+  firstValueFrom,
+  fromEvent,
+  ignoreElements,
+  map,
+  merge,
+  mergeMap,
+  of,
+  pairwise,
+  scan,
+  startWith,
+  Subject,
+  switchMap,
+  takeUntil,
+  tap,
+  throttleTime,
+  throwIfEmpty,
+} from 'rxjs'
+
+import {getClientAuthState} from '../auth/authStore'
+import {getClientState} from '../client/clientStore'
+import {retryRead} from '../client/retry'
+import {
+  acquireDocumentChangeSource,
+  type DocumentChangeSource,
+} from '../document/documentChangeSource'
+import {bindActionByResource} from '../store/createActionBinder'
+import {type SanityInstance} from '../store/createSanityInstance'
+import {
+  createStateSourceAction,
+  type SelectorContext,
+  type StateSource,
+} from '../store/createStateSourceAction'
+import {type StoreState} from '../store/createStoreState'
+import {defineStore} from '../store/defineStore'
+import {AbortError} from '../utils/abortError'
+import {collectHistoryAuthorIds, resolveHistoryAuthors} from './historyAuthors'
+import {fetchDocumentsHistoryEvents} from './historyClient'
+import {fetchHistoryOpenEdits, mergeHistoryStreams} from './historyData'
+import {resolveDocumentHistoryRequest} from './historyOptions'
+import {
+  currentEntry,
+  getHistoryEntryKey,
+  type HistoryEntry,
+  type HistoryEntryContext,
+  type HistoryStoreContext,
+  type HistoryStoreState,
+  setEntryError,
+  subscribeHistoryEntry,
+  updateHistoryEntry,
+} from './historyStoreState'
+import {normalizeDocumentHistoryTimeline} from './normalizeHistoryEvents'
+import {type DocumentHistoryEvent, type DocumentHistoryOptions} from './types'
+
+type HistoryReader<T> = (
+  instance: SanityInstance,
+  options: DocumentHistoryOptions,
+) => StateSource<T>
+type HistoryOperation = (instance: SanityInstance, options: DocumentHistoryOptions) => Promise<void>
+type HistoryLoadMode = 'refresh' | 'more'
+interface Command {
+  kind: HistoryLoadMode
+  result: AsyncSubject<void>
+}
+interface HistorySession {
+  enqueue: (kind: HistoryLoadMode) => Promise<void>
+  dispose: () => void
+  initial?: Promise<void>
+}
+
+// Track request queues against the store's lifetime, outside data snapshots.
+const sessionsByStore = new WeakMap<StoreState<HistoryStoreState>, Map<string, HistorySession>>()
+
+/*
+ * Invokes the timeline normalizer to format raw events data
+ * and sets the entry in the store.
+ */
+function updateTimeline(context: HistoryEntryContext, patch: Partial<HistoryEntry>) {
+  const {state, entryKey} = context
+  updateHistoryEntry(state, entryKey, (previous) => {
+    const next = {...previous, ...patch}
+    const {request} = next
+    return {
+      ...next,
+      data: normalizeDocumentHistoryTimeline(next.raw, next.authors, {
+        documentId: request.documentId,
+        documentType: request.documentType,
+        resource: request.resource,
+        perspective: request.perspective,
+        ...(request.liveEdit !== undefined ? {liveEdit: request.liveEdit} : {}),
+        mode: request.mode,
+        publishedId: request.publishedId,
+        draftId: request.draftId,
+        ...(request.versionId ? {versionId: request.versionId} : {}),
+        openTransactions: next.open.transactions,
+      }),
+    }
+  })
+}
+
+/*
+ * Uses store context to fetch a page of history events, passing to
+ * merge helpers before saving to the store, while handling erroring and timeouts.
+ */
+function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
+  return defer(() => {
+    const before = currentEntry(context)
+    if (kind === 'more' && (!before.data || !before.nextCursor)) return of(undefined)
+    const {
+      request: {resource, targetDocumentIds: documentIds, limit},
+    } = before
+    let failure: unknown
+    // Reacquire the client on every retry so credential changes can recover the request.
+    return defer(() =>
+      getClientState(context.instance, {
+        apiVersion: '2025-05-06',
+        resource,
+      }).observable.pipe(
+        first(),
+        switchMap((client) =>
+          fetchDocumentsHistoryEvents(client, {
+            documentIds,
+            limit,
+            ...(kind === 'more' ? {nextCursor: before.nextCursor} : {}),
+          }).pipe(map((page) => ({client, page}))),
+        ),
+      ),
+    ).pipe(
+      retryRead(getClientAuthState(context.instance), (error) => {
+        failure = error
+        setEntryError(context, error)
+      }),
+      // retryRead completes on terminal errors. loadMore and refetch still need to reject.
+      throwIfEmpty(() => failure),
+      switchMap(({client, page}) => {
+        const raw = mergeHistoryStreams(page.eventsByDocument, currentEntry(context).raw)
+        const patch = {
+          raw,
+          nextCursor:
+            kind === 'more' || !before.data ? page.nextCursor : currentEntry(context).nextCursor,
+        }
+        if (kind === 'more') {
+          updateTimeline(context, {...patch, error: currentEntry(context).open.error})
+          return of(undefined)
+        }
+        // First-load lifecycle rows are visible before transactions or users settle.
+        if (!before.data) updateTimeline(context, {...patch, error: undefined})
+        return fetchHistoryOpenEdits(client, raw, currentEntry(context).request).pipe(
+          tap((open) => updateTimeline(context, {...patch, open, error: open.error})),
+          map(() => undefined),
+        )
+      }),
+    )
+  })
+}
+
+/*
+ * Populate each entry with authors as they're added to the store.
+ */
+function watchAuthors(context: HistoryEntryContext) {
+  return context.state.observable.pipe(
+    map((state) => state.entries[context.entryKey]),
+    filter((entry): entry is HistoryEntry => entry?.data !== undefined),
+    map((entry) =>
+      Array.from(
+        new Set([
+          ...collectHistoryAuthorIds(Object.values(entry.raw).flat()),
+          ...Object.values(entry.open.transactions)
+            .flat()
+            .map((tx) => tx.author)
+            .filter(Boolean),
+        ]),
+      ).sort(),
+    ),
+    distinctUntilChanged(
+      (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
+    ),
+    switchMap((ids) => resolveHistoryAuthors(context.instance, context.key.resource, ids)),
+    tap((authors) => updateTimeline(context, {authors})),
+  )
+}
+
+/*
+ * Update history entries as documents change.
+ */
+function watchChanges(context: HistoryEntryContext, source: DocumentChangeSource) {
+  return source.observe(currentEntry(context).request.targetDocumentIds).pipe(
+    retryRead(getClientAuthState(context.instance), (error) => setEntryError(context, error)),
+    // A connected signal after a retry may follow missed mutations.
+    scan(
+      (previous, event) => ({
+        connected: previous.connected || event.type === 'connected',
+        refresh: event.type !== 'connected' || previous.connected,
+      }),
+      {connected: false, refresh: false},
+    ),
+    filter((event) => event.refresh),
+    throttleTime(1000, undefined, {leading: false, trailing: true}),
+  )
+}
+
+function createSession(context: HistoryEntryContext, source: DocumentChangeSource): HistorySession {
+  const commands = new Subject<Command>()
+  const pending = new Set<AsyncSubject<void>>()
+  let loadMore: Promise<void> | undefined
+
+  const subscription = commands
+    .pipe(
+      concatMap(({kind, result}) =>
+        loadHistoryPage(context, kind).pipe(
+          tap(() => {
+            result.next(undefined)
+            result.complete()
+          }),
+          catchError((error: unknown) => {
+            setEntryError(context, error)
+            result.error(error)
+            return EMPTY
+          }),
+          finalize(() => pending.delete(result)),
+        ),
+      ),
+    )
+    .subscribe()
+
+  const enqueue = (kind: HistoryLoadMode): Promise<void> => {
+    if (kind === 'more' && loadMore) return loadMore
+    const result = new AsyncSubject<void>()
+    const promise = firstValueFrom(result)
+    pending.add(result)
+    commands.next({kind, result})
+    if (kind === 'more') {
+      loadMore = promise
+      const clear = () => {
+        loadMore = undefined
+      }
+      promise.then(clear, clear)
+    }
+    return promise
+  }
+  subscription.add(
+    merge(
+      watchAuthors(context),
+      watchChanges(context, source).pipe(
+        concatMap(() => defer(() => enqueue('refresh')).pipe(catchError(() => EMPTY))),
+      ),
+    ).subscribe(),
+  )
+  return {
+    enqueue,
+    dispose: () => {
+      const unfinished = Array.from(pending)
+      subscription.unsubscribe()
+      commands.complete()
+      for (const result of unfinished) {
+        result.error(new AbortError('History entry disposed.'))
+      }
+    },
+  }
+}
+
+const historyStore = defineStore<HistoryStoreState, HistoryStoreContext['key']>({
+  name: 'History',
+  getInitialState: () => ({entries: {}}),
+  initialize: (context) => {
+    const source = acquireDocumentChangeSource(context.instance, context.key.resource)
+    const sessions = new Map<string, HistorySession>()
+    sessionsByStore.set(context.state, sessions)
+    // Like projection subscriptions, diff the active keys so unrelated entries keep running.
+    const subscription = context.state.observable
+      .pipe(
+        map((state) => Object.keys(state.entries)),
+        distinctUntilChanged(
+          (a, b) => a.length === b.length && a.every((key, index) => key === b[index]),
+        ),
+        startWith([] as string[]),
+        pairwise(),
+        mergeMap(([previous, next]) => next.filter((key) => !previous.includes(key))),
+        mergeMap((key) =>
+          defer(() => {
+            const session = createSession({...context, entryKey: key}, source)
+            sessions.set(key, session)
+            session.initial = session.enqueue('refresh')
+            // Initial errors are surfaced by the timeline reader, not an unhandled promise.
+            void session.initial.catch(() => {})
+            return context.state.observable.pipe(
+              filter((state) => !state.entries[key]),
+              first(),
+              ignoreElements(),
+              finalize(() => {
+                sessions.delete(key)
+                session.dispose()
+              }),
+            )
+          }),
+        ),
+      )
+      .subscribe()
+    return () => {
+      subscription.unsubscribe()
+      source.release()
+      sessionsByStore.delete(context.state)
+    }
+  },
+})
+
+/* @__NO_SIDE_EFFECTS__ */
+function createHistoryReader<T>(select: (entry: HistoryEntry | undefined) => T): HistoryReader<T> {
+  const action = createStateSourceAction({
+    selector: (
+      {state, instance}: SelectorContext<HistoryStoreState>,
+      options: DocumentHistoryOptions,
+    ) =>
+      select(state.entries[getHistoryEntryKey(resolveDocumentHistoryRequest(instance, options))]),
+    onSubscribe: subscribeHistoryEntry,
+  })
+  return bindActionByResource(historyStore, (context, options: DocumentHistoryOptions) =>
+    action(context, {...options, resource: context.key.resource}),
+  )
+}
+
+/**
+ * Observes one document's timeline, newest first. Undefined until lifecycle history loads.
+ * Author profiles fill in afterwards (as new data for subscribers).
+ * Initial failures will throw. Later failures will retain the timeline.
+ *
+ * @internal
+ */
+export const getDocumentHistoryState = createHistoryReader((entry) => {
+  if (!entry?.data && entry?.error !== undefined) throw entry.error
+  return entry?.data
+})
+
+/**
+ * Whether the History API supplied a cursor for another page.
+ *
+ * @internal
+ */
+export const getDocumentHistoryHasMoreState = createHistoryReader((entry) =>
+  Boolean(entry?.nextCursor),
+)
+
+/**
+ * Non-fatal transaction, pagination, refetch, or listener failure after history loads.
+ *
+ * @internal
+ */
+export const getDocumentHistoryErrorState = createHistoryReader((entry) =>
+  entry?.data ? entry.error : undefined,
+)
+
+function abortStream(signal?: AbortSignal) {
+  return signal
+    ? defer(() => {
+        if (signal.aborted) throw new AbortError()
+        return fromEvent(signal, 'abort').pipe(
+          tap(() => {
+            throw new AbortError()
+          }),
+        )
+      })
+    : EMPTY
+}
+
+/**
+ * Waits for lifecycle history, holding a temporary subscription to its entry.
+ *
+ * @internal
+ */
+export function resolveDocumentHistory(
+  instance: SanityInstance,
+  options: DocumentHistoryOptions & {signal?: AbortSignal},
+): Promise<DocumentHistoryEvent[]> {
+  return firstValueFrom(
+    getDocumentHistoryState(instance, options).observable.pipe(
+      filter((data): data is DocumentHistoryEvent[] => data !== undefined),
+      takeUntil(abortStream(options.signal)),
+    ),
+  )
+}
+
+function enqueueHistoryLoad(
+  context: HistoryStoreContext,
+  options: DocumentHistoryOptions,
+  kind: HistoryLoadMode,
+): Promise<void> {
+  const scopedOptions = {...options, resource: context.key.resource}
+  const entryKey = getHistoryEntryKey(
+    resolveDocumentHistoryRequest(context.instance, scopedOptions),
+  )
+  const existed = Boolean(context.state.get().entries[entryKey])
+  if (kind === 'more' && !existed) return Promise.resolve()
+  const release = subscribeHistoryEntry(context, scopedOptions)
+  const session = sessionsByStore.get(context.state)!.get(entryKey)!
+  const promise = existed ? session.enqueue(kind) : session.initial!
+  promise.then(release, release)
+  return promise
+}
+
+/**
+ * @remarks
+ * Loads the next API cursor once, retaining the current timeline on failure.
+ *
+ * @internal
+ */
+export const loadMoreDocumentHistory: HistoryOperation = bindActionByResource(
+  historyStore,
+  (context, options) => enqueueHistoryLoad(context, options, 'more'),
+)
+
+/**
+ * Reloads and merges the newest page, retaining older pages and their cursor.
+ *
+ * @internal
+ */
+export const refetchDocumentHistory: HistoryOperation = bindActionByResource(
+  historyStore,
+  (context, options) => enqueueHistoryLoad(context, options, 'refresh'),
+)
