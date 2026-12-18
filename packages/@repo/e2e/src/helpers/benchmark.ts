@@ -5,21 +5,50 @@ import {test} from '@playwright/test'
 
 /** Options for collecting benchmark samples. */
 export interface BenchmarkOptions {
-  /** Number of sequential measurements to collect. Defaults to five. */
+  /** How many times to run the measurement callback, one run at a time. Defaults to five. */
   samples?: number
 }
 
 /**
- * Runs measurements sequentially and appends the benchmark name and median in milliseconds
- * to `benchmarks.txt` in the Playwright project's output directory.
- * Must be called inside a Playwright test.
- * The callback receives an index starting at 0 so each iteration can use fresh values,
- * and returns a duration in milliseconds.
+ * Repeats a measurement five times by default and reports the median duration.
+ * Each sample is the duration returned by one call to `measure`. For example, loading
+ * a page of five projections once produces one sample; repeating that action five
+ * times produces five samples.
  *
- * Keep per-sample actions and correctness assertions inside the function passed to `benchmark`.
+ * This function does not start a timer itself. The callback performs the action and
+ * returns its measured duration in milliseconds, usually from `measureBrowserTiming`.
+ * Calls run one at a time, with indices 0 through 4 by default. Use the index to give
+ * each run fresh input, so content left over from the previous run cannot satisfy it.
  *
- * Defaults to five samples, configurable with the third argument's `samples` option.
- * Returns samples in execution order and their median.
+ * Keep setup, actions, and correctness assertions needed for each run inside the
+ * callback. Only the duration it returns counts toward the result.
+ *
+ * Returns all sample durations in execution order and their median (the middle value
+ * after sorting, or the average of the two middle values for an even sample count).
+ * Appends the benchmark name and median to `benchmarks.txt` in the Playwright project's
+ * output directory. Must be called inside a Playwright test.
+ *
+ * @example
+ * Inside a Playwright test, with `app` from `getPageContext(page)`, measure a screen
+ * that echoes an input's value into a status bar:
+ * ```ts
+ * const result = await benchmark(
+ *   'input-to-status-bar',
+ *   async (index) => {
+ *     const expectedText = `Text sample ${index}`
+ *     return measureBrowserTiming({
+ *       scope: app.locator('html'),
+ *       target: '[data-testid="status-bar"]',
+ *       expectedText,
+ *       // The timer is armed before filling the input.
+ *       action: () => app.getByTestId('status-input').fill(expectedText),
+ *     })
+ *   },
+ *   {samples: 5}, // Repeat the fill-and-wait measurement five times.
+ * )
+ * // result.samples contains five durations in milliseconds.
+ * // result.median summarizes those five durations.
+ * ```
  * @internal
  */
 export async function benchmark(

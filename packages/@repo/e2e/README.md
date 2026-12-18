@@ -76,11 +76,11 @@ You can run your tests in your editor with the help of some useful editor plugin
 
 ## Browser performance tests
 
-Run `pnpm test:perf` from the repository root. This is a separate suite in `apps/kitchensink-react/perf`, using the existing E2E authentication, dataset, document cleanup, and Dashboard Chromium setup. It needs the same environment variables as the E2E tests.
+Run `pnpm test:perf` from the repository root. This is a separate suite in `apps/performance-react/perf`, using the existing E2E authentication, dataset, document cleanup, and Dashboard Chromium setup. It needs the same environment variables as the E2E tests.
 
-Locally it starts (or reuses) the kitchensink dev server; in CI it expects the server to be started beforehand, just like the E2E suite.
+Locally it starts the dedicated performance app; in CI it expects the server to be started beforehand, just like the E2E suite.
 
-For comparable measurements, serve a production build configured with `SANITY_APP_E2E_MODE=true` and the same E2E resources; development-server timings are useful for debugging, but should not be compared with production timings.
+For comparable measurements, serve a production build of the performance app with the same E2E resources; development-server timings are useful for debugging, but should not be compared with production timings.
 
 Results are currently informational; there aren't performance thresholds yet. The regular E2E command does not discover these tests.
 
@@ -103,7 +103,7 @@ await benchmarkWithBrowserTiming('external-edit-to-projection', (index) => {
 ```
 
 The helper runs five samples sequentially and writes one line per benchmark to
-`apps/kitchensink-react/perf/test-results/benchmarks.txt`, for example:
+`apps/performance-react/perf/test-results/benchmarks.txt`, for example:
 
 ```text
 external-edit-to-projection: 123.4 ms
@@ -127,3 +127,63 @@ Run `pnpm --filter @repo/e2e test:browser` to verify the timer in Chromium again
 These tests run in CI with a built application (rather than dev server). It also has more workers and retries. If you'd like to replicate that, you should add the following variables to your .env.local file:
 
 - `CI`: true
+
+### Startup, projection loading, and cached pagination baselines
+
+The performance suite also covers:
+
+| Benchmark prefix           | Start → completion                                                                                                |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `projection-first-page`    | Mount SDK and projection screen → all five expected author names and referenced book titles rendered              |
+| `projection-next-page`     | Next click → all five expected values on the second page rendered                                                 |
+| `projection-cached-return` | Previous click → all five original values rendered in the same SDK instance                                       |
+| `dataset-startup`          | Mount SDK → authenticated dataset, resource, and client hooks ready                                               |
+| `common-hooks-startup`     | Mount SDK → dataset hooks, `useQuery`, `useDocumentProjection`, and `useDocument` all render expected values      |
+| `editor-startup`           | Mount SDK and minimal editor → initial document content rendered, followed by an editable-field correctness check |
+
+Each cold sample navigates to a fresh app frame before timing. The SDK provider is
+mounted by a measured button click after modules have loaded. These are SDK mount
+timings, excluding Dashboard navigation and JavaScript download/parse time. The
+pagination measurements follow first-page loading within that sample; returning
+to page one retains the SDK instance and its caches. Seeded data uses a unique
+search prefix and deterministic ordering, so a partially loaded page or unrelated
+documents cannot complete a measurement.
+
+The dedicated `apps/performance-react` app contains minimal projection, editor, and
+hook screens. It does not import kitchensink screens or UI components.
+App-specific Playwright fixtures and diagnostics live in
+`apps/performance-react/perf/fixtures.ts`. Performance specs import the extended
+`test` and response-delay helpers locally. General benchmark and browser-timing
+helpers remain in `@repo/e2e` alongside authentication and document fixtures.
+The harness also supplies the minimal hook screen. Playwright injects
+`window.__SDK_PERFORMANCE__` before the performance app starts. Inference is disabled for projection, hook, and editor
+baselines to isolate them from organization discovery.
+
+Projection loading runs with both zero and 300 ms of added status-response latency.
+Dataset startup compares inference off, inference on, inference with 300 ms added
+to both discovery responses, and the same delayed discovery with explicit canvas
+and media-library resources. The delayed cases use real response bodies. Both
+zero-delay and delayed variants use request interception (which disables the
+browser HTTP cache). Delays are outside the SDK and do not change its batching,
+permissions, or listener behavior. Pending intercepted responses drain outside the
+measurement before changing pages or starting another sample. The tests record
+current behavior without requiring today's waterfalls to remain in place.
+
+Startup samples attach `startup-network-N` JSON diagnostics to the Playwright test
+results. Entries contain operation tags and request/response/completion offsets
+from measurement setup, using the runner's clock. They omit URLs, document bodies,
+and credentials. These diagnostics help inspect list/projection sequencing and the
+editor's ACL, listener connection, and snapshot requests. Listener response timing
+indicates headers arriving, not receipt of the SSE welcome event; the editor's
+content-ready measurement includes the wait for that event. Use the browser-clock
+medians in `benchmarks.txt` for performance comparisons.
+
+For example, run only the new baselines with:
+
+```sh
+pnpm --filter @sanity/performance-react test:perf projection-loading startup
+```
+
+Keep a copy of `benchmarks.txt` from the base revision and compare it with the same
+suite, build mode, backend, and machine after an optimization. Results remain
+informational until repeat runs establish useful budgets.

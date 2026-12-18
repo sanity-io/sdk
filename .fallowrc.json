@@ -11,7 +11,8 @@
     "bundle-stats.config.ts",
     "**/*.test-d.ts",
     "**/oxlint.config.mts",
-    ".changeset/changelog.mjs"
+    ".changeset/changelog.mjs",
+    "apps/performance-react/src/App.tsx"
   ],
   "ignoreDependencies": [
     "@google-cloud/storage",

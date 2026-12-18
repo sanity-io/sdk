@@ -1,12 +1,14 @@
 import {randomUUID} from 'node:crypto'
 
-import {benchmarkWithBrowserTiming, expect, test} from '@repo/e2e'
+import {benchmarkWithBrowserTiming, expect} from '@repo/e2e'
+
+import {test} from './fixtures'
 
 test('external edit to rendered projection', async ({
-  page,
   getClient,
   createDocuments,
-  getPageContext,
+  openPerformance,
+  mountPerformance,
 }) => {
   const {
     documentIds: [bookId],
@@ -20,9 +22,8 @@ test('external edit to rendered projection', async ({
     {asDraft: false},
   )
 
-  await page.goto('./document-projection')
-  const app = await getPageContext(page)
-  await app.getByTestId('list-search-input').fill(name)
+  const app = await openPerformance({screen: 'projection', search: name})
+  await mountPerformance(app, `[data-testid="projection-favorite-books-${authorId}"]`, 'Perf Book')
   const projection = app.getByTestId(`projection-name-${authorId}`)
   await expect(projection).toHaveText(name)
 
