@@ -1,24 +1,90 @@
+import {type LiveConnectionState} from '../client/liveEvents'
+import {type FailedReadAttempt} from '../client/retry'
 import {omitProperty} from '../utils/object'
 
 interface QueryState {
+  /** The latest failed attempt, cleared once a fetch succeeds. Read only by `getQueryStatus`. */
+  failedAttempt?: FailedReadAttempt
   syncTags?: string[]
   result?: unknown
   error?: unknown
   lastLiveEventId?: string
+  /** Bumped by `retryQuery` to restart the query's fetch. */
+  retryNonce?: number
+  /** Set by `retryQuery` until the restarted fetch succeeds or fails. Read only by `getQueryStatus`. */
+  retryPending?: boolean
   subscribers: string[]
 }
 
 export interface QueryStoreState {
   queries: {[key: string]: QueryState | undefined}
   error?: unknown
+  /** The live connection's state, `undefined` until it is first opened. */
+  live?: LiveConnectionState
 }
+
+/** Prefix of the subscriber IDs that `getQueryStatus` adds. */
+export const STATUS_SUBSCRIBER_PREFIX = 'status:'
+
+/**
+ * Sets `lastLiveEventId` on every query watched through `getQueryStatus`, which refetches them.
+ * Queries read only through `getQueryState` keep their result.
+ */
+export const setLastLiveEventIdOnStatusQueries =
+  (lastLiveEventId: string) =>
+  (prev: QueryStoreState): QueryStoreState => {
+    const watched = Object.entries(prev.queries).filter(([, query]) =>
+      query?.subscribers.some((id) => id.startsWith(STATUS_SUBSCRIBER_PREFIX)),
+    )
+    if (!watched.length) return prev
+    return watched.reduce((next, [key]) => setLastLiveEventId(key, lastLiveEventId)(next), prev)
+  }
+
+export const setLiveConnectionState =
+  (live: LiveConnectionState) =>
+  (prev: QueryStoreState): QueryStoreState =>
+    prev.live === live ? prev : {...prev, live}
 
 export const setQueryError =
   (key: string, error: unknown) =>
   (prev: QueryStoreState): QueryStoreState => {
     const prevQuery = prev.queries[key]
-    if (!prevQuery) return prev
+    if (!prevQuery || prevQuery.error === error) return prev
+    // The failed attempt stays: an error is also cleared while a hidden failure is retried
     return {...prev, queries: {...prev.queries, [key]: {...prevQuery, error}}}
+  }
+
+export const setFailedAttempt =
+  (key: string, failedAttempt: FailedReadAttempt | undefined) =>
+  (prev: QueryStoreState): QueryStoreState => {
+    const prevQuery = prev.queries[key]
+    if (!prevQuery || prevQuery.failedAttempt === failedAttempt) return prev
+    return {
+      ...prev,
+      queries: {...prev.queries, [key]: {...prevQuery, failedAttempt, retryPending: undefined}},
+    }
+  }
+
+export const bumpRetryNonce =
+  (key: string) =>
+  (prev: QueryStoreState): QueryStoreState => {
+    const prevQuery = prev.queries[key]
+    if (!prevQuery) return prev
+    const retryNonce = (prevQuery.retryNonce ?? 0) + 1
+    return {
+      ...prev,
+      queries: {
+        ...prev.queries,
+        // The restarted fetch starts with no failure shown, so the shown error goes too
+        [key]: {
+          ...prevQuery,
+          retryNonce,
+          retryPending: true,
+          error: undefined,
+          failedAttempt: undefined,
+        },
+      },
+    }
   }
 
 export const setQueryData =
@@ -28,7 +94,18 @@ export const setQueryData =
     if (!prevQuery) return prev
     return {
       ...prev,
-      queries: {...prev.queries, [key]: {...prevQuery, result: result ?? null, syncTags}},
+      queries: {
+        ...prev.queries,
+        [key]: {
+          ...prevQuery,
+          result: result ?? null,
+          syncTags,
+          // A result ends the failure, so it clears all of it in one update
+          error: undefined,
+          failedAttempt: undefined,
+          retryPending: undefined,
+        },
+      },
     }
   }
 

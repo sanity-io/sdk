@@ -112,6 +112,7 @@ export {
 export {useProject} from '../hooks/projects/useProject'
 export {useProjects} from '../hooks/projects/useProjects'
 export {useQuery} from '../hooks/query/useQuery'
+export {useQueryStatus, type UseQueryStatusResult} from '../hooks/query/useQueryStatus'
 export {useActiveReleases} from '../hooks/releases/useActiveReleases'
 export {useAllReleases, type UseAllReleasesOptions} from '../hooks/releases/useAllReleases'
 export {useApplyReleaseActions} from '../hooks/releases/useApplyReleaseActions'

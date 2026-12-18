@@ -2,6 +2,7 @@ import {
   ConnectionFailedError,
   CorsOriginError,
   DisconnectError,
+  type LiveEvent,
   type LiveEventMessage,
 } from '@sanity/client'
 import {
@@ -13,6 +14,7 @@ import {
   type Observable,
   of,
   switchMap,
+  tap,
   timer,
 } from 'rxjs'
 
@@ -54,6 +56,37 @@ export interface ObserveLiveEventsOptions {
    * surface it as store state instead of a stream error.
    */
   onCorsError: (error: unknown) => void
+  /**
+   * Called when the connection's state changes: `connected` on the server's welcome,
+   * `reconnecting` while `@sanity/client` or this function reconnects, and `unavailable` once
+   * live updates stop until the credential changes or for good.
+   */
+  onConnectionState?: (state: LiveConnectionState) => void
+  /**
+   * Called with the event ID when the server can't resume the connection from the last event it
+   * sent, so messages may have been missed.
+   */
+  onRestart?: (id: string) => void
+}
+
+/**
+ * The state of the Live Content API connection that keeps queries up to date.
+ *
+ * - `connecting`: not connected yet
+ * - `connected`: the server accepted the connection
+ * - `reconnecting`: the connection dropped and is being opened again
+ * - `unavailable`: live updates stopped, after a CORS error, a 4xx, or the server telling the
+ *   client to stop. Results are still served, but only refetched on their own.
+ *
+ * @beta
+ */
+export type LiveConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'unavailable'
+
+const CONNECTION_STATES: Partial<Record<LiveEvent['type'], LiveConnectionState>> = {
+  welcome: 'connected',
+  restart: 'connected',
+  reconnect: 'reconnecting',
+  goaway: 'unavailable',
 }
 
 /**
@@ -69,7 +102,7 @@ export interface ObserveLiveEventsOptions {
  */
 export function observeLiveEvents(
   instance: SanityInstance,
-  {resource, onCorsError}: ObserveLiveEventsOptions,
+  {resource, onCorsError, onConnectionState, onRestart}: ObserveLiveEventsOptions,
 ): Observable<LiveEventMessage> {
   // Drafts need a token. Other clients are rebuilt when their token changes,
   // but an OAuth app's client follows its token through `auth`, so reconnect it
@@ -87,44 +120,64 @@ export function observeLiveEvents(
   )
 
   return connection$.pipe(
-    switchMap(([client, includeDrafts]) =>
-      retryWithCredential(
+    switchMap(([client, includeDrafts]) => {
+      // Each new connection starts unconfirmed, whatever the previous one reported
+      onConnectionState?.('connecting')
+      return retryWithCredential(
         defer(() => client.live.events({includeDrafts, tag: 'live-events'})),
         getClientAuthState(instance),
         (error, _, credentialChanged) => {
-          if (error instanceof CorsOriginError) {
-            // Swallow CORS errors without bubbling up so that they can be
-            // handled by the consumer (e.g. shown via the Cors Error component)
-            onCorsError(error)
-            return EMPTY
-          }
-          if (error instanceof DisconnectError) {
-            // The server explicitly told this client to stop reconnecting —
-            // end live updates without erroring (consumers keep serving data,
-            // they just stop receiving live invalidation)
-            return EMPTY
-          }
-          if (
-            error instanceof ConnectionFailedError &&
-            typeof error.status === 'number' &&
-            error.status >= 400 &&
-            error.status < 500
-          ) {
-            // The server rejected the connection with a 4xx (e.g. a 401 from
-            // an expired token) — it will keep rejecting the same credential,
-            // so retrying on a timer would reconnect once per second forever.
-            // Reconnect once the credential changes instead. A
-            // ConnectionFailedError without a status stays retryable: it may
-            // be a transient network failure.
-            return credentialChanged
-          }
-          // Server-initiated live errors (e.g. ChannelError, MessageError) are
-          // retried, not surfaced. Dropped connections are already reconnected
-          // inside @sanity/client.
-          return timer(LIVE_EVENTS_RETRY_DELAY)
+          const delay = retryDelay(error, credentialChanged, onCorsError)
+          onConnectionState?.(
+            delay === EMPTY || delay === credentialChanged ? 'unavailable' : 'reconnecting',
+          )
+          return delay
         },
-      ),
-    ),
+      )
+    }),
+    tap((event) => {
+      // Before the state, so a consumer can tell a restart on the first connection from a later one
+      if (event.type === 'restart') onRestart?.(event.id)
+      const state = CONNECTION_STATES[event.type]
+      if (state) onConnectionState?.(state)
+    }),
     filter((e): e is LiveEventMessage => e.type === 'message'),
   )
+}
+
+function retryDelay(
+  error: unknown,
+  credentialChanged: Observable<unknown>,
+  onCorsError: (error: unknown) => void,
+): Observable<unknown> {
+  if (error instanceof CorsOriginError) {
+    // Swallow CORS errors without bubbling up so that they can be
+    // handled by the consumer (e.g. shown via the Cors Error component)
+    onCorsError(error)
+    return EMPTY
+  }
+  if (error instanceof DisconnectError) {
+    // The server explicitly told this client to stop reconnecting —
+    // end live updates without erroring (consumers keep serving data,
+    // they just stop receiving live invalidation)
+    return EMPTY
+  }
+  if (
+    error instanceof ConnectionFailedError &&
+    typeof error.status === 'number' &&
+    error.status >= 400 &&
+    error.status < 500
+  ) {
+    // The server rejected the connection with a 4xx (e.g. a 401 from
+    // an expired token) — it will keep rejecting the same credential,
+    // so retrying on a timer would reconnect once per second forever.
+    // Reconnect once the credential changes instead. A
+    // ConnectionFailedError without a status stays retryable: it may
+    // be a transient network failure.
+    return credentialChanged
+  }
+  // Server-initiated live errors (e.g. ChannelError, MessageError) are
+  // retried, not surfaced. Dropped connections are already reconnected
+  // inside @sanity/client.
+  return timer(LIVE_EVENTS_RETRY_DELAY)
 }
