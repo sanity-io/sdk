@@ -1,6 +1,9 @@
+import {type FailedReadAttempt} from '../client/retry'
 import {omitProperty} from '../utils/object'
 
 interface QueryState {
+  /** The latest failed attempt, cleared once a fetch succeeds. Read only by `getQueryStatus`. */
+  failedAttempt?: FailedReadAttempt
   syncTags?: string[]
   result?: unknown
   error?: unknown
@@ -18,7 +21,17 @@ export const setQueryError =
   (prev: QueryStoreState): QueryStoreState => {
     const prevQuery = prev.queries[key]
     if (!prevQuery) return prev
-    return {...prev, queries: {...prev.queries, [key]: {...prevQuery, error}}}
+    // A cleared error ends the failure, so the failed attempt goes in the same update
+    const failedAttempt = error === undefined ? undefined : prevQuery.failedAttempt
+    return {...prev, queries: {...prev.queries, [key]: {...prevQuery, error, failedAttempt}}}
+  }
+
+export const setFailedAttempt =
+  (key: string, failedAttempt: FailedReadAttempt | undefined) =>
+  (prev: QueryStoreState): QueryStoreState => {
+    const prevQuery = prev.queries[key]
+    if (!prevQuery || prevQuery.failedAttempt === failedAttempt) return prev
+    return {...prev, queries: {...prev.queries, [key]: {...prevQuery, failedAttempt}}}
   }
 
 export const setQueryData =
@@ -28,7 +41,16 @@ export const setQueryData =
     if (!prevQuery) return prev
     return {
       ...prev,
-      queries: {...prev.queries, [key]: {...prevQuery, result: result ?? null, syncTags}},
+      queries: {
+        ...prev.queries,
+        [key]: {
+          ...prevQuery,
+          result: result ?? null,
+          syncTags,
+          // A shown error is cleared right after this, together with its failed attempt
+          failedAttempt: prevQuery.error === undefined ? undefined : prevQuery.failedAttempt,
+        },
+      },
     }
   }
 

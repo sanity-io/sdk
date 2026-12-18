@@ -109,6 +109,21 @@ export function classifyFailure(
 type CredentialSource = Pick<StateSource<unknown>, 'getCurrent' | 'observable'>
 
 /**
+ * A failed attempt of a read that {@link retryRead} handled, reported whether or not the failure
+ * reaches `setError`.
+ *
+ * @internal
+ */
+export interface FailedReadAttempt {
+  error: unknown
+  failure: ReturnType<typeof classifyFailure>
+  /** How many attempts in a row have failed, counting this one. */
+  retryCount: number
+  /** When the next attempt is sent, or `undefined` when it waits for an event or never comes. */
+  retryAt: number | undefined
+}
+
+/**
  * Retries `source` after `delay` emits. `delay` also gets an observable that
  * emits once `credential` differs from the one the failed attempt went out
  * with, including a change made while the attempt was in flight.
@@ -215,6 +230,7 @@ export function retryRead<T>(
     maxDelay: OUT_OF_SYNC_RETRY_MAX_DELAY,
     count: OUT_OF_SYNC_RETRY_COUNT,
   },
+  onAttempt?: (attempt: FailedReadAttempt) => void,
 ): MonoTypeOperatorFunction<T> {
   return (source) =>
     defer(() => {
@@ -235,11 +251,23 @@ export function retryRead<T>(
         const credentialChanged = changed.pipe(tap(clearError))
 
         if (failure === 'terminal') {
+          onAttempt?.({error, failure, retryCount, retryAt: undefined})
           setError(error)
           return EMPTY
         }
 
         const visible = failure !== 'transient' || retryCount > count ? failure : undefined
+        const waitsForEvent =
+          failure === 'blocked' ||
+          failure === 'session' ||
+          (failure === 'access' && retryCount > OUT_OF_SYNC_RETRY_COUNT)
+        const wait = Math.min(baseDelay * 2 ** (retryCount - 1), maxDelay)
+        onAttempt?.({
+          error,
+          failure,
+          retryCount,
+          retryAt: waitsForEvent ? undefined : Date.now() + wait,
+        })
 
         if (visible !== shown) {
           shown = visible
@@ -247,15 +275,9 @@ export function retryRead<T>(
         }
 
         if (failure === 'blocked') return race(credentialChanged, browserComesBack())
+        if (waitsForEvent) return credentialChanged
 
-        if (
-          failure === 'session' ||
-          (failure === 'access' && retryCount > OUT_OF_SYNC_RETRY_COUNT)
-        ) {
-          return credentialChanged
-        }
-
-        return race(timer(Math.min(baseDelay * 2 ** (retryCount - 1), maxDelay)), credentialChanged)
+        return race(timer(wait), credentialChanged)
       })
     })
 }

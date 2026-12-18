@@ -50,6 +50,7 @@ import {
   addSubscriber,
   type QueryStoreState,
   removeSubscriber,
+  setFailedAttempt,
   setLastLiveEventId,
   setQueryData,
   setQueryError,
@@ -214,11 +215,15 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
               // complete the group's subscription, and since `groupBy` above never
               // removes its group subjects, re-adding the key would emit into a
               // subject with no subscribers — the key could never be fetched again.
-              retryRead(getClientAuthState(instance), (error) =>
-                state.set(
-                  'setQueryError',
-                  setQueryError(group$.key, withProjectAccessMessage(instance, error)),
-                ),
+              retryRead(
+                getClientAuthState(instance),
+                (error) =>
+                  state.set(
+                    'setQueryError',
+                    setQueryError(group$.key, withProjectAccessMessage(instance, error)),
+                  ),
+                undefined,
+                (attempt) => state.set('setFailedAttempt', setFailedAttempt(group$.key, attempt)),
               ),
             )
           }),
@@ -322,22 +327,93 @@ const _getQueryState = bindActionByResource(
       if (queryState?.error) throw queryState.error
       return queryState?.result
     },
-    onSubscribe: ({state, instance}, options: QueryOptions) => {
-      const subscriptionId = randomId(16)
-      const key = getQueryKey(instance, options)
-
-      state.set('addSubscriber', addSubscriber(key, subscriptionId))
-
-      return () => {
-        // this runs on unsubscribe
-        setCleanupTimeout(
-          () => state.set('removeSubscriber', removeSubscriber(key, subscriptionId)),
-          QUERY_STATE_CLEAR_DELAY,
-        )
-      }
-    },
+    onSubscribe: subscribeToQuery,
   }),
 )
+
+function subscribeToQuery(
+  {state, instance}: StoreContext<QueryStoreState>,
+  options: QueryOptions,
+): () => void {
+  const subscriptionId = randomId(16)
+  const key = getQueryKey(instance, options)
+
+  state.set('addSubscriber', addSubscriber(key, subscriptionId))
+
+  return () => {
+    // this runs on unsubscribe
+    setCleanupTimeout(
+      () => state.set('removeSubscriber', removeSubscriber(key, subscriptionId)),
+      QUERY_STATE_CLEAR_DELAY,
+    )
+  }
+}
+
+/**
+ * The fetch and live connection status of a query, from {@link getQueryStatus}.
+ *
+ * @beta
+ */
+export interface QueryStatus<TData = unknown> {
+  /** The latest result, kept while later fetches fail. `undefined` until the first fetch succeeds. */
+  data: TData | undefined
+  /** The latest failed fetch, reported from its first failure on. Cleared once a fetch succeeds. */
+  error: unknown
+  /**
+   * How the latest failure is retried: `transient` after a backoff, `session` and `access` once
+   * the token changes, `blocked` once the browser is back online, `terminal` not at all.
+   */
+  failure: 'transient' | 'session' | 'blocked' | 'access' | 'terminal' | undefined
+  /** How many fetches in a row have failed. `0` after a success. */
+  retryCount: number
+  /** Whether {@link getQueryState} throws for this query now. */
+  throwing: boolean
+  /** Whether another fetch will be sent without a call to `retryQuery`. */
+  retrying: boolean
+  /** When the next retry is sent, in milliseconds since the epoch, if it waits on a timer. */
+  nextRetryAt: number | undefined
+}
+
+/**
+ * Returns a state source for a query's result and fetch status. Subscribing fetches the query and
+ * keeps it live, the same as {@link getQueryState}, but the source never throws: a failed fetch is
+ * reported in the status, next to the last result.
+ *
+ * @beta
+ */
+export function getQueryStatus<TData = unknown>(
+  instance: SanityInstance,
+  queryOptions: QueryOptions,
+): StateSource<QueryStatus<TData>> {
+  return _getQueryStatus(instance, queryOptions) as StateSource<QueryStatus<TData>>
+}
+
+const _getQueryStatus = bindActionByResource(
+  queryStore,
+  createStateSourceAction({
+    selector: ({state, instance}: SelectorContext<QueryStoreState>, options: QueryOptions) => {
+      const queryState = state.queries[getQueryKey(instance, options)]
+      const attempt = queryState?.failedAttempt
+      // What `getQueryState` throws, which can be a store-wide error with no failed attempt
+      const thrown = state.error ?? queryState?.error
+      return {
+        data: queryState?.result,
+        error: attempt?.error ?? thrown,
+        throwing: thrown !== undefined,
+        failure: attempt?.failure,
+        retryCount: attempt?.retryCount ?? 0,
+        retrying: attempt !== undefined && attempt.failure !== 'terminal',
+        nextRetryAt: attempt?.retryAt,
+      } satisfies QueryStatus
+    },
+    onSubscribe: subscribeToQuery,
+    isEqual: shallowEqual,
+  }),
+)
+
+function shallowEqual(a: QueryStatus, b: QueryStatus): boolean {
+  return (Object.keys(a) as (keyof QueryStatus)[]).every((k) => Object.is(a[k], b[k]))
+}
 
 /**
  * Resolves the result of a query without registering a lasting subscriber.
