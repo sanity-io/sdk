@@ -58,6 +58,8 @@ const _getDocumentVersionsState = bindActionByResource(
             }
             // The document leaves the batch. Its error goes too, so the next subscriber, such as
             // a component an error boundary remounts, fetches again instead of rethrowing it.
+            // A subscriber within this delay still gets the error, as with getQueryState, whose
+            // failed query keeps its error for the same delay.
             return {
               subscriptions: omitProperty(prev.subscriptions, publishedId),
               errors: omitProperty(prev.errors, publishedId),

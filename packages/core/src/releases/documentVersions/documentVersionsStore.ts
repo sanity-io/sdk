@@ -1,7 +1,14 @@
-import {debounceTime, distinctUntilChanged, filter, map, merge, race, switchMap} from 'rxjs'
+import {
+  catchError,
+  debounceTime,
+  distinctUntilChanged,
+  EMPTY,
+  filter,
+  map,
+  merge,
+  switchMap,
+} from 'rxjs'
 
-import {getClientAuthState} from '../../auth/authStore'
-import {browserComesBack, retryWithCredential} from '../../client/retry'
 import {getQueryState} from '../../query/queryStore'
 import {type BoundResourceKey} from '../../store/createActionBinder'
 import {defineStore, type StoreContext} from '../../store/defineStore'
@@ -32,22 +39,23 @@ function subscribeToVersionBatches({
       query,
       params,
       perspective: 'raw',
-      tag: 'document-versions',
+      tag: 'document.versions',
       resource,
     }).observable.pipe(
       filter((results) => results !== undefined),
       map((results) => ({publishedIds, results})),
     )
-    // The query store's observable ends on an error, and the failed query keeps its error until
-    // it has no subscribers. Report the error to this chunk's documents, then resubscribe when
-    // the credential changes or the browser comes back, the same triggers the projection store
-    // uses. The other chunks and later batches keep running.
-    return retryWithCredential(results$, getClientAuthState(instance), (error, _, changed) => {
-      state.set('setVersionsError', (prev) => ({
-        errors: publishedIds.reduce((errors, id) => ({...errors, [id]: error}), prev.errors),
-      }))
-      return race(changed, browserComesBack())
-    })
+    // A failed query reports its error to this chunk's documents, and the other chunks keep
+    // running. The error ends every subscription to those documents, so nothing retries here:
+    // once they leave the batch, the next subscriber fetches again (see removeSubscription).
+    return results$.pipe(
+      catchError((error: unknown) => {
+        state.set('setVersionsError', (prev) => ({
+          errors: publishedIds.reduce((errors, id) => ({...errors, [id]: error}), prev.errors),
+        }))
+        return EMPTY
+      }),
+    )
   }
 
   return state.observable

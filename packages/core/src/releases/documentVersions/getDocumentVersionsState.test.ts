@@ -1,7 +1,6 @@
-import {BehaviorSubject, defer, Observable, of, throwError} from 'rxjs'
-import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
+import {BehaviorSubject, Observable} from 'rxjs'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {setAuthToken} from '../../auth/authStore'
 import {getQueryState, type QueryOptions} from '../../query/queryStore'
 import {createSanityInstance, type SanityInstance} from '../../store/createSanityInstance'
 import {type StateSource} from '../../store/createStateSourceAction'
@@ -60,7 +59,7 @@ describe('getDocumentVersionsState', () => {
     await vi.advanceTimersByTimeAsync(50)
 
     expect(batches).toHaveLength(1)
-    expect(batches[0]!.options).toMatchObject({perspective: 'raw', tag: 'document-versions'})
+    expect(batches[0]!.options).toMatchObject({perspective: 'raw', tag: 'document.versions'})
     expect(idsOf(batches[0]!.options)).toEqual(['a', 'b'])
     expect(a.getCurrent()).toBeUndefined()
 
@@ -122,38 +121,6 @@ describe('getDocumentVersionsState', () => {
 
     expect(() => failed.getCurrent()).toThrow('query failed')
     expect(healthy.getCurrent()).toEqual({versions: []})
-  })
-
-  it.each([
-    ['the token changes', (target: SanityInstance) => setAuthToken(target, 'token')],
-    ['the browser is back online', () => window.dispatchEvent(new Event('online'))],
-  ])('retries a failed query once %s, while still subscribed', async (_trigger, comeBack) => {
-    vi.stubGlobal('window', new EventTarget())
-    vi.stubGlobal('document', Object.assign(new EventTarget(), {hidden: false}))
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
-    let reachable = false
-    vi.mocked(getQueryState).mockImplementation(
-      () =>
-        ({
-          getCurrent: () => undefined,
-          observable: defer(() =>
-            reachable
-              ? of([[{_id: 'a', _updatedAt: '1'}]])
-              : throwError(() => new TypeError('Failed to fetch')),
-          ),
-        }) as unknown as ReturnType<typeof getQueryState>,
-    )
-    const a = getDocumentVersionsState(instance, {documentId: 'a', documentType: 'book'})
-    subscribe(a)
-    await vi.advanceTimersByTimeAsync(50)
-    expect(() => a.getCurrent()).toThrow('Failed to fetch')
-
-    reachable = true
-    comeBack(instance)
-
-    expect(a.getCurrent()).toEqual({published: {_id: 'a', _updatedAt: '1'}, versions: []})
   })
 
   it('fetches again for the next subscriber once an errored document has left the batch', async () => {
