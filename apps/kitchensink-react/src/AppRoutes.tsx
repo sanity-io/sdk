@@ -13,6 +13,7 @@ import {DocumentListRoute} from './DocumentCollection/DocumentListRoute'
 import {DocumentProjectionRoute} from './DocumentCollection/DocumentProjectionRoute'
 import {MultiResourceRoute} from './DocumentCollection/MultiResourceRoute'
 import {OrgDocumentExplorerRoute} from './DocumentCollection/OrgDocumentExplorerRoute'
+import {QueryStatusRoute} from './DocumentCollection/QueryStatusRoute'
 import {SearchRoute} from './DocumentCollection/SearchRoute'
 import {PresenceRoute} from './Presence/PresenceRoute'
 import {ProjectAuthHome} from './ProjectAuthentication/ProjectAuthHome'
@@ -65,6 +66,10 @@ const documentCollectionRoutes = [
   {
     path: 'search',
     element: <SearchRoute />,
+  },
+  {
+    path: 'query-status',
+    element: <QueryStatusRoute />,
   },
   {
     path: 'document-projection',
