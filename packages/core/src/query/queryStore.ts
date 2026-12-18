@@ -53,9 +53,11 @@ import {
   retryQuery as retryQueryReducer,
   setFailedAttempt,
   setLastLiveEventId,
+  setLastLiveEventIdOnStatusQueries,
   setLiveConnectionState,
   setQueryData,
   setQueryError,
+  STATUS_SUBSCRIBER_PREFIX,
 } from './reducers'
 
 /**
@@ -253,6 +255,8 @@ const listenToLiveClientAndSetLastLiveEventIds = ({
   instance,
   key: {resource},
 }: StoreContext<QueryStoreState, BoundResourceKey>) => {
+  // A restart on the first connection says nothing about missed messages: the queries were just fetched
+  let connected = false
   const liveMessages$ = observeLiveEvents(instance, {
     resource,
     // Surface CORS errors as store state (handled by the Cors Error
@@ -260,7 +264,14 @@ const listenToLiveClientAndSetLastLiveEventIds = ({
     // reach the outer subscription's errorHandler, set the store-wide
     // `state.error`, and permanently brick every query selector.
     onCorsError: (error) => state.set('setError', {error}),
-    onConnectionState: (live) => state.set('setLiveConnectionState', setLiveConnectionState(live)),
+    onConnectionState: (live) => {
+      connected ||= live === 'connected'
+      state.set('setLiveConnectionState', setLiveConnectionState(live))
+    },
+    onRestart: (id) => {
+      if (!connected) return
+      state.set('setLastLiveEventIdOnStatusQueries', setLastLiveEventIdOnStatusQueries(id))
+    },
   }).pipe(share())
 
   return state.observable
@@ -350,8 +361,9 @@ const _getQueryState = bindActionByResource(
 function subscribeToQuery(
   {state, instance}: StoreContext<QueryStoreState>,
   options: QueryOptions,
+  idPrefix = '',
 ): () => void {
-  const subscriptionId = randomId(16)
+  const subscriptionId = `${idPrefix}${randomId(16)}`
   const key = getQueryKey(instance, options)
 
   state.set('addSubscriber', addSubscriber(key, subscriptionId))
@@ -425,7 +437,9 @@ const _getQueryStatus = bindActionByResource(
         live: state.live ?? 'connecting',
       } satisfies QueryStatus
     },
-    onSubscribe: subscribeToQuery,
+    // Marked, so a live `restart` refetches only the queries a status subscriber watches
+    onSubscribe: (context, options: QueryOptions) =>
+      subscribeToQuery(context, options, STATUS_SUBSCRIBER_PREFIX),
     isEqual: shallowEqual,
   }),
 )

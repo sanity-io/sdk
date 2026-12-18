@@ -62,6 +62,11 @@ export interface ObserveLiveEventsOptions {
    * live updates stop until the credential changes or for good.
    */
   onConnectionState?: (state: LiveConnectionState) => void
+  /**
+   * Called with the event ID when the server can't resume the connection from the last event it
+   * sent, so messages may have been missed.
+   */
+  onRestart?: (id: string) => void
 }
 
 /**
@@ -79,6 +84,7 @@ export type LiveConnectionState = 'connecting' | 'connected' | 'reconnecting' | 
 
 const CONNECTION_STATES: Partial<Record<LiveEvent['type'], LiveConnectionState>> = {
   welcome: 'connected',
+  restart: 'connected',
   reconnect: 'reconnecting',
   goaway: 'unavailable',
 }
@@ -96,7 +102,7 @@ const CONNECTION_STATES: Partial<Record<LiveEvent['type'], LiveConnectionState>>
  */
 export function observeLiveEvents(
   instance: SanityInstance,
-  {resource, onCorsError, onConnectionState}: ObserveLiveEventsOptions,
+  {resource, onCorsError, onConnectionState, onRestart}: ObserveLiveEventsOptions,
 ): Observable<LiveEventMessage> {
   // Drafts need a token. Other clients are rebuilt when their token changes,
   // but an OAuth app's client follows its token through `auth`, so reconnect it
@@ -128,6 +134,8 @@ export function observeLiveEvents(
       ),
     ),
     tap((event) => {
+      // Before the state, so a consumer can tell a restart on the first connection from a later one
+      if (event.type === 'restart') onRestart?.(event.id)
       const state = CONNECTION_STATES[event.type]
       if (state) onConnectionState?.(state)
     }),

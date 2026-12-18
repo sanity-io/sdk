@@ -21,6 +21,23 @@ export interface QueryStoreState {
   live?: LiveConnectionState
 }
 
+/** Prefix of the subscriber IDs that `getQueryStatus` adds. */
+export const STATUS_SUBSCRIBER_PREFIX = 'status:'
+
+/**
+ * Sets `lastLiveEventId` on every query watched through `getQueryStatus`, which refetches them.
+ * Queries read only through `getQueryState` keep their result.
+ */
+export const setLastLiveEventIdOnStatusQueries =
+  (lastLiveEventId: string) =>
+  (prev: QueryStoreState): QueryStoreState => {
+    const watched = Object.entries(prev.queries).filter(([, query]) =>
+      query?.subscribers.some((id) => id.startsWith(STATUS_SUBSCRIBER_PREFIX)),
+    )
+    if (!watched.length) return prev
+    return watched.reduce((next, [key]) => setLastLiveEventId(key, lastLiveEventId)(next), prev)
+  }
+
 export const setLiveConnectionState =
   (live: LiveConnectionState) =>
   (prev: QueryStoreState): QueryStoreState =>
