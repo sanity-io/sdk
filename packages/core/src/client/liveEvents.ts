@@ -120,8 +120,10 @@ export function observeLiveEvents(
   )
 
   return connection$.pipe(
-    switchMap(([client, includeDrafts]) =>
-      retryWithCredential(
+    switchMap(([client, includeDrafts]) => {
+      // Each new connection starts unconfirmed, whatever the previous one reported
+      onConnectionState?.('connecting')
+      return retryWithCredential(
         defer(() => client.live.events({includeDrafts, tag: 'live-events'})),
         getClientAuthState(instance),
         (error, _, credentialChanged) => {
@@ -131,8 +133,8 @@ export function observeLiveEvents(
           )
           return delay
         },
-      ),
-    ),
+      )
+    }),
     tap((event) => {
       // Before the state, so a consumer can tell a restart on the first connection from a later one
       if (event.type === 'restart') onRestart?.(event.id)

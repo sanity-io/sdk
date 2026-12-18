@@ -8,7 +8,16 @@ import {
   ServerError,
   type SyncTag,
 } from '@sanity/client'
-import {delay, filter, firstValueFrom, Observable, of, Subject, throwError} from 'rxjs'
+import {
+  BehaviorSubject,
+  delay,
+  filter,
+  firstValueFrom,
+  Observable,
+  of,
+  Subject,
+  throwError,
+} from 'rxjs'
 import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {setAuthToken} from '../auth/authStore'
@@ -950,6 +959,50 @@ describe('queryStore', () => {
       unsubscribe()
     })
 
+    it('reports connecting again when the live connection reopens', async () => {
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+      liveEvents.next({type: 'welcome'} as LiveEvent)
+      expect(status.getCurrent().live).toBe('connected')
+
+      unsubscribe()
+      await vi.advanceTimersByTimeAsync(UPSTREAM_CLOSE_DELAY_MS)
+      expect(liveEvents.observed).toBe(false)
+
+      const unsubscribeAgain = status.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(status.getCurrent().live).toBe('connecting')
+
+      // A restart before the reopened connection's welcome refetches nothing
+      liveEvents.next({type: 'restart', id: 'r1'} as LiveEvent)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.mocked(fetch).mock.calls.map(([, , o]) => o?.lastLiveEventId)).not.toContain('r1')
+      unsubscribeAgain()
+    })
+
+    it('ignores a restart before the welcome of a connection opened for a new client', async () => {
+      const client = (await firstValueFrom(
+        vi.mocked(getClientState)(instance, {apiVersion: 'x'}).observable,
+      )) as SanityClient
+      const clients = new BehaviorSubject(client)
+      vi.mocked(getClientState).mockReturnValue({
+        observable: clients,
+      } as unknown as StateSource<SanityClient>)
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+      liveEvents.next({type: 'welcome'} as LiveEvent)
+
+      clients.next({...client} as SanityClient)
+      expect(status.getCurrent().live).toBe('connecting')
+      liveEvents.next({type: 'restart', id: 'r1'} as LiveEvent)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(vi.mocked(fetch).mock.calls.map(([, , o]) => o?.lastLiveEventId)).not.toContain('r1')
+      unsubscribe()
+    })
+
     it('refetches on a restart after the first welcome, and keeps the result meanwhile', async () => {
       const status = getQueryStatus(instance, {query: 'watched'})
       const plain = getQueryState(instance, {query: 'plain'})
@@ -1002,6 +1055,31 @@ describe('queryStore', () => {
         retryCount: 0,
       })
       expect(getQueryState(instance, {query}).getCurrent()).toEqual(mockData.movies)
+      unsubscribe()
+    })
+
+    it('reports retrying until the retried fetch settles', async () => {
+      const response = new Subject<{result: unknown; syncTags: SyncTag[]; ms: number}>()
+      vi.mocked(fetch)
+        .mockReturnValueOnce(throwError(() => badRequest('bad query')))
+        .mockReturnValueOnce(response as never)
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.runAllTimersAsync()
+      expect(status.getCurrent()).toMatchObject({failure: 'terminal', retrying: false})
+
+      retryQuery(instance, {query})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(status.getCurrent()).toMatchObject({failure: undefined, retrying: true})
+
+      response.next({result: mockData.movies, syncTags: [], ms: 0})
+      expect(status.getCurrent()).toMatchObject({
+        data: mockData.movies,
+        error: undefined,
+        retrying: false,
+        throwing: false,
+      })
       unsubscribe()
     })
 

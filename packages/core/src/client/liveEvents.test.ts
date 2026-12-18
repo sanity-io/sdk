@@ -221,7 +221,7 @@ describe('observeLiveEvents', () => {
       liveEventSubjects[0].next(event as LiveEvent)
     }
 
-    expect(states).toEqual(['connected', 'reconnecting', 'connected', 'unavailable'])
+    expect(states).toEqual(['connecting', 'connected', 'reconnecting', 'connected', 'unavailable'])
     subscription.unsubscribe()
   })
 
@@ -234,13 +234,26 @@ describe('observeLiveEvents', () => {
     }).subscribe()
 
     liveEventSubjects[0].error(new ConnectionFailedError('dropped'))
-    expect(states).toEqual(['reconnecting'])
+    expect(states).toEqual(['connecting', 'reconnecting'])
     await vi.advanceTimersByTimeAsync(LIVE_EVENTS_RETRY_DELAY)
     liveEventSubjects[1].error(new DisconnectError('stop'))
-    expect(states).toEqual(['reconnecting', 'unavailable'])
+    expect(states).toEqual(['connecting', 'reconnecting', 'unavailable'])
 
     subscription.unsubscribe()
     vi.useRealTimers()
+  })
+
+  it('reports connecting again for each new connection', () => {
+    const states: string[] = []
+    const subscription = observeLiveEvents(instance, {
+      onCorsError: vi.fn(),
+      onConnectionState: (state) => states.push(state),
+    }).subscribe()
+    liveEventSubjects[0].next({type: 'welcome'} as LiveEvent)
+
+    setAuthToken(instance, 'token-1')
+    expect(states).toEqual(['connecting', 'connected', 'connecting'])
+    subscription.unsubscribe()
   })
 
   it('reports a restart with its ID before the connection state', () => {
@@ -253,7 +266,7 @@ describe('observeLiveEvents', () => {
 
     liveEventSubjects[0].next({type: 'restart', id: 'e1'} as LiveEvent)
 
-    expect(calls).toEqual(['restart e1', 'connected'])
+    expect(calls).toEqual(['connecting', 'restart e1', 'connected'])
     subscription.unsubscribe()
   })
 })

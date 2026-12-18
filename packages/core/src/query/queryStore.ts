@@ -265,6 +265,8 @@ const listenToLiveClientAndSetLastLiveEventIds = ({
     // `state.error`, and permanently brick every query selector.
     onCorsError: (error) => state.set('setError', {error}),
     onConnectionState: (live) => {
+      // A new connection, after a reopen or a token change, is a first connection again
+      if (live === 'connecting') connected = false
       connected ||= live === 'connected'
       state.set('setLiveConnectionState', setLiveConnectionState(live))
     },
@@ -396,7 +398,10 @@ export interface QueryStatus<TData = unknown> {
   retryCount: number
   /** Whether {@link getQueryState} throws for this query now. */
   throwing: boolean
-  /** Whether another fetch will be sent without a call to `retryQuery`. */
+  /**
+   * Whether a fetch is on its way without another call to `retryQuery`: a retry is scheduled, or
+   * a `retryQuery` fetch hasn't settled yet.
+   */
   retrying: boolean
   /** When the next retry is sent, in milliseconds since the epoch, if it waits on a timer. */
   nextRetryAt: number | undefined
@@ -439,7 +444,7 @@ const _getQueryStatus = bindActionByResource(
         data: queryState?.result,
         throwing: thrown !== undefined,
         live: state.live ?? 'connecting',
-        ...attemptStatus(attempt),
+        ...attemptStatus(attempt, queryState?.retryPending === true),
         error: attempt ? attempt.error : thrown,
       } satisfies QueryStatus
     },
@@ -452,8 +457,11 @@ const _getQueryStatus = bindActionByResource(
 
 function attemptStatus(
   attempt: FailedReadAttempt | undefined,
+  retryPending: boolean,
 ): Pick<QueryStatus, 'failure' | 'retryCount' | 'retrying' | 'nextRetryAt'> {
-  if (!attempt) return {failure: undefined, retryCount: 0, retrying: false, nextRetryAt: undefined}
+  if (!attempt) {
+    return {failure: undefined, retryCount: 0, retrying: retryPending, nextRetryAt: undefined}
+  }
   return {
     failure: attempt.failure,
     retryCount: attempt.retryCount,

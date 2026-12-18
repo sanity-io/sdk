@@ -11,6 +11,8 @@ interface QueryState {
   lastLiveEventId?: string
   /** Bumped by `retryQuery` to restart the query's fetch. */
   retryNonce?: number
+  /** Set by `retryQuery` until the restarted fetch succeeds or fails. Read only by `getQueryStatus`. */
+  retryPending?: boolean
   subscribers: string[]
 }
 
@@ -59,7 +61,10 @@ export const setFailedAttempt =
   (prev: QueryStoreState): QueryStoreState => {
     const prevQuery = prev.queries[key]
     if (!prevQuery || prevQuery.failedAttempt === failedAttempt) return prev
-    return {...prev, queries: {...prev.queries, [key]: {...prevQuery, failedAttempt}}}
+    return {
+      ...prev,
+      queries: {...prev.queries, [key]: {...prevQuery, failedAttempt, retryPending: undefined}},
+    }
   }
 
 export const bumpRetryNonce =
@@ -70,7 +75,10 @@ export const bumpRetryNonce =
     const retryNonce = (prevQuery.retryNonce ?? 0) + 1
     return {
       ...prev,
-      queries: {...prev.queries, [key]: {...prevQuery, retryNonce, failedAttempt: undefined}},
+      queries: {
+        ...prev.queries,
+        [key]: {...prevQuery, retryNonce, retryPending: true, failedAttempt: undefined},
+      },
     }
   }
 
@@ -87,6 +95,7 @@ export const setQueryData =
           ...prevQuery,
           result: result ?? null,
           syncTags,
+          retryPending: undefined,
           // A shown error is cleared right after this, together with its failed attempt
           failedAttempt: prevQuery.error === undefined ? undefined : prevQuery.failedAttempt,
         },
