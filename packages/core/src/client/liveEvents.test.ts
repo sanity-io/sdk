@@ -203,4 +203,57 @@ describe('observeLiveEvents', () => {
       vi.useRealTimers()
     }
   })
+
+  it('reports the connection state from welcome, reconnect, restart and goaway events', () => {
+    const states: string[] = []
+    const subscription = observeLiveEvents(instance, {
+      onCorsError: vi.fn(),
+      onConnectionState: (state) => states.push(state),
+    }).subscribe()
+
+    for (const event of [
+      {type: 'welcome'},
+      {type: 'message', id: 'e1', tags: []},
+      {type: 'reconnect'},
+      {type: 'restart', id: 'e2'},
+      {type: 'goaway', id: 'e3', reason: 'capacity'},
+    ]) {
+      liveEventSubjects[0].next(event as LiveEvent)
+    }
+
+    expect(states).toEqual(['connected', 'reconnecting', 'connected', 'unavailable'])
+    subscription.unsubscribe()
+  })
+
+  it('reports a retried error as reconnecting and a final one as unavailable', async () => {
+    vi.useFakeTimers()
+    const states: string[] = []
+    const subscription = observeLiveEvents(instance, {
+      onCorsError: vi.fn(),
+      onConnectionState: (state) => states.push(state),
+    }).subscribe()
+
+    liveEventSubjects[0].error(new ConnectionFailedError('dropped'))
+    expect(states).toEqual(['reconnecting'])
+    await vi.advanceTimersByTimeAsync(LIVE_EVENTS_RETRY_DELAY)
+    liveEventSubjects[1].error(new DisconnectError('stop'))
+    expect(states).toEqual(['reconnecting', 'unavailable'])
+
+    subscription.unsubscribe()
+    vi.useRealTimers()
+  })
+
+  it('reports a restart with its ID before the connection state', () => {
+    const calls: string[] = []
+    const subscription = observeLiveEvents(instance, {
+      onCorsError: vi.fn(),
+      onConnectionState: (state) => calls.push(state),
+      onRestart: (id) => calls.push(`restart ${id}`),
+    }).subscribe()
+
+    liveEventSubjects[0].next({type: 'restart', id: 'e1'} as LiveEvent)
+
+    expect(calls).toEqual(['restart e1', 'connected'])
+    subscription.unsubscribe()
+  })
 })

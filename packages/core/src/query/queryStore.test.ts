@@ -19,7 +19,7 @@ import {OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {type StateSource} from '../store/createStateSourceAction'
 import {UPSTREAM_CLOSE_DELAY_MS} from '../store/createStoreInstance'
-import {getQueryState, resolveQuery} from './queryStore'
+import {getQueryState, getQueryStatus, resolveQuery, retryQuery} from './queryStore'
 import {QUERY_STATE_CLEAR_DELAY} from './queryStoreConstants'
 
 vi.mock('../client/clientStore', () => ({
@@ -815,5 +815,219 @@ describe('queryStore', () => {
     expect(liveClientCall).toBeDefined()
 
     unsubscribe()
+  })
+
+  describe('existing getQueryState behavior next to getQueryStatus', () => {
+    const unavailable = () => new ServerError({statusCode: 503, headers: {}, body: {}})
+
+    it('hides a failing refetch for five retries on the same backoff, then throws at the sixth', async () => {
+      vi.setSystemTime(0)
+      let failing = false
+      const fetchedAt: number[] = []
+      vi.mocked(fetch).mockImplementation(() => {
+        fetchedAt.push(Date.now())
+        return failing
+          ? throwError(unavailable)
+          : of({result: mockData.movies, syncTags: ['s1:movies'] as SyncTag[], ms: 0})
+      })
+      const state = getQueryState(instance, {query: '*[_type == "movie"]'})
+      const unsubscribe = state.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+
+      failing = true
+      liveEvents.next({type: 'message', id: 'e1', tags: ['s1:movies']} as LiveEvent)
+      await vi.advanceTimersByTimeAsync(15_499)
+      expect(state.getCurrent()).toEqual(mockData.movies)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(() => state.getCurrent()).toThrow()
+      // 500 ms doubling: the first refetch, then retries after 0.5, 1.5, 3.5, 7.5 and 15.5 s
+      expect(fetchedAt).toEqual([0, 0, 500, 1500, 3500, 7500, 15_500])
+
+      unsubscribe()
+    })
+
+    it('does not refetch or re-emit a query read only through getQueryState on welcome, reconnect or restart', async () => {
+      const state = getQueryState(instance, {query: '*[_type == "movie"]'})
+      const values: unknown[] = []
+      const subscription = state.observable.subscribe((value) => values.push(value))
+      await vi.advanceTimersByTimeAsync(0)
+
+      liveEvents.next({type: 'welcome'} as LiveEvent)
+      liveEvents.next({type: 'reconnect'} as LiveEvent)
+      liveEvents.next({type: 'welcome'} as LiveEvent)
+      liveEvents.next({type: 'restart', id: 'r1'} as LiveEvent)
+      await vi.runAllTimersAsync()
+
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(values).toEqual([undefined, mockData.movies])
+      subscription.unsubscribe()
+    })
+  })
+
+  describe('getQueryStatus', () => {
+    const query = '*[_type == "movie"]'
+
+    it('reports each failed refetch next to the last result, and never errors', async () => {
+      vi.setSystemTime(0)
+      let failing = false
+      vi.mocked(fetch).mockImplementation(() =>
+        failing
+          ? throwError(() => new TypeError('Failed to fetch'))
+          : of({result: mockData.movies, syncTags: ['s1:movies'] as SyncTag[], ms: 0}),
+      )
+      const status = getQueryStatus(instance, {query})
+      const observableError = vi.fn()
+      const subscription = status.observable.subscribe({error: observableError})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(status.getCurrent()).toMatchObject({
+        data: mockData.movies,
+        error: undefined,
+        retryCount: 0,
+        retrying: false,
+        throwing: false,
+      })
+
+      failing = true
+      liveEvents.next({type: 'message', id: 'e1', tags: ['s1:movies']} as LiveEvent)
+      expect(status.getCurrent()).toMatchObject({
+        data: mockData.movies,
+        error: expect.any(TypeError),
+        failure: 'transient',
+        retryCount: 1,
+        retrying: true,
+        throwing: false,
+        nextRetryAt: 500,
+      })
+
+      // The sixth failure is the one getQueryState throws
+      await vi.advanceTimersByTimeAsync(15_500)
+      expect(status.getCurrent()).toMatchObject({
+        data: mockData.movies,
+        retryCount: 6,
+        retrying: true,
+        throwing: true,
+      })
+      expect(() => getQueryState(instance, {query}).getCurrent()).toThrow('Failed to fetch')
+
+      const seen: unknown[] = []
+      const watch = status.observable.subscribe((value) => seen.push(value))
+      failing = false
+      await vi.advanceTimersByTimeAsync(10_000)
+      // Recovery clears the failure in one update, with no state in between
+      expect(seen.at(-1)).toMatchObject({error: undefined, retryCount: 0, throwing: false})
+      expect(
+        seen.filter((value) => (value as {throwing: boolean}).throwing === false),
+      ).toHaveLength(1)
+      expect(observableError).not.toHaveBeenCalled()
+
+      watch.unsubscribe()
+      subscription.unsubscribe()
+    })
+
+    it('returns the same snapshot from getCurrent while the status is unchanged', async () => {
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(status.getCurrent()).toBe(status.getCurrent())
+      unsubscribe()
+    })
+
+    it('reports the live connection state', async () => {
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(status.getCurrent().live).toBe('connecting')
+
+      liveEvents.next({type: 'welcome'} as LiveEvent)
+      expect(status.getCurrent().live).toBe('connected')
+      liveEvents.next({type: 'reconnect'} as LiveEvent)
+      expect(status.getCurrent().live).toBe('reconnecting')
+      liveEvents.error(new DisconnectError('stop'))
+      expect(status.getCurrent().live).toBe('unavailable')
+
+      unsubscribe()
+    })
+
+    it('refetches on a restart after the first welcome, and keeps the result meanwhile', async () => {
+      const status = getQueryStatus(instance, {query: 'watched'})
+      const plain = getQueryState(instance, {query: 'plain'})
+      const data: unknown[] = []
+      const subscription = status.observable.subscribe((value) => data.push(value.data))
+      const unsubscribePlain = plain.subscribe()
+      await vi.advanceTimersByTimeAsync(0)
+      const fetched = () => vi.mocked(fetch).mock.calls.map(([q, , o]) => [q, o?.lastLiveEventId])
+
+      // A restart on the first connection is ignored: the queries were just fetched
+      liveEvents.next({type: 'restart', id: 'r0'} as LiveEvent)
+      liveEvents.next({type: 'welcome'} as LiveEvent)
+      liveEvents.next({type: 'restart', id: 'r1'} as LiveEvent)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(fetched()).toEqual([
+        ['watched', undefined],
+        ['plain', undefined],
+        ['watched', 'r1'],
+      ])
+      expect(data.slice(1).every((value) => value !== undefined)).toBe(true)
+
+      unsubscribePlain()
+      subscription.unsubscribe()
+    })
+  })
+
+  describe('retryQuery', () => {
+    const query = '*[_type == "movie"]'
+
+    it('refetches a query whose fetch failed with an error that is not retried', async () => {
+      vi.mocked(fetch).mockReturnValueOnce(throwError(() => badRequest('bad query')))
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.runAllTimersAsync()
+      expect(status.getCurrent()).toMatchObject({
+        failure: 'terminal',
+        retrying: false,
+        throwing: true,
+      })
+      expect(fetch).toHaveBeenCalledTimes(1)
+
+      retryQuery(instance, {query})
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(status.getCurrent()).toMatchObject({
+        data: mockData.movies,
+        throwing: false,
+        retryCount: 0,
+      })
+      expect(getQueryState(instance, {query}).getCurrent()).toEqual(mockData.movies)
+      unsubscribe()
+    })
+
+    it('fetches right away during a backoff and starts the count again', async () => {
+      vi.mocked(fetch)
+        .mockReturnValueOnce(throwError(() => new TypeError('Failed to fetch')))
+        .mockReturnValueOnce(throwError(() => new TypeError('Failed to fetch')))
+      const status = getQueryStatus(instance, {query})
+      const unsubscribe = status.subscribe()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(status.getCurrent()).toMatchObject({retryCount: 2, retrying: true})
+
+      retryQuery(instance, {query})
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(status.getCurrent()).toMatchObject({data: mockData.movies, retryCount: 0})
+      // The dropped backoff sends nothing later
+      await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY)
+      expect(fetch).toHaveBeenCalledTimes(3)
+      unsubscribe()
+    })
+
+    it('does nothing for a query with no subscribers', () => {
+      retryQuery(instance, {query})
+      expect(fetch).not.toHaveBeenCalled()
+    })
   })
 })
