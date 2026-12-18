@@ -11,6 +11,7 @@ import {DocumentEditorRoute} from './DocumentCollection/DocumentEditorRoute'
 import {DocumentGridRoute} from './DocumentCollection/DocumentGridRoute'
 import {DocumentListRoute} from './DocumentCollection/DocumentListRoute'
 import {DocumentProjectionRoute} from './DocumentCollection/DocumentProjectionRoute'
+import {DocumentVersionsRoute} from './DocumentCollection/DocumentVersionsRoute'
 import {MultiResourceRoute} from './DocumentCollection/MultiResourceRoute'
 import {OrgDocumentExplorerRoute} from './DocumentCollection/OrgDocumentExplorerRoute'
 import {SearchRoute} from './DocumentCollection/SearchRoute'
@@ -65,6 +66,10 @@ const documentCollectionRoutes = [
   {
     path: 'search',
     element: <SearchRoute />,
+  },
+  {
+    path: 'document-versions',
+    element: <DocumentVersionsRoute />,
   },
   {
     path: 'document-projection',

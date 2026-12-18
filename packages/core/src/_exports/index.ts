@@ -290,6 +290,12 @@ export {type DocumentStatus, type ProjectionValuePending} from '../projection/ty
 export {projects} from '../projects/projects'
 export {type ProjectsOptions} from '../projects/projects'
 export {getQueryState, type QueryOptions, resolveQuery} from '../query/queryStore'
+export {getDocumentVersionsState} from '../releases/documentVersions/getDocumentVersionsState'
+export type {
+  DocumentReleaseVersion,
+  DocumentVersion,
+  DocumentVersions,
+} from '../releases/documentVersions/types'
 export {getPerspectiveState} from '../releases/getPerspectiveState'
 export type {ReleaseState} from '../releases/releasesStore'
 export {getActiveReleasesState, getAllReleasesState} from '../releases/releasesStore'
