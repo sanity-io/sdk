@@ -50,6 +50,7 @@ import {
   addSubscriber,
   type QueryStoreState,
   removeSubscriber,
+  retryQuery as retryQueryReducer,
   setFailedAttempt,
   setLastLiveEventId,
   setQueryData,
@@ -193,7 +194,15 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
               resource,
             }).observable
 
-            return combineLatest({
+            // `retryQuery` bumps the nonce: restarting here drops a pending backoff and resets
+            // the retry count. Without a call it emits once, so the fetch starts as before.
+            const retryNonce$ = state.observable.pipe(
+              filter((s) => s.queries[group$.key] !== undefined),
+              map((s) => s.queries[group$.key]?.retryNonce),
+              distinctUntilChanged(),
+            )
+
+            const fetch$ = combineLatest({
               lastLiveEventId: lastLiveEventId$,
               client: client$,
               perspective: perspective$,
@@ -210,6 +219,9 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
               ),
               tap(({result, syncTags}) => {
                 state.set('setQueryData', setQueryData(group$.key, result, syncTags))
+                // After `retryQuery`, the restarted retry never showed the error, so it won't
+                // clear it. Otherwise `retryRead` clears it right after this, in the same tick.
+                state.set('setQueryError', setQueryError(group$.key, undefined))
               }),
               // Retry inside the per-event stream: erroring the group pipe would
               // complete the group's subscription, and since `groupBy` above never
@@ -226,6 +238,8 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
                 (attempt) => state.set('setFailedAttempt', setFailedAttempt(group$.key, attempt)),
               ),
             )
+
+            return retryNonce$.pipe(switchMap(() => fetch$))
           }),
         ),
       ),
@@ -414,6 +428,20 @@ const _getQueryStatus = bindActionByResource(
 function shallowEqual(a: QueryStatus, b: QueryStatus): boolean {
   return (Object.keys(a) as (keyof QueryStatus)[]).every((k) => Object.is(a[k], b[k]))
 }
+
+/**
+ * Fetches a query again now, without waiting for a pending retry. This also refetches a query
+ * whose fetch failed in a way that isn't retried, like a 400. The retry count starts again from
+ * zero. Does nothing for a query with no subscribers.
+ *
+ * @beta
+ */
+export const retryQuery = bindActionByResource(
+  queryStore,
+  ({state, instance}, options: QueryOptions): void => {
+    state.set('retryQuery', retryQueryReducer(getQueryKey(instance, options)))
+  },
+)
 
 /**
  * Resolves the result of a query without registering a lasting subscriber.

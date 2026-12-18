@@ -295,6 +295,7 @@ export {
   type QueryOptions,
   type QueryStatus,
   resolveQuery,
+  retryQuery,
 } from '../query/queryStore'
 export {getPerspectiveState} from '../releases/getPerspectiveState'
 export type {ReleaseState} from '../releases/releasesStore'
