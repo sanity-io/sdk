@@ -1,118 +1,106 @@
-import {type DocumentHandle, useDocuments, useDocumentVersions, useQuery} from '@sanity/sdk-react'
-import {type JSX, type ReactNode, Suspense} from 'react'
+import {
+  type DocumentHandle,
+  type DocumentVersions,
+  useActiveReleases,
+  useDocumentVersions,
+  usePaginatedDocuments,
+} from '@sanity/sdk-react'
+import {type JSX, Suspense} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
+import {Card, Spinner, Text, VStack} from 'ui5'
 
 import {PageLayout} from '../components/PageLayout'
+import {Table, TD, TH, TR} from '../components/TableElements'
 
-function Dump({label, children}: {label: string; children: ReactNode}) {
-  return (
-    <section>
-      <h3>{label}</h3>
-      <ErrorBoundary fallbackRender={({error}) => <pre>error: {String(error)}</pre>}>
-        <Suspense fallback={<pre>loading…</pre>}>{children}</Suspense>
-      </ErrorBoundary>
-    </section>
-  )
+function describeReleases(versions: DocumentVersions['versions'], titles: Map<string, string>) {
+  const active = versions.flatMap(({releaseName}) => titles.get(releaseName) ?? [])
+  const inactive = versions.length - active.length
+  const label = active.join(', ') || 'None'
+  return inactive > 0 ? `${label} (+${inactive} in inactive releases)` : label
 }
 
-function QueryDump({
-  query,
-  params,
-  perspective,
-}: {
-  query: string
-  params?: Record<string, unknown>
-  perspective: 'raw' | 'drafts'
-}) {
-  const {data} = useQuery<unknown>({query, params, perspective})
-  return <pre data-testid="dump">{JSON.stringify(data, null, 2)}</pre>
-}
+const yesNo = (value: unknown) => (value ? 'Yes' : 'No')
 
-function HookDump({documentId}: {documentId: string}) {
-  const value = useDocumentVersions({documentId, documentType: 'book'})
-  return <pre data-testid="hook-dump">{JSON.stringify(value, null, 2)}</pre>
-}
-
-function VersionRow({handle}: {handle: DocumentHandle}) {
+// Each row calls useDocumentVersions on its own. Rows that mount together share one query.
+function VersionCells({handle}: {handle: DocumentHandle}) {
   const {published, draft, versions} = useDocumentVersions(handle)
-  return (
-    <li data-testid="version-row">
-      {handle.documentId}: {published ? 'published' : '-'} {draft ? 'draft' : '-'} {versions.length}{' '}
-      release versions
-    </li>
+  const releaseTitles = new Map(
+    useActiveReleases().map((release) => [release.name, release.metadata.title || release.name]),
   )
-}
-
-function VersionRows() {
-  const {data} = useDocuments({documentType: 'book', batchSize: 20})
-  return (
-    <ul>
-      {data.map((handle) => (
-        <Suspense key={handle.documentId} fallback={<li>loading…</li>}>
-          <VersionRow handle={handle} />
-        </Suspense>
-      ))}
-    </ul>
-  )
-}
-
-function VersionDumps() {
-  const {data: sampleIds} = useQuery<string[]>({
-    query: `*[_id in path("versions.**")] | order(_updatedAt desc)[0...20]._id`,
-    perspective: 'raw',
-  })
-  const publishedIds = [...new Set(sampleIds.map((id) => id.split('.').slice(2).join('.')))]
-  const [first, second] = publishedIds
-  if (!first) return <pre>no version documents in this dataset</pre>
-  const pair = second ? [first, second] : [first]
 
   return (
     <>
-      <pre>sample published ids: {JSON.stringify(publishedIds)}</pre>
-      <Dump label="useDocumentVersions(draft id of first)">
-        <HookDump documentId={`drafts.${first}`} />
-      </Dump>
-      <Dump label="raw: versionOf($id)">
-        <QueryDump
-          query={`*[sanity::versionOf($id)]{_id, _type, _updatedAt}`}
-          params={{id: first}}
-          perspective="raw"
-        />
-      </Dump>
-      <Dump label="drafts: versionOf($id)">
-        <QueryDump
-          query={`*[sanity::versionOf($id)]{_id, _type, _updatedAt}`}
-          params={{id: first}}
-          perspective="drafts"
-        />
-      </Dump>
-      <Dump label="raw: batched subqueries">
-        <QueryDump
-          query={`[${pair.map((_, i) => `*[sanity::versionOf($id${i})]{_id, _updatedAt}`).join(',')}]`}
-          params={Object.fromEntries(pair.map((id, i) => [`id${i}`, id]))}
-          perspective="raw"
-        />
-      </Dump>
-      <Dump label="raw: versionOf($ids) with an array">
-        <QueryDump
-          query={`*[sanity::versionOf($ids)]{_id}`}
-          params={{ids: pair}}
-          perspective="raw"
-        />
-      </Dump>
+      <TD padding={2} data-testid={`versions-published-${handle.documentId}`}>
+        {yesNo(published)}
+      </TD>
+      <TD padding={2} data-testid={`versions-draft-${handle.documentId}`}>
+        {yesNo(draft)}
+      </TD>
+      <TD padding={2} data-testid={`versions-releases-${handle.documentId}`}>
+        {describeReleases(versions, releaseTitles)}
+      </TD>
     </>
   )
 }
 
-export function DocumentVersionsRoute(): JSX.Element {
+function VersionRow({handle}: {handle: DocumentHandle}) {
   return (
-    <PageLayout title="Document versions">
-      <Dump label="rows">
-        <VersionRows />
-      </Dump>
-      <Dump label="versionOf dumps">
-        <VersionDumps />
-      </Dump>
+    <TR data-testid={`versions-row-${handle.documentId}`}>
+      <TD padding={2}>{handle.documentId}</TD>
+      <ErrorBoundary
+        fallbackRender={({error}) => (
+          <TD padding={2}>
+            <Card density="compact" tone="critical">
+              <Text size={1}>Error: {String(error)}</Text>
+            </Card>
+          </TD>
+        )}
+      >
+        <Suspense
+          fallback={
+            <TD padding={2}>
+              <Spinner />
+            </TD>
+          }
+        >
+          <VersionCells handle={handle} />
+        </Suspense>
+      </ErrorBoundary>
+    </TR>
+  )
+}
+
+export function DocumentVersionsRoute(): JSX.Element {
+  const {data, isPending} = usePaginatedDocuments({
+    documentType: 'book',
+    orderings: [{field: '_updatedAt', direction: 'desc'}],
+    pageSize: 20,
+  })
+
+  return (
+    <PageLayout
+      title="Document versions"
+      subtitle="Every version of each book, batched into one query per page"
+    >
+      <Card density="regular">
+        <VStack gap={4}>
+          <Table style={{opacity: isPending ? 0.5 : 1}} data-testid="versions-table">
+            <thead>
+              <TR>
+                <TH padding={2}>Document</TH>
+                <TH padding={2}>Published</TH>
+                <TH padding={2}>Draft</TH>
+                <TH padding={2}>Release versions</TH>
+              </TR>
+            </thead>
+            <tbody>
+              {data.map((handle) => (
+                <VersionRow key={handle.documentId} handle={handle} />
+              ))}
+            </tbody>
+          </Table>
+        </VStack>
+      </Card>
     </PageLayout>
   )
 }
