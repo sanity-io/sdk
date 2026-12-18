@@ -246,12 +246,12 @@ describe('getProjectionState', () => {
     expect(state.get().documentProjections[docHandle.documentId]?.[hash]).toBeUndefined()
   })
 
-  it('reads a missing document as not fetched after its final unsubscribe', () => {
+  it('keeps a projection that was never fetched pending on final unsubscribe', () => {
     const projectionState = getProjectionState(instance, {projection: projection1, ...docHandle})
     const hash = hashString(projection1)
 
-    state.set('presetMissingDocument', (prev: ProjectionStoreState) => ({
-      values: {...prev.values, [docHandle.documentId]: {[hash]: {data: null, isPending: false}}},
+    state.set('presetValueToPending', (prev: ProjectionStoreState) => ({
+      values: {...prev.values, [docHandle.documentId]: {[hash]: {data: null, isPending: true}}},
     }))
 
     const unsubscribe = projectionState.subscribe(vi.fn())

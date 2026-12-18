@@ -285,6 +285,26 @@ describe('subscribeToStateAndFetchBatches', () => {
     subscription.unsubscribe()
   })
 
+  it('keeps a missing document resolved when it is subscribed to again', async () => {
+    const projection = '{title}'
+    const projectionHash = hashString(projection)
+
+    state.set('initializeMissingDocument', {
+      documentProjections: {doc1: {[projectionHash]: projection}},
+      values: {doc1: {[projectionHash]: {data: null, isPending: false}}},
+    })
+
+    const subscription = subscribeToStateAndFetchBatches({instance, state, key})
+
+    state.set('resubscribe', {subscriptions: {doc1: {[projectionHash]: {sub1: true}}}})
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(getQueryState).toHaveBeenCalled()
+    expect(state.get().values['doc1']?.[projectionHash]).toEqual({data: null, isPending: false})
+
+    subscription.unsubscribe()
+  })
+
   it('cancels and restarts fetches when subscription set changes', async () => {
     const abortSpy = vi.spyOn(AbortController.prototype, 'abort')
     const subscription = subscribeToStateAndFetchBatches({instance, state, key})

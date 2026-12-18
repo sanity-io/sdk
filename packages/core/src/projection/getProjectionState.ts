@@ -122,13 +122,11 @@ export const _getProjectionState = bindActionByResourceAndPerspective(
               delete nextDocumentProjections[documentId]![projectionHash]
 
               const currentProjectionValue = prev.values[documentId]?.[projectionHash]
-              if (nextValues[documentId]) {
-                nextValues[documentId] = currentProjectionValue?.data
-                  ? {
-                      ...nextValues[documentId],
-                      [projectionHash]: {data: currentProjectionValue.data, isPending: false},
-                    }
-                  : omitProperty(nextValues[documentId], projectionHash)
+              if (currentProjectionValue?.data && nextValues[documentId]) {
+                nextValues[documentId]![projectionHash] = {
+                  data: currentProjectionValue.data,
+                  isPending: false,
+                }
               }
             } else {
               if (nextSubscriptions[documentId]) {

@@ -77,6 +77,8 @@ export const subscribeToStateAndFetchBatches = ({
 
             for (const hash in projectionsForDoc) {
               const currentValue = updatedValuesForDoc[hash]
+              if (currentValue && !currentValue.data) continue
+
               updatedValuesForDoc[hash] = {
                 data: currentValue?.data ?? null,
                 isPending: true,
