@@ -104,6 +104,8 @@ export interface useDocumentProjectionResults<TData> {
  *   })
  *
  *   // Suspense handles initial load, check for data existence after
+ *   if (!data) return null
+ *
  *   return (
  *     <article ref={ref}>
  *       <h2>{data.title ?? 'Untitled'}</h2>
@@ -161,6 +163,8 @@ export function useDocumentProjection<
  *     ref,
  *     projection: `{ title, 'authorName': author->name }`
  *   })
+ *
+ *   if (!data) return null
  *
  *   return (
  *     <div ref={ref}>

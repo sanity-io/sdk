@@ -108,16 +108,8 @@ export function processProjectionQuery({
   for (const originalId of ids) {
     finalValues[originalId] = {}
 
-    const projectionsForDoc = {
-      ...Object.fromEntries(
-        Object.keys(documentProjections[originalId] ?? {}).map((hash) => [hash, undefined]),
-      ),
-      ...groupedResults[originalId],
-    }
-
-    for (const hash in projectionsForDoc) {
-      const projectionResult = projectionsForDoc[hash]
-      const projectionResultData = projectionResult?.result
+    for (const hash in documentProjections[originalId]) {
+      const projectionResultData = groupedResults[originalId]?.[hash]?.result
 
       if (!projectionResultData) {
         finalValues[originalId][hash] = {data: null, isPending: false}

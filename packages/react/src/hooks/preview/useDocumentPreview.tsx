@@ -61,7 +61,10 @@ export interface useDocumentPreviewResults {
  * ```
  * // PreviewComponent.jsx
  * export default function PreviewComponent({ document }) {
- *   const { data: { title, subtitle, media }, isPending } = useDocumentPreview({ document })
+ *   const { data, isPending } = useDocumentPreview({ document })
+ *   if (!data) return null
+ *
+ *   const { title, subtitle, media } = data
  *   return (
  *     <article style={{ opacity: isPending ? 0.5 : 1}}>
  *       {media?.type === 'image-asset' ? <img src={media.url} alt='' /> : ''}

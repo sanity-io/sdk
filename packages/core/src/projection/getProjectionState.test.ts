@@ -246,20 +246,19 @@ describe('getProjectionState', () => {
     expect(state.get().documentProjections[docHandle.documentId]?.[hash]).toBeUndefined()
   })
 
-  it('keeps a projection that was never fetched pending on final unsubscribe', () => {
+  it('reads a missing document as not fetched after its final unsubscribe', () => {
     const projectionState = getProjectionState(instance, {projection: projection1, ...docHandle})
     const hash = hashString(projection1)
 
-    state.set('presetValueToPending', (prev: ProjectionStoreState) => ({
-      values: {...prev.values, [docHandle.documentId]: {[hash]: {data: null, isPending: true}}},
+    state.set('presetMissingDocument', (prev: ProjectionStoreState) => ({
+      values: {...prev.values, [docHandle.documentId]: {[hash]: {data: null, isPending: false}}},
     }))
 
     const unsubscribe = projectionState.subscribe(vi.fn())
     unsubscribe()
     vi.advanceTimersByTime(PROJECTION_STATE_CLEAR_DELAY)
 
-    expect(state.get().subscriptions[docHandle.documentId]).toBeUndefined()
-    expect(state.get().values[docHandle.documentId]?.[hash]).toEqual({data: null, isPending: true})
+    expect(projectionState.getCurrent()).toEqual({data: null, isPending: true})
   })
 
   it('validates the document id once per state source, not on every read', () => {

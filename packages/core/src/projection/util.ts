@@ -6,7 +6,6 @@ import {type ProjectionOptions} from './types'
 export const PROJECTION_TAG = 'projection'
 export const PROJECTION_STATE_CLEAR_DELAY = 1000
 
-// Not fetched yet; a fetched document that does not exist is `{data: null, isPending: false}`.
 export const STABLE_EMPTY_PROJECTION = {
   data: null,
   isPending: true,
