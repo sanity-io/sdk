@@ -369,6 +369,19 @@
     "versions": [1]
   },
   {
+    "key": "manage.overview.layout",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": ["list", "grid"],
+      "default": "list"
+    },
+    "levels": ["user"],
+    "write": {},
+    "maxBytes": 16384,
+    "versions": [1]
+  },
+  {
     "key": "studio.structure-tool.layout.{...paneKey}",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
