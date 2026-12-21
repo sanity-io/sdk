@@ -11,7 +11,7 @@ import {
   resolveDocumentHistory,
 } from '@sanity/sdk/_internal'
 import {act, fireEvent, render, screen} from '@testing-library/react'
-import {Suspense} from 'react'
+import {Activity, StrictMode, Suspense} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
 import {type Observable, Subject} from 'rxjs'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
@@ -470,6 +470,47 @@ describe('useDocumentHistory', () => {
     expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
     expect(screen.getByTestId('is-pending')).toHaveTextContent('false')
   })
+
+  it.each([false, true])(
+    'renews an aborted signal after Activity reconnects (StrictMode: %s)',
+    async (strict) => {
+      const events = [makeEvent('pub-a')]
+      let currentEvents: DocumentHistoryEvent[] | undefined
+      let finishLoad!: (events: DocumentHistoryEvent[]) => void
+      setupMockSources({getEvents: () => currentEvents})
+      vi.mocked(resolveDocumentHistory).mockImplementation(
+        () =>
+          new Promise<DocumentHistoryEvent[]>((resolve) => {
+            finishLoad = resolve
+          }),
+      )
+      const content = (mode: 'visible' | 'hidden') => {
+        const activity = (
+          <Activity mode={mode}>
+            <HistoryHarness options={BOOK_A} />
+          </Activity>
+        )
+        return <Wrapper>{strict ? <StrictMode>{activity}</StrictMode> : activity}</Wrapper>
+      }
+      const {rerender} = render(content('visible'))
+      await act(async () => {
+        currentEvents = events
+        finishLoad(events)
+      })
+      rerender(content('hidden'))
+      // Model the store entry being evicted while Activity preserves the hook's state.
+      currentEvents = undefined
+      rerender(content('visible'))
+      const options = vi.mocked(resolveDocumentHistory).mock.lastCall?.[1]
+      expect(options?.signal).toBeDefined()
+      expect(options?.signal?.aborted).toBe(false)
+      await act(async () => {
+        currentEvents = events
+        finishLoad(events)
+      })
+      expect(screen.getByTestId('ids')).toHaveTextContent('published:pub-a')
+    },
+  )
 
   it('wires loadMore and refetch actions and exposes error state', async () => {
     const events = [makeEvent('pub-1')]

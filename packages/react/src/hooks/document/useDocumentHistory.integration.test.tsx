@@ -1,6 +1,7 @@
 import {type SanityClient} from '@sanity/client'
 import {createSanityInstance, type SanityInstance} from '@sanity/sdk'
 import {act, fireEvent, render, screen} from '@testing-library/react'
+import {Activity} from 'react'
 import {type Observable, of, Subject} from 'rxjs'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 
@@ -53,7 +54,10 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => instance.dispose())
+afterEach(() => {
+  instance.dispose()
+  vi.useRealTimers()
+})
 
 function Timeline({documentId}: {documentId: string}) {
   const {data, hasMore, isPending, loadMore} = useDocumentHistory({
@@ -127,4 +131,52 @@ it('keeps the previous document visible while another store entry loads', async 
   })
   expect(screen.getByTestId('timeline')).toHaveTextContent('revision-b')
   expect(screen.getByTestId('pending')).toHaveTextContent('false')
+})
+
+it('reloads history after a hidden Activity outlives the store entry', async () => {
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  const initial = new Subject<Page>()
+  fetchDocumentsHistoryEvents.mockReturnValueOnce(initial)
+  const content = (mode: 'visible' | 'hidden') => (
+    <Activity mode={mode}>
+      <App documentId="book-a" />
+    </Activity>
+  )
+  const {rerender} = render(content('visible'))
+  await act(async () => {
+    initial.next(page('book-a', 'before-hide'))
+    initial.complete()
+  })
+  expect(screen.getByTestId('timeline')).toHaveTextContent('before-hide')
+  rerender(content('hidden'))
+  // History subscribers expire after one second, then the unused store closes.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3000)
+  })
+  const reload = new Subject<Page>()
+  fetchDocumentsHistoryEvents.mockReturnValueOnce(reload)
+  rerender(content('visible'))
+  expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
+  await act(async () => {
+    reload.next(page('book-a', 'after-show'))
+    reload.complete()
+  })
+  expect(screen.getByTestId('timeline')).toHaveTextContent('after-show')
+})
+
+it('switches documents before an outstanding pagination request settles', async () => {
+  fetchDocumentsHistoryEvents.mockReturnValueOnce(of(page('book-a', 'revision-a', 'older')))
+  const {rerender} = render(<App documentId="book-a" />)
+  await vi.waitFor(() => expect(screen.getByTestId('timeline')).toHaveTextContent('revision-a'))
+  const older = new Subject<Page>()
+  fetchDocumentsHistoryEvents.mockReturnValueOnce(older)
+  fireEvent.click(screen.getByText('Load more'))
+  fetchDocumentsHistoryEvents.mockReturnValueOnce(of(page('book-b', 'revision-b')))
+  rerender(<App documentId="book-b" />)
+  await vi.waitFor(() => expect(screen.getByTestId('timeline')).toHaveTextContent('revision-b'))
+  await act(async () => {
+    older.next(page('book-a', 'older-a'))
+    older.complete()
+  })
+  expect(screen.getByTestId('timeline')).toHaveTextContent('revision-b')
 })
