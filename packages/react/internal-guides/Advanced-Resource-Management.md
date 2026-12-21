@@ -308,6 +308,8 @@ function Address(docHandle: DocumentHandle) {
     projection: '{address1, address2, city, state, "zipCode": zip}',
   })
 
+  if (!data) return null
+
   return (
     <div className="address">
       <div>{data.address1}</div>
@@ -334,6 +336,8 @@ function DocumentPreview({showDescription, ...docHandle}: DocumentPreviewProps) 
     ...docHandle,
     projection: showDescription ? '{name,description}' : '{name}',
   })
+
+  if (!data) return null
 
   return (
     <div className="preview">
@@ -697,7 +701,7 @@ function DocumentPreview(docHandle: DocumentHandle) {
     projection: '{title}',
   })
 
-  return <>{data.title}</>
+  return <>{data?.title}</>
 }
 ```
 

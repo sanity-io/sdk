@@ -46,7 +46,10 @@ const _resolveProjection = bindActionByResourceAndPerspective(
   ): Promise<ProjectionValuePending<Record<string, unknown>>> =>
     firstValueFrom(
       getProjectionState<Record<string, unknown>>(instance, options).observable.pipe(
-        filter((state): state is ProjectionValuePending<Record<string, unknown>> => !!state?.data),
+        filter(
+          (state): state is ProjectionValuePending<Record<string, unknown>> =>
+            !!state && (!!state.data || !state.isPending),
+        ),
       ),
     ),
 )
