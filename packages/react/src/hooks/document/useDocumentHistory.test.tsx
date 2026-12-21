@@ -62,6 +62,8 @@ function makeEvent(
 ): DocumentHistoryEvent {
   const base = {
     id,
+    documentId: 'book-a',
+    documentType: 'book',
     timestamp: '2026-12-01T19:50:06Z',
     author: {id: 'p3q7gJsGh', name: 'Maya Lin', avatarUrl: 'https://cdn.example.com/maya.png'},
   }
@@ -74,6 +76,9 @@ function makeEvent(
   const extra = typeof stateOrOverrides === 'object' ? stateOrOverrides : overrides
   if (action === 'deleted') {
     return {...base, action, ...(extra?.contributors ? {contributors: extra.contributors} : {})}
+  }
+  if (action === 'published') {
+    return {...base, action, publishCause: 'document', ...extra}
   }
   return {...base, action, ...extra}
 }
