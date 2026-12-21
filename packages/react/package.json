@@ -51,6 +51,10 @@
       "default": "./dist/components-css.js"
     },
     "./package.json": "./package.json",
+    "./_internal": {
+      "source": "./src/_exports/_internal.ts",
+      "default": "./dist/_exports/_internal.js"
+    },
     "./collaboration": {
       "source": "./src/_exports/collaboration.ts",
       "default": "./dist/_exports/collaboration.js"
@@ -79,6 +83,7 @@
         "default": "./dist/components-css.js"
       },
       "./package.json": "./package.json",
+      "./_internal": "./dist/_exports/_internal.js",
       "./collaboration": "./dist/_exports/collaboration.js",
       "./components": "./dist/_exports/components.js",
       "./dashboard": "./dist/_exports/dashboard.js",
@@ -162,6 +167,6 @@
   "packageManager": "pnpm@12.29.0",
   "inlinedDependencies": {
     "@sanity/comlink": "4.0.3",
-    "xstate": "5.32.6"
+    "xstate": "5.33.4"
   }
 }
