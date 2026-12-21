@@ -248,9 +248,11 @@ function createSession(context: HistoryEntryContext, source: DocumentChangeSourc
         // Changes during this request may need one more refresh after it finishes.
         if (kind === 'refresh') queuedRefresh = undefined
         return loadHistoryPage(context, kind).pipe(
-          tap(() => {
-            result.next(undefined)
-            result.complete()
+          tap({
+            complete: () => {
+              result.next(undefined)
+              result.complete()
+            },
           }),
           catchError((error: unknown) => {
             setEntryError(context, error)

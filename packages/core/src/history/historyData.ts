@@ -2,7 +2,7 @@
 
 import {type SanityClient} from '@sanity/client'
 import {type TransactionLogEventWithEffects} from '@sanity/types'
-import {catchError, defer, EMPTY, expand, last, map, type Observable, of} from 'rxjs'
+import {catchError, defer, EMPTY, expand, map, type Observable, of} from 'rxjs'
 
 import {
   fetchDocumentTransactions,
@@ -11,6 +11,8 @@ import {
 } from './historyClient'
 import {type ResolvedDocumentHistoryRequest} from './historyOptions'
 import {mergeRawDocumentEvents} from './normalizeHistoryEvents'
+
+const MAX_OPEN_EDIT_PAGES_PER_LOAD = 10
 
 /** Raw lifecycle streams accumulated across history pages. */
 export type HistoryStreams = Record<string, RawDocumentHistoryEvent[]>
@@ -40,21 +42,33 @@ function fetchOpenEditsBatch(
       targetDocumentId: target,
       fromTransaction: cursor ?? fromTransaction,
       ...(cursor ? {skipFromCursor: true} : {}),
+      maxPages: 1,
     }),
   ).pipe(
-    map(({transactions, truncated}) => ({
-      open: {
-        fromTransaction,
-        transactions: {
-          [target]: Array.from(
-            new Map([...cached, ...transactions].map((tx) => [tx.id, tx])).values(),
-          ),
+    map(({transactions, truncated}) => {
+      const more = truncated && transactions.length > 0 && transactions.at(-1)?.id !== cursor
+      return {
+        open: {
+          fromTransaction,
+          transactions: {
+            [target]: Array.from(
+              new Map([...cached, ...transactions].map((tx) => [tx.id, tx])).values(),
+            ),
+          },
+          ...(truncated
+            ? {
+                error: new Error(
+                  more
+                    ? 'Open document edits are incomplete. Refresh to load more transactions.'
+                    : 'Open document edit pagination did not advance.',
+                ),
+              }
+            : {}),
         },
-        ...(truncated ? {error: new Error('Open document edit pagination did not advance.')} : {}),
-      },
-      // Stop if pagination cannot advance, even if the server reports more data.
-      more: truncated && transactions.length > 0 && transactions.at(-1)?.id !== cursor,
-    })),
+        // Stop if pagination cannot advance, even if the server reports more data.
+        more,
+      }
+    }),
     catchError((error: unknown) =>
       of({open: {fromTransaction, transactions: {[target]: cached}, error}, more: false}),
     ),
@@ -100,7 +114,7 @@ function isOpenEvent(
 
 /**
  * Fetches new transactions for an open draft/version, retaining cached edits on failure.
- * Continues truncated batches until caught up or pagination stops advancing.
+ * Emits each page, fetching at most ten pages per load. Later loads resume from the cached cursor.
  */
 export function fetchHistoryOpenEdits(
   client: SanityClient,
@@ -128,8 +142,8 @@ export function fetchHistoryOpenEdits(
       ? (previous.transactions[target] ?? [])
       : []
   return fetchOpenEditsBatch(client, target, newest.versionRevisionId, cached).pipe(
-    expand((batch) =>
-      batch.more
+    expand((batch, index) =>
+      batch.more && index + 1 < MAX_OPEN_EDIT_PAGES_PER_LOAD
         ? fetchOpenEditsBatch(
             client,
             target,
@@ -138,7 +152,6 @@ export function fetchHistoryOpenEdits(
           )
         : EMPTY,
     ),
-    last(),
     map((batch) => batch.open),
   )
 }

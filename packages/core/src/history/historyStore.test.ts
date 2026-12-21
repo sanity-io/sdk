@@ -893,6 +893,7 @@ describe('foundation integration', () => {
         targetDocumentId: target,
         fromTransaction: 'edit-1',
         skipFromCursor: true,
+        maxPages: 1,
       })
       expect(source.getCurrent()).toEqual(before)
       expect(getDocumentHistoryErrorState(instance, options).getCurrent()).toBeUndefined()
@@ -900,7 +901,7 @@ describe('foundation integration', () => {
     },
   )
 
-  it('catches up beyond ten transaction pages and reads only new transactions on live refresh', async () => {
+  it('bounds transaction pages per load and resumes until caught up', async () => {
     const actual = await vi.importActual<typeof import('./historyClient')>('./historyClient')
     vi.mocked(fetchDocumentTransactions).mockImplementation(actual.fetchDocumentTransactions)
     const transactions = Array.from({length: 650}, (_, index) => ({
@@ -920,7 +921,14 @@ describe('foundation integration', () => {
     vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
     const source = getDocumentHistoryState(instance, HANDLE)
     const stop = source.subscribe()
+    await resolveDocumentHistory(instance, HANDLE)
+    expect(request).toHaveBeenCalledTimes(10)
+    expect(source.getCurrent()?.[0]?.revision?.id).toBe('edit-490')
+    expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toEqual(
+      expect.objectContaining({message: expect.stringContaining('incomplete')}),
+    )
     await refetchDocumentHistory(instance, HANDLE)
+    expect(request.mock.calls.length).toBeLessThanOrEqual(20)
     expect(source.getCurrent()?.[0]?.revision?.id).toBe('edit-649')
     expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toBeUndefined()
     const calls = request.mock.calls.length
@@ -933,6 +941,47 @@ describe('foundation integration', () => {
       expect.objectContaining({query: expect.objectContaining({fromTransaction: 'edit-649'})}),
     )
     expect(source.getCurrent()?.[0]?.revision?.id).toBe('latest')
+    stop()
+  })
+
+  it('publishes each transaction page while keeping the refresh pending until its bounded load completes', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(page({'drafts.book-1': [CREATED]}, 'older')),
+    )
+    const source = getDocumentHistoryState(instance, HANDLE)
+    const stop = source.subscribe()
+    await resolveDocumentHistory(instance, HANDLE)
+    const batches = Array.from(
+      {length: 10},
+      () => new Subject<{transactions: TransactionLogEventWithEffects[]; truncated: boolean}>(),
+    )
+    for (const batch of batches) vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(batch)
+    const refresh = refetchDocumentHistory(instance, HANDLE)
+    let settled = false
+    void refresh.then(() => {
+      settled = true
+    })
+    const more = loadMoreDocumentHistory(instance, HANDLE)
+    batches[0]!.next({transactions: [transaction()], truncated: true})
+    batches[0]!.complete()
+    expect(source.getCurrent()?.[0]?.revision?.id).toBe('edit-1')
+    // Settle promise callbacks to expose a refresh incorrectly resolved by its first page.
+    await vi.runAllTimersAsync()
+    expect(settled).toBe(false)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
+    for (let index = 1; index < batches.length; index++) {
+      batches[index]!.next({transactions: [transaction(`edit-${index + 1}`)], truncated: true})
+      batches[index]!.complete()
+    }
+    await Promise.all([refresh, more])
+    expect(settled).toBe(true)
+    expect(source.getCurrent()?.[0]?.revision?.id).toBe('edit-10')
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(11)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenLastCalledWith(client, {
+      documentIds: ['book-1', 'drafts.book-1'],
+      limit: 100,
+      nextCursor: 'older',
+    })
     stop()
   })
 
@@ -970,6 +1019,7 @@ describe('foundation integration', () => {
       targetDocumentId: 'drafts.book-1',
       fromTransaction: 'edit-2',
       skipFromCursor: true,
+      maxPages: 1,
     })
     expect(
       source
@@ -1020,6 +1070,7 @@ describe('foundation integration', () => {
         expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(client, {
           targetDocumentId: 'drafts.book-1',
           fromTransaction: 'recreated',
+          maxPages: 1,
         })
       }
       stop()
@@ -1137,6 +1188,7 @@ describe('foundation integration', () => {
     expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(client, {
       targetDocumentId: 'versions.winter.book-1',
       fromTransaction: 'draft-created',
+      maxPages: 1,
     })
     expect(getDocumentHistoryState(instance, options).getCurrent()?.[0]).toMatchObject({
       action: 'created',
@@ -1155,6 +1207,7 @@ describe('foundation integration', () => {
     expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(client, {
       targetDocumentId: 'drafts.book-1',
       fromTransaction: 'draft-created',
+      maxPages: 1,
     })
   })
 
