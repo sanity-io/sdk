@@ -81,10 +81,14 @@ export interface UseDocumentHistoryResult {
 const FALLBACK_OPTIONS: DocumentHistoryOptions = {documentId: '', documentType: ''}
 
 function createDeferredHistoryEntry(key: string) {
-  const controller = new AbortController()
+  let controller = new AbortController()
   return {
     key,
-    signal: controller.signal,
+    getSignal: () => {
+      // Activity and StrictMode can clean up effects while preserving this entry.
+      if (controller.signal.aborted) controller = new AbortController()
+      return controller.signal
+    },
     abort: () => controller.abort(),
   }
 }
@@ -159,7 +163,7 @@ function useDeferredHistoryOptions(normalized: DocumentHistoryOptions) {
 
   const activeOptions = useMemo(() => parseDocumentHistoryOptionsKey(deferred.key), [deferred.key])
 
-  return {activeOptions, signal: deferred.signal, isTransitionPending}
+  return {activeOptions, getSignal: deferred.getSignal, isTransitionPending}
 }
 
 function useHistorySnapshot(
@@ -202,14 +206,11 @@ function useHistorySnapshot(
 
 function useHistoryActions(instance: SanityInstance, activeOptions: DocumentHistoryOptions) {
   const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const [, startLoadMoreTransition] = useTransition()
 
   const loadMore = useCallback(() => {
     setIsLoadingMore(true)
     const clearLoading = () => setIsLoadingMore(false)
-    startLoadMoreTransition(() =>
-      loadMoreDocumentHistory(instance, activeOptions).then(clearLoading, clearLoading),
-    )
+    void loadMoreDocumentHistory(instance, activeOptions).then(clearLoading, clearLoading)
   }, [activeOptions, instance])
 
   const refetch = useCallback(
@@ -225,7 +226,7 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
   trackHookUsage(instance, 'useDocumentHistory')
 
   const {normalized, validationError} = useNormalizedDocumentHistoryOptions(options)
-  const {activeOptions, signal, isTransitionPending} = useDeferredHistoryOptions(normalized)
+  const {activeOptions, getSignal, isTransitionPending} = useDeferredHistoryOptions(normalized)
   const {events, hasMore, error} = useHistorySnapshot(
     instance,
     activeOptions,
@@ -250,7 +251,7 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
     throw validationError
   }
   if (events === undefined) {
-    throw resolveDocumentHistory(instance, {...activeOptions, signal})
+    throw resolveDocumentHistory(instance, {...activeOptions, signal: getSignal()})
   }
 
   return result
