@@ -18,12 +18,15 @@ import {
 export interface HistoryEntry {
   request: ResolvedDocumentHistoryRequest
   subscribers: string[]
+  // Keeps imperative calls alive without treating them as readers that need retries.
+  imperativeSubscribers: string[]
   raw: HistoryStreams
   open: HistoryOpenEdits
   authors: Record<string, DocumentHistoryAuthor>
   data?: DocumentHistoryEvent[]
   nextCursor: string
   error?: unknown
+  listenerError?: unknown
 }
 
 /** All requested timelines for a single resource. */
@@ -71,14 +74,17 @@ export function setEntryError({state, entryKey}: HistoryEntryContext, error: unk
 export function subscribeHistoryEntry(
   {state, instance}: HistoryStoreContext,
   options: DocumentHistoryOptions,
+  kind: 'reader' | 'imperative' = 'reader',
 ): () => void {
   const request = resolveDocumentHistoryRequest(instance, options)
   const entryKey = getHistoryEntryKey(request)
   const id = randomId(16)
+  const subscriberKey = kind === 'imperative' ? 'imperativeSubscribers' : 'subscribers'
   state.set('addHistorySubscriber', (previous) => {
     const entry = previous.entries[entryKey] ?? {
       request,
       subscribers: [],
+      imperativeSubscribers: [],
       raw: {},
       open: {transactions: {}},
       authors: {},
@@ -87,7 +93,7 @@ export function subscribeHistoryEntry(
     return {
       entries: {
         ...previous.entries,
-        [entryKey]: {...entry, subscribers: [...entry.subscribers, id]},
+        [entryKey]: {...entry, [subscriberKey]: [...entry[subscriberKey], id]},
       },
     }
   })
@@ -96,11 +102,15 @@ export function subscribeHistoryEntry(
     setCleanupTimeout(() => {
       state.set('removeHistorySubscriber', (previous) => {
         const entry = previous.entries[entryKey]
-        if (!entry?.subscribers.includes(id)) return previous
-        const subscribers = entry.subscribers.filter((subscriber) => subscriber !== id)
+        if (!entry?.[subscriberKey].includes(id)) return previous
+        const updated = {
+          ...entry,
+          [subscriberKey]: entry[subscriberKey].filter((subscriber) => subscriber !== id),
+        }
         const entries = {...previous.entries}
-        if (subscribers.length) entries[entryKey] = {...entry, subscribers}
-        else delete entries[entryKey]
+        if (updated.subscribers.length || updated.imperativeSubscribers.length) {
+          entries[entryKey] = updated
+        } else delete entries[entryKey]
         return {entries}
       })
     }, UPSTREAM_CLOSE_DELAY_MS)

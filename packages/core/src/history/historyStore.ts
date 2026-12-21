@@ -44,7 +44,6 @@ import {
 } from '../store/createStateSourceAction'
 import {type StoreState} from '../store/createStoreState'
 import {defineStore} from '../store/defineStore'
-import {AbortError} from '../utils/abortError'
 import {collectHistoryAuthorIds, resolveHistoryAuthors} from './historyAuthors'
 import {fetchDocumentsHistoryEvents} from './historyClient'
 import {fetchHistoryOpenEdits, mergeHistoryStreams} from './historyData'
@@ -121,6 +120,21 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
       request: {resource, targetDocumentIds: documentIds, limit},
     } = before
     let failure: unknown
+    const failures = new Subject<{error: unknown} | undefined>()
+    // Imperative calls retain the entry, but only readers justify retrying a failed request.
+    const stopUnwatchedRetry = failures.pipe(
+      switchMap((failed) =>
+        failed
+          ? context.state.observable.pipe(
+              filter((state) => !state.entries[context.entryKey]?.subscribers.length),
+              first(),
+              map(() => {
+                throw failed.error
+              }),
+            )
+          : EMPTY,
+      ),
+    )
     // Reacquire the client on every retry so credential changes can recover the request.
     return defer(() =>
       getClientState(context.instance, {
@@ -137,6 +151,10 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
         ),
       ),
     ).pipe(
+      tap({
+        error: (error: unknown) => failures.next({error}),
+        next: () => failures.next(undefined),
+      }),
       retryRead(getClientAuthState(context.instance), (error) => {
         failure = error
         setEntryError(context, error)
@@ -161,6 +179,7 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
           map(() => undefined),
         )
       }),
+      takeUntil(stopUnwatchedRetry),
     )
   })
 }
@@ -196,7 +215,9 @@ function watchAuthors(context: HistoryEntryContext) {
  */
 function watchChanges(context: HistoryEntryContext, source: DocumentChangeSource) {
   return source.observe(currentEntry(context).request.targetDocumentIds).pipe(
-    retryRead(getClientAuthState(context.instance), (error) => setEntryError(context, error)),
+    retryRead(getClientAuthState(context.instance), (listenerError) =>
+      updateHistoryEntry(context.state, context.entryKey, (entry) => ({...entry, listenerError})),
+    ),
     // A connected signal after a retry may follow missed mutations.
     scan(
       (previous, event) => ({
@@ -214,11 +235,14 @@ function createSession(context: HistoryEntryContext, source: DocumentChangeSourc
   const commands = new Subject<Command>()
   const pending = new Set<AsyncSubject<void>>()
   let loadMore: Promise<void> | undefined
+  let queuedRefresh: Promise<void> | undefined
 
   const subscription = commands
     .pipe(
-      concatMap(({kind, result}) =>
-        loadHistoryPage(context, kind).pipe(
+      concatMap(({kind, result}) => {
+        // Changes during this request may need one more refresh after it finishes.
+        if (kind === 'refresh') queuedRefresh = undefined
+        return loadHistoryPage(context, kind).pipe(
           tap(() => {
             result.next(undefined)
             result.complete()
@@ -229,16 +253,18 @@ function createSession(context: HistoryEntryContext, source: DocumentChangeSourc
             return EMPTY
           }),
           finalize(() => pending.delete(result)),
-        ),
-      ),
+        )
+      }),
     )
     .subscribe()
 
   const enqueue = (kind: HistoryLoadMode): Promise<void> => {
     if (kind === 'more' && loadMore) return loadMore
+    if (kind === 'refresh' && queuedRefresh) return queuedRefresh
     const result = new AsyncSubject<void>()
     const promise = firstValueFrom(result)
     pending.add(result)
+    if (kind === 'refresh') queuedRefresh = promise
     commands.next({kind, result})
     if (kind === 'more') {
       loadMore = promise
@@ -253,7 +279,7 @@ function createSession(context: HistoryEntryContext, source: DocumentChangeSourc
     merge(
       watchAuthors(context),
       watchChanges(context, source).pipe(
-        concatMap(() => defer(() => enqueue('refresh')).pipe(catchError(() => EMPTY))),
+        switchMap(() => defer(() => enqueue('refresh')).pipe(catchError(() => EMPTY))),
       ),
     ).subscribe(),
   )
@@ -264,7 +290,7 @@ function createSession(context: HistoryEntryContext, source: DocumentChangeSourc
       subscription.unsubscribe()
       commands.complete()
       for (const result of unfinished) {
-        result.error(new AbortError('History entry disposed.'))
+        result.error(new DOMException('The operation was aborted.', 'AbortError'))
       }
     },
   }
@@ -353,20 +379,21 @@ export const getDocumentHistoryHasMoreState = createHistoryReader((entry) =>
 
 /**
  * Non-fatal transaction, pagination, refetch, or listener failure after history loads.
+ * Load and open-edit failures take precedence over listener failures.
  *
  * @internal
  */
 export const getDocumentHistoryErrorState = createHistoryReader((entry) =>
-  entry?.data ? entry.error : undefined,
+  entry?.data ? (entry.error ?? entry.listenerError) : undefined,
 )
 
 function abortStream(signal?: AbortSignal) {
   return signal
     ? defer(() => {
-        if (signal.aborted) throw new AbortError()
+        if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
         return fromEvent(signal, 'abort').pipe(
           tap(() => {
-            throw new AbortError()
+            throw new DOMException('The operation was aborted.', 'AbortError')
           }),
         )
       })
@@ -401,7 +428,7 @@ function enqueueHistoryLoad(
   )
   const existed = Boolean(context.state.get().entries[entryKey])
   if (kind === 'more' && !existed) return Promise.resolve()
-  const release = subscribeHistoryEntry(context, scopedOptions)
+  const release = subscribeHistoryEntry(context, scopedOptions, 'imperative')
   const session = sessionsByStore.get(context.state)!.get(entryKey)!
   const promise = existed ? session.enqueue(kind) : session.initial!
   promise.then(release, release)

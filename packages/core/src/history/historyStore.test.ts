@@ -110,8 +110,8 @@ beforeEach(() => {
   vi.mocked(acquireDocumentChangeSource).mockReturnValue({
     observe: (ids) => {
       const watched = new Set(ids)
-      return changes.pipe(
-        filter((event) => event.type !== 'mutation' || watched.has(event.documentId)),
+      return defer(() =>
+        changes.pipe(filter((event) => event.type !== 'mutation' || watched.has(event.documentId))),
       )
     },
     release,
@@ -228,6 +228,67 @@ describe('history loading and paging', () => {
 })
 
 describe('partial failures and retry', () => {
+  it('keeps listener failures non-fatal before data loads and visible after successful reads', async () => {
+    const firstPage = new Subject<Page>()
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(firstPage)
+    const source = getDocumentHistoryState(instance, HANDLE)
+    const stop = source.subscribe()
+    const failure = new Error('listener stopped')
+    changes.error(failure)
+    expect(source.getCurrent()).toBeUndefined()
+    firstPage.next(page({}, 'older'))
+    firstPage.complete()
+    expect(source.getCurrent()).toEqual([])
+    const error = getDocumentHistoryErrorState(instance, HANDLE)
+    expect(error.getCurrent()).toBe(failure)
+    await loadMoreDocumentHistory(instance, HANDLE)
+    expect(error.getCurrent()).toBe(failure)
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(error.getCurrent()).toBe(failure)
+    stop()
+  })
+
+  it.each(['page', 'truncation'] as const)(
+    'preserves a %s error across listener failure and recovery',
+    async (kind) => {
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+      vi.mocked(fetchDocumentTransactions).mockReturnValue(
+        of({transactions: [], truncated: kind === 'truncation'}),
+      )
+      const stop = getDocumentHistoryState(instance, HANDLE).subscribe()
+      await resolveDocumentHistory(instance, HANDLE)
+      if (kind === 'page') {
+        const failure = new Error('page unavailable')
+        vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(throwError(() => failure))
+        await expect(refetchDocumentHistory(instance, HANDLE)).rejects.toBe(failure)
+      }
+      const error = getDocumentHistoryErrorState(instance, HANDLE)
+      const before = error.getCurrent()
+      expect(before).toBeInstanceOf(Error)
+      changes.error(new ClientError({statusCode: 401, headers: {}, body: {message: 'expired'}}))
+      expect(error.getCurrent()).toBe(before)
+      changes = new Subject()
+      credential.next(Promise.resolve({token: 'replacement'}))
+      changes.next({type: 'connected'})
+      expect(error.getCurrent()).toBe(before)
+      stop()
+    },
+  )
+
+  it('clears a listener error when the listener recovers', async () => {
+    const stop = getDocumentHistoryState(instance, HANDLE).subscribe()
+    await resolveDocumentHistory(instance, HANDLE)
+    const failure = new ClientError({statusCode: 401, headers: {}, body: {message: 'expired'}})
+    const error = getDocumentHistoryErrorState(instance, HANDLE)
+    changes.error(failure)
+    expect(error.getCurrent()).toBe(failure)
+    changes = new Subject()
+    credential.next(Promise.resolve({token: 'replacement'}))
+    changes.next({type: 'connected'})
+    expect(error.getCurrent()).toBeUndefined()
+    stop()
+  })
+
   it('shows lifecycle events before users resolve, then fills in profiles', async () => {
     let finish!: (pages: SanityUserResponse[]) => void
     vi.mocked(users.resolveState).mockReturnValue(
@@ -361,6 +422,157 @@ describe('partial failures and retry', () => {
 })
 
 describe('live refresh and lifetime', () => {
+  it.each([
+    ['refresh', 401],
+    ['refresh', 503],
+    ['more', 401],
+    ['more', 503],
+  ] as const)(
+    'stops a %s retry after a %s when the last reader leaves',
+    async (kind, statusCode) => {
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(of(page({}, 'older')))
+      const source = getDocumentHistoryState(instance, HANDLE)
+      const stop = source.subscribe()
+      await resolveDocumentHistory(instance, HANDLE)
+      const failure =
+        statusCode === 401
+          ? new ClientError({statusCode, headers: {}, body: {message: 'expired'}})
+          : new ServerError({statusCode, headers: {}, body: {message: 'busy'}})
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(throwError(() => failure))
+      const pending =
+        kind === 'more'
+          ? loadMoreDocumentHistory(instance, HANDLE)
+          : refetchDocumentHistory(instance, HANDLE)
+      const rejected = expect(pending).rejects.toBe(failure)
+      let settled = false
+      void pending.catch(() => {
+        settled = true
+      })
+      // Keep a reader through several retry backoffs (or the wait for a new token).
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(settled).toBe(false)
+      expect(changes.observed).toBe(true)
+      stop()
+      // History subscribers are removed after the one-second remount grace period.
+      await vi.advanceTimersByTimeAsync(1000)
+      await rejected
+      const calls = vi.mocked(fetchDocumentsHistoryEvents).mock.calls.length
+      await vi.runAllTimersAsync()
+      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(calls)
+      expect(changes.observed).toBe(false)
+      expect(source.getCurrent()).toBeUndefined()
+    },
+  )
+
+  it.each([401, 503])('rejects an unwatched imperative load after a %s', async (statusCode) => {
+    const failure =
+      statusCode === 401
+        ? new ClientError({statusCode, headers: {}, body: {message: 'expired'}})
+        : new ServerError({statusCode, headers: {}, body: {message: 'busy'}})
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(throwError(() => failure))
+    await expect(refetchDocumentHistory(instance, HANDLE)).rejects.toBe(failure)
+    await vi.runAllTimersAsync()
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledOnce()
+    expect(changes.observed).toBe(false)
+  })
+
+  it('keeps retrying when a reader returns during the grace period', async () => {
+    const source = getDocumentHistoryState(instance, HANDLE)
+    const stop = source.subscribe()
+    await resolveDocumentHistory(instance, HANDLE)
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
+      throwError(() => new ClientError({statusCode: 401, headers: {}, body: {message: 'expired'}})),
+    )
+    const pending = refetchDocumentHistory(instance, HANDLE)
+    stop()
+    await vi.advanceTimersByTimeAsync(999)
+    const stopAgain = source.subscribe()
+    await vi.advanceTimersByTimeAsync(1000)
+    credential.next(Promise.resolve({token: 'replacement'}))
+    await pending
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
+    expect(changes.observed).toBe(true)
+    stopAgain()
+  })
+
+  it.each(['initial', 'more', 'refresh'] as const)(
+    'coalesces live refreshes while the %s request is pending',
+    async (kind) => {
+      const firstPage = new Subject<Page>()
+      if (kind !== 'initial') {
+        vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(of(page({}, 'older')))
+      }
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(firstPage)
+      const stop = getDocumentHistoryState(instance, HANDLE).subscribe()
+      const loading =
+        kind === 'initial'
+          ? resolveDocumentHistory(instance, HANDLE)
+          : kind === 'more'
+            ? loadMoreDocumentHistory(instance, HANDLE)
+            : refetchDocumentHistory(instance, HANDLE)
+      const calls = kind === 'initial' ? 1 : 2
+      for (let index = 0; index < 5; index++) {
+        changes.next(mutation())
+        // Each mutation passes through the one-second live-change throttle.
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(calls)
+      firstPage.next(page())
+      firstPage.complete()
+      await loading
+      await vi.runAllTimersAsync()
+      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(calls + 1)
+      changes.next(mutation())
+      await vi.runAllTimersAsync()
+      expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(calls + 2)
+      stop()
+    },
+  )
+
+  it('runs only one queued refresh after a transient outage recovers', async () => {
+    const stop = getDocumentHistoryState(instance, HANDLE).subscribe()
+    await resolveDocumentHistory(instance, HANDLE)
+    const failure = new ServerError({statusCode: 503, headers: {}, body: {message: 'busy'}})
+    let outage = true
+    vi.mocked(fetchDocumentsHistoryEvents).mockImplementation(() =>
+      outage ? throwError(() => failure) : of(page({'book-1': [PUBLISHED]})),
+    )
+    for (let index = 0; index < 6; index++) {
+      changes.next(mutation())
+      // Keep emitting across throttle windows while retryRead backs off.
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+    const calls = vi.mocked(fetchDocumentsHistoryEvents).mock.calls.length
+    outage = false
+    // Finish the outstanding retry and any work queued during the outage.
+    await vi.runAllTimersAsync()
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(calls + 2)
+    expect(getDocumentHistoryState(instance, HANDLE).getCurrent()?.[0]?.action).toBe('published')
+    stop()
+  })
+
+  it('shares queued refetches but queues another once the refresh starts', async () => {
+    const firstPage = new Subject<Page>()
+    const nextPage = new Subject<Page>()
+    vi.mocked(fetchDocumentsHistoryEvents)
+      .mockReturnValueOnce(firstPage)
+      .mockReturnValueOnce(nextPage)
+    const stop = getDocumentHistoryState(instance, HANDLE).subscribe()
+    const first = refetchDocumentHistory(instance, HANDLE)
+    expect(refetchDocumentHistory(instance, HANDLE)).toBe(first)
+    firstPage.next(page())
+    firstPage.complete()
+    const next = refetchDocumentHistory(instance, HANDLE)
+    expect(next).not.toBe(first)
+    expect(refetchDocumentHistory(instance, HANDLE)).toBe(next)
+    nextPage.next(page())
+    nextPage.complete()
+    await Promise.all([first, next])
+    await vi.runAllTimersAsync()
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(3)
+    stop()
+  })
+
   it('throttles matching changes and resyncs, retaining older pages and the pagination cursor', async () => {
     vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
       of(page({'drafts.book-1': [CREATED]}, 'older')),
@@ -675,6 +887,7 @@ describe('foundation integration', () => {
   })
 
   it('retries with the current client after the credential changes', async () => {
+    const stop = getDocumentHistoryState(instance, HANDLE).subscribe()
     const replacement = {} as SanityClient
     vi.mocked(fetchDocumentsHistoryEvents)
       .mockReturnValueOnce(
@@ -684,7 +897,7 @@ describe('foundation integration', () => {
       )
       .mockReturnValueOnce(of(page({'book-1': [PUBLISHED]})))
     const pending = refetchDocumentHistory(instance, HANDLE)
-    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(1)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(2)
     vi.mocked(getClientState).mockReturnValue({
       observable: of(replacement),
       getCurrent: () => replacement,
@@ -696,6 +909,7 @@ describe('foundation integration', () => {
       documentIds: ['book-1', 'drafts.book-1'],
       limit: 100,
     })
+    stop()
   })
 
   it('refreshes on a connected signal after the shared source has reconnected', async () => {
