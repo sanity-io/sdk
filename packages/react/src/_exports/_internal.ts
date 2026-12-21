@@ -15,5 +15,4 @@ export {
   loadMoreDocumentHistory,
   refetchDocumentHistory,
   resolveDocumentHistory,
-  type ResolveDocumentHistoryOptions,
 } from '@sanity/sdk/_internal'

@@ -72,7 +72,7 @@ export interface UseDocumentHistoryResult {
   isPending: boolean
   /** Non-fatal error from a background reload, listener failure, or `loadMore` after initial load. */
   error: unknown
-  /** Loads the next page of older history events inside a transition. */
+  /** Loads the next page of older history events. Failures are exposed through `error`. */
   loadMore: () => void
   /** Reloads the latest history events from the server. */
   refetch: () => Promise<void>
@@ -233,6 +233,18 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
   )
   const {isLoadingMore, loadMore, refetch} = useHistoryActions(instance, activeOptions)
 
+  const result = useMemo(
+    () => ({
+      data: events ?? [],
+      hasMore,
+      isPending: isTransitionPending || isLoadingMore,
+      error,
+      loadMore,
+      refetch,
+    }),
+    [error, events, hasMore, isTransitionPending, isLoadingMore, loadMore, refetch],
+  )
+
   // All hooks have run unconditionally — safe to throw validation or suspense promises now.
   if (validationError) {
     throw validationError
@@ -241,19 +253,7 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
     throw resolveDocumentHistory(instance, {...activeOptions, signal})
   }
 
-  const isPending = isTransitionPending || isLoadingMore
-
-  return useMemo(
-    () => ({
-      data: events,
-      hasMore,
-      isPending,
-      error,
-      loadMore,
-      refetch,
-    }),
-    [error, events, hasMore, isPending, loadMore, refetch],
-  )
+  return result
 }
 
 /**
@@ -268,10 +268,11 @@ function useDocumentHistoryImpl(options: UseDocumentHistoryOptions): UseDocument
  *
  * Combines Content Lake `/events` milestones with open draft and release version edit events
  * fetched automatically from `/transactions`, updates them live as edits arrive, and resolves
- * author profiles in batches. Copy-scoped events (`created`, `edited`, `discarded`) include
+ * author profiles in batches. Lifecycle rows become available first; open edits and author
+ * profiles fill in as their requests finish. Copy-scoped events (`created`, `edited`, `discarded`) include
  * `state` (`'draft' | 'published' | 'version'`).
  *
- * Suspends until the initial timeline has loaded. Changing the document, release perspective,
+ * Suspends until the initial lifecycle history has loaded. Changing the document, release perspective,
  * or `limit` runs inside a React transition so previously loaded events remain visible with
  * `isPending: true` while the new timeline loads.
  *
