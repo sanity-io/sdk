@@ -1,8 +1,10 @@
 import {DocumentId, getDraftId, getPublishedId, getVersionId, isVersionId} from '@sanity/id-utils'
 
-import {type DocumentResource, type PerspectiveHandle} from '../config/sanityConfig'
+import {type DocumentResource} from '../config/sanityConfig'
 import {getEffectiveDocumentModel} from '../document/resourceRules'
 import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
+import {createResourceKey} from '../store/createActionBinder'
+import {type SanityInstance} from '../store/createSanityInstance'
 import {type DocumentHistoryOptions} from './types'
 
 /**
@@ -47,16 +49,17 @@ export interface ResolvedDocumentHistoryRequest extends DocumentHistoryOptions {
 
 /**
  * Resolves {@link DocumentHistoryOptions} into a timeline mode and the exact Content Lake
- * document IDs to request from `/history/events/documents/<ids>`. Resource and perspective
- * should already be resolved by the binder (usually `key.resource` and a passed perspective).
+ * document IDs to request from `/history/events/documents/<ids>`, resolving resource and
+ * perspective defaults from the instance when the options omit them.
  *
  * @internal
  */
 export function resolveDocumentHistoryRequest(
-  resource: DocumentResource,
-  perspective: NonNullable<PerspectiveHandle['perspective']>,
+  instance: SanityInstance,
   options: DocumentHistoryOptions,
 ): ResolvedDocumentHistoryRequest {
+  const {resource} = createResourceKey(instance, options.resource)
+  const perspective = options.perspective ?? instance.config.perspective ?? 'drafts'
   const docId = DocumentId(options.documentId)
   const publishedId = getPublishedId(docId)
   const draftId = getDraftId(docId)

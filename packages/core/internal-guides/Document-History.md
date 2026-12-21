@@ -2,17 +2,20 @@
 
 This guide is for SDK contributors working on the history foundation in [`packages/core/src/history`](../src/history).
 
-It explains how lifecycle events and transaction logs become a timeline. The types and helpers in this directory are internal; this guide describes the current implementation rather than a public hook contract.
+It explains how lifecycle events and transaction logs become a timeline. The types, store actions, and helpers in this directory are internal; this guide describes the current implementation rather than a public hook contract.
 
 ## Where to start
 
-| File                                                                              | Responsibility                                                            |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [`historyOptions.ts`](../src/history/historyOptions.ts)                           | Resolve resource rules, perspective, and document IDs into a request mode |
-| [`historyClient.ts`](../src/history/historyClient.ts)                             | Fetch lifecycle event pages and transaction logs                          |
-| [`normalizeHistoryEvents.ts`](../src/history/normalizeHistoryEvents.ts)           | Map events, link revisions, group edits, and merge streams                |
-| [`types.ts`](../src/history/types.ts)                                             | Define the normalized event contract                                      |
-| [`normalizeHistoryEvents.test.ts`](../src/history/normalizeHistoryEvents.test.ts) | Examples and regression coverage for the timeline rules                   |
+| File                                                                    | Responsibility                                                            |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [`historyOptions.ts`](../src/history/historyOptions.ts)                 | Resolve resource rules, perspective, and document IDs into a request mode |
+| [`historyClient.ts`](../src/history/historyClient.ts)                   | Make HTTP requests and parse lifecycle pages and transaction logs         |
+| [`normalizeHistoryEvents.ts`](../src/history/normalizeHistoryEvents.ts) | Map events, link revisions, group edits, and merge streams                |
+| [`types.ts`](../src/history/types.ts)                                   | Define the normalized event contract                                      |
+| [`historyStore.ts`](../src/history/historyStore.ts)                     | Load, paginate, and refresh entries in one resource store                 |
+| [`historyStoreState.ts`](../src/history/historyStoreState.ts)           | Key entries and manage their subscribers and cleanup                      |
+| [`historyData.ts`](../src/history/historyData.ts)                       | Fetch open edits and merge raw streams                                    |
+| [`historyAuthors.ts`](../src/history/historyAuthors.ts)                 | Resolve authors through the shared users cache                            |
 
 ## Terms
 
@@ -45,17 +48,19 @@ flowchart TD
 These normalizer helpers do not orchestrate loading themselves. A caller will supply accumulated event pages,
 resolved authors, and optional open transactions.
 
-`fetchDocumentsHistoryEvents` fetches one page and returns a cursor.
+## Store loading and lifetime
 
-`mergeRawDocumentEvents` reconciles two lists for a single copy (for example, pages of an API response), deduplicating known events and preserving relative order for equal timestamps. If the same event shows up in both lists, the normalizer will use the event from the first, but may use the same event from the secondary list to fill missing version revision, release, and contributor metadata. Draft/version events
-take precedence over duplicates from published history.
+Each history store (one per dataset resource) holds entries keyed by document handle, timeline mode (`drafts`, `version`, `liveEdit`, etc.), and page size. Each store shares one connection to the resource's mutation listener shared with the document store, listening to document changes so history can be re-fetched when documents the store is listening for have changed.
 
-`fetchDocumentTransactions` follows forward pagination in 50-entry pages, up to `maxPages` (currently, default 10). Its `truncated` flag means more transactions may remain; normalization cannot recover missing pages.
+As in the projection and comments stores, subscriber IDs identify the entries being read. Adding an entry starts observing its document changes; removing it stops that observation.
+
+The first page of lifecycle events will be visible before transaction or user requests finish. Open draft/version edits start at the newest known creation or unpublish revision and are fetched chronologically. Each load makes at most ten transaction requests of up to 50 entries each, publishing accumulated edits after every page. If more transactions remain, the store retains the fetched edits and reports a non-fatal incomplete-history error. A later live refresh or explicit refetch resumes after the last cached transaction with `skipFromCursor`, rather than reading the same pages again. Reaching the end clears that error. The full open edit cycle therefore accumulates across loads; one load does not necessarily reach its newest edits.
+
+Author lookup runs independently through the shared users cache. Rows start with ID-only authors, then receive names and avatars.
+
+`loadMoreDocumentHistory` follows the lifecycle events API cursor. Matching mutations and resync signals trigger a newest-page refresh after a one-second throttle. This merges the result into the loaded lifecycle streams and appends newly fetched open transactions. The transaction cache resets when the open edit cycle's creation or unpublish revision changes, or when the cycle closes. Explicit refetch does the same immediately. Operations are serialized per entry; refresh promises settle after their bounded transaction load completes, while timeline readers receive each transaction page as it arrives. Refresh retains the cursor for the oldest loaded lifecycle page; it does not walk back to fill gaps if more than one page arrived between refreshes.
 
 ## Which copies enter the timeline?
-
-`resolveDocumentHistoryRequest` chooses the mode before normalization. Resource storage rules
-take precedence over the caller's `liveEdit` hint.
 
 | Mode       | Requested lifecycle streams                  | Normalized timeline                                                                                                                                            |
 | ---------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -86,7 +91,7 @@ For version creation and discard, a nonempty release ID (or the release-mode fal
 
 Open edits infer their state from the newest known creation or unpublish event on their timeline, defaulting to `version` otherwise. They take release metadata from the newest known event without assuming that the ID scope is a release.
 
-`state` belongs to document-copy-scoped actions (`created`, `edited`, `discarded`). Publication, unpublication, and deletion are lifecycle milestones without a `state` field, since they affect multiple document copies. Publication also maps its "cause" to `document`, `release`, or `schedule`.
+`state` belongs to document-copy-scoped actions (`created`, `edited`, `discarded`). Publication, unpublication, and deletion are lifecycle milestones without a `state` field, since they affect multiple document copies. Publication records its cause in `publishCause` as `document`, `release`, or `schedule`.
 
 The event's top-level document handle comes from the caller. `revision.documentId` identifies the exact copy containing the revision. That distinction will be necessary to keep in mind when building revision readers.
 
@@ -130,3 +135,19 @@ Studio also combines lifecycle events with edits synthesized from transactions, 
 - **Group identity vs. revision:** Studio uses the newest transaction ID for both the edit group's identity and its ending revision. That ID is also used for revision selection. The SDK keeps the oldest transaction in the group's event ID for stability as new edits arrive, and puts the ending revision in `revision.id`. A future revision reader or restore operation should use `revision.id`, not the event ID.
 - **Live edits:** Studio only squashes adjacent API live-update events from the same author. The SDK groups them across authors and records the contributors.
 - **Timeline structure:** Studio attaches creation and edit events to their publish/discard event so they can be expanded in the UI. The SDK returns a flat list; it doesn't fetch or nest the historical edits that led up to a publication or discard. The SDK can still be used to build the studio-like experience; we're just trying to be careful about what loads when.
+- **Live-update timing** Studio synthesizes ordinary edit rows directly from incoming mutations. The SDK waits for its throttled history/transaction refresh, adding a network round trip. (sanity/src/core/store/events/getRemoteTransactionsSubscription.ts:78) Studio's implementation is based on confirmed remote mutations, so this might be worth waiting on for the ongoing shared editing implementation work.
+- **Cleared history or missing baselines** Studio can read transactions without a known starting revision
+  and synthesize a historyCleared marker. The SDK currently skips open-edit loading without a baseline
+  and has no equivalent marker. (sanity/packages/sanity/src/core/store/events/getInitialFetchEvents.ts:63)
+- **Transaction limits** Studio keeps paging through the requested transaction range. The SDK fetches at most ten transaction pages per load, publishes each page, and reports incomplete edits if more remain. Later refreshes resume from the cached cursor, so the full open edit cycle can accumulate without one load blocking the entry's queue indefinitely. Studio implementation (sanity/packages/sanity/src/core/store/events/getDocumentTransactions.ts:46)
+- **Failure handling** The SDK preserves lifecycle rows and cached edits from the same open cycle when transaction loading fails, and preserves its cursor after a load-more failure. Studio’s combined loading pipeline can lose the incoming lifecycle page on transaction failure; check with Studio on which approach is preferred (sanity/packages/sanity/src/core/store/events/getInitialFetchEvents.ts:139)
+- **Ordering** Studio explicitly places a publication before the edit it closes, even when their timestamps disagree slightly. The SDK sorts by timestamp first, then action and ID. Studio implementation (sanity/packages/sanity/src/core/store/events/utils.ts:261)
+
+## Possible follow-ups
+
+These are outside the simplified store's scope and can be evaluated as history support expands.
+
+- **Release-stream discovery:** If a combined first page contains no release-version events, the timeline will fall back to drafts. Loading an older page MAY reveal a release stream and change which timeline is shown. Binoy's original PR [#1612](https://github.com/sanity-io/sdk/pull/1612) probes the version stream separately when the first page has a cursor but no version events. This is probably more "correct"; we just need to validate the complexity it adds.
+- **Dedicated open-edit refresh:** Open-edit requests already resume after the last cached transaction, but each refresh also requests the newest lifecycle page. Binoy's #1612 has a separate transaction tail channel that could avoid that lifecycle request for ordinary edits; live updates already work through the shared document change source.
+- **Expand older edit cycles:** There's an existing PR [#1624](https://github.com/sanity-io/sdk/pull/1624) to lazily hydrate the transactions behind older publish/discard events and expose grouped changes and Mendoza effects. This is explicitly deferred.
+- **Delayed History API visibility:** Verify whether a mutation notification can arrive before the corresponding history data is readable. If the throttled refresh succeeds without the new event and no further mutation, resync, or explicit refetch occurs, the timeline could remain stale. Cover this with an integration test that subscribes only to history, without opening the document for editing, and consider a bounded follow-up refresh if delayed visibility is observed.

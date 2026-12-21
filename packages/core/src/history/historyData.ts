@@ -1,0 +1,157 @@
+// Selects open edit cycles and merges raw history streams using an existing client.
+
+import {type SanityClient} from '@sanity/client'
+import {type TransactionLogEventWithEffects} from '@sanity/types'
+import {catchError, defer, EMPTY, expand, map, type Observable, of} from 'rxjs'
+
+import {
+  fetchDocumentTransactions,
+  type KnownDocumentHistoryEvent,
+  type RawDocumentHistoryEvent,
+} from './historyClient'
+import {type ResolvedDocumentHistoryRequest} from './historyOptions'
+import {mergeRawDocumentEvents} from './normalizeHistoryEvents'
+
+const MAX_OPEN_EDIT_PAGES_PER_LOAD = 10
+
+/** Raw lifecycle streams accumulated across history pages. */
+export type HistoryStreams = Record<string, RawDocumentHistoryEvent[]>
+
+/** Cached transactions for the current open edit cycle. */
+export interface HistoryOpenEdits {
+  transactions: Record<string, TransactionLogEventWithEffects[]>
+  /** Lifecycle revision that opened this cached edit cycle. */
+  fromTransaction?: string
+  error?: unknown
+}
+
+interface OpenEditsBatch {
+  open: HistoryOpenEdits
+  more: boolean
+}
+
+function fetchOpenEditsBatch(
+  client: SanityClient,
+  target: string,
+  fromTransaction: string,
+  cached: TransactionLogEventWithEffects[],
+): Observable<OpenEditsBatch> {
+  const cursor = cached.at(-1)?.id
+  return defer(() =>
+    fetchDocumentTransactions(client, {
+      targetDocumentId: target,
+      fromTransaction: cursor ?? fromTransaction,
+      ...(cursor ? {skipFromCursor: true} : {}),
+      maxPages: 1,
+    }),
+  ).pipe(
+    map(({transactions, truncated}) => {
+      const more = truncated && transactions.length > 0 && transactions.at(-1)?.id !== cursor
+      return {
+        open: {
+          fromTransaction,
+          transactions: {
+            [target]: Array.from(
+              new Map([...cached, ...transactions].map((tx) => [tx.id, tx])).values(),
+            ),
+          },
+          ...(truncated
+            ? {
+                error: new Error(
+                  more
+                    ? 'Open document edits are incomplete. Refresh to load more transactions.'
+                    : 'Open document edit pagination did not advance.',
+                ),
+              }
+            : {}),
+        },
+        // Stop if pagination cannot advance, even if the server reports more data.
+        more,
+      }
+    }),
+    catchError((error: unknown) =>
+      of({open: {fromTransaction, transactions: {[target]: cached}, error}, more: false}),
+    ),
+  )
+}
+
+/** Merges a fresh page into each copy's stream, retaining older loaded events. */
+export function mergeHistoryStreams(
+  primary: HistoryStreams,
+  secondary: HistoryStreams,
+): HistoryStreams {
+  return Object.fromEntries(
+    Array.from(new Set([...Object.keys(primary), ...Object.keys(secondary)])).map((id) => [
+      id,
+      mergeRawDocumentEvents(primary[id] ?? [], secondary[id] ?? []),
+    ]),
+  )
+}
+
+function openTarget(raw: HistoryStreams, request: ResolvedDocumentHistoryRequest) {
+  if (request.mode === 'liveEdit') return undefined
+  if (request.mode === 'version') return request.versionId
+  if (request.mode === 'release' && request.versionId && raw[request.versionId]?.length) {
+    return request.versionId
+  }
+  return request.draftId
+}
+
+function isOpenEvent(
+  event: RawDocumentHistoryEvent | undefined,
+): event is Extract<
+  KnownDocumentHistoryEvent,
+  {type: 'createDocumentVersion' | 'unpublishDocument'}
+> {
+  return Boolean(
+    event &&
+    (event.type === 'createDocumentVersion' || event.type === 'unpublishDocument') &&
+    'versionRevisionId' in event &&
+    'versionId' in event &&
+    'timestamp' in event,
+  )
+}
+
+/**
+ * Fetches new transactions for an open draft/version, retaining cached edits on failure.
+ * Emits each page, fetching at most ten pages per load. Later loads resume from the cached cursor.
+ */
+export function fetchHistoryOpenEdits(
+  client: SanityClient,
+  raw: HistoryStreams,
+  request: ResolvedDocumentHistoryRequest,
+  previous: HistoryOpenEdits,
+): Observable<HistoryOpenEdits> {
+  const target = openTarget(raw, request)
+  const newest = target ? raw[target]?.[0] : undefined
+  if (!target || !isOpenEvent(newest) || newest.versionId !== target) {
+    return of({transactions: {}})
+  }
+
+  // A group deletion closes an older draft even if its own stream has no closing event.
+  const deleted = raw[request.publishedId]?.some(
+    (event) =>
+      event.type === 'deleteDocumentGroup' &&
+      'timestamp' in event &&
+      Date.parse(event.timestamp) >= Date.parse(newest.timestamp),
+  )
+  if (deleted) return of({transactions: {}})
+
+  const cached =
+    previous.fromTransaction === newest.versionRevisionId
+      ? (previous.transactions[target] ?? [])
+      : []
+  return fetchOpenEditsBatch(client, target, newest.versionRevisionId, cached).pipe(
+    expand((batch, index) =>
+      batch.more && index + 1 < MAX_OPEN_EDIT_PAGES_PER_LOAD
+        ? fetchOpenEditsBatch(
+            client,
+            target,
+            newest.versionRevisionId,
+            batch.open.transactions[target]!,
+          )
+        : EMPTY,
+    ),
+    map((batch) => batch.open),
+  )
+}
