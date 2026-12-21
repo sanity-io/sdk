@@ -1,7 +1,13 @@
 import {writeFile} from 'node:fs/promises'
 
 import {type Page, type Request, type Route, type TestInfo} from '@playwright/test'
-import {measureBrowserTiming, type PageContext, test as base} from '@repo/e2e'
+import {
+  isStagingApiUrl,
+  measureBrowserTiming,
+  type PageContext,
+  test as base,
+  withRateLimitBypass,
+} from '@repo/e2e'
 
 import {type PerformanceOptions} from '../src/PerformanceScreen'
 
@@ -82,12 +88,19 @@ export async function delayResponses(
   const pending = new Set<Promise<void>>()
   let count = 0
   const respond = async (route: Route) => {
-    const response = await route.fetch()
+    const request = route.request()
+    const headers = request.headers()
+    const response = await route.fetch({
+      headers:
+        !request.isNavigationRequest() && isStagingApiUrl(new URL(request.url()))
+          ? withRateLimitBypass(headers)
+          : headers,
+    })
     if (milliseconds > 0) await new Promise((resolve) => setTimeout(resolve, milliseconds))
     await route.fulfill({response})
   }
   await page.route('**/*', async (route) => {
-    if (!matches(route.request())) return route.continue()
+    if (!matches(route.request())) return route.fallback()
     count++
     const work = respond(route)
     pending.add(work)

@@ -11,8 +11,9 @@ const STAGING_API_HOSTNAME = /^([a-z0-9-]+\.)?api(cdn)?\.sanity\.work$/
 /**
  * Whether a request goes to the staging Sanity API. The bypass token is only
  * ever sent to these hosts.
+ * @internal
  */
-function isStagingApiUrl(url: URL): boolean {
+export function isStagingApiUrl(url: URL): boolean {
   return url.protocol === 'https:' && STAGING_API_HOSTNAME.test(url.hostname)
 }
 
@@ -53,6 +54,7 @@ export async function routeRateLimitBypass(
 /**
  * Adds the rate-limit bypass header to headers for a Playwright `request` or
  * `page.request` call to the staging API. Browser routes don't apply to those.
+ * @internal
  */
 export function withRateLimitBypass(
   headers: Record<string, string> = {},
