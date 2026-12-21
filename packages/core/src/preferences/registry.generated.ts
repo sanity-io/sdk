@@ -79,6 +79,7 @@ export interface Values {
     ref: string
     data?: never
   }[]
+  'manage.overview.layout': 'list' | 'grid'
   'studio.structure-tool.layout.{...paneKey}': string
   'studio.structure-tool.sort-order.{...paneKey}':
     | string
@@ -186,6 +187,7 @@ export const KEYS = {
   'dashboard.dashboard-2-opt-in': {levels: ['user'], defaultValue: false},
   'dashboard.dashboard-2-org-opt-in': {levels: ['organization'], defaultValue: false},
   'manage.pinned.projects': {levels: ['user'], defaultValue: [], list: true},
+  'manage.overview.layout': {levels: ['user'], defaultValue: 'list'},
   'studio.structure-tool.layout.{...paneKey}': {levels: ['user@project'], defaultValue: 'default'},
   'studio.structure-tool.sort-order.{...paneKey}': {
     levels: ['user@project'],
