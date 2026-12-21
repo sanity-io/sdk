@@ -119,6 +119,11 @@
       "cache": false,
       "dependsOn": ["^build"],
       "env": ["SANITY_AUTH_TOKEN", "KITCHENSINK_APP_ID"]
+    },
+    "@sanity/performance-react#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
+      "env": ["SANITY_APP_E2E_*"]
     }
   }
 }

@@ -49,6 +49,21 @@ const config: KnipConfig = {
       },
       project,
     },
+    'apps/performance-react': {
+      entry: ['src/App.tsx'],
+      // The shared Playwright config requires @repo/e2e to be built before loading.
+      playwright: false,
+      typescript: {
+        config: 'tsconfig.json',
+      },
+      ignoreDependencies: [
+        // sanity.cli.ts aliases the core SDK to source for performance measurements.
+        '@sanity/sdk',
+        // Used by the React compiler configured in sanity.cli.ts.
+        'react-compiler-runtime',
+      ],
+      project,
+    },
     'apps/*': {
       typescript: {
         config: 'tsconfig.json',

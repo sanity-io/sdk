@@ -76,17 +76,15 @@ You can run your tests in your editor with the help of some useful editor plugin
 
 ## Browser performance tests
 
-Run `pnpm test:perf` from the repository root. This is a separate suite in `apps/kitchensink-react/perf`, using the existing E2E authentication, dataset, document cleanup, and Dashboard Chromium setup. It needs the same environment variables as the E2E tests.
+Run `pnpm test:perf` from the repository root. This is a separate suite in `apps/performance-react/perf`, using the existing E2E authentication, dataset, document cleanup, and Dashboard Chromium setup. It needs the same environment variables as the E2E tests.
 
-Locally it starts (or reuses) the kitchensink dev server; in CI it expects the server to be started beforehand, just like the E2E suite.
+Locally it starts the dedicated performance app; in CI it expects the server to be started beforehand, just like the E2E suite.
 
-For comparable measurements, serve a production build configured with `SANITY_APP_E2E_MODE=true` and the same E2E resources; development-server timings are useful for debugging, but should not be compared with production timings.
+For comparable measurements, serve a production build of the performance app with the same E2E resources; development-server timings are useful for debugging, but should not be compared with production timings.
 
 Results are currently informational; there aren't performance thresholds yet. The regular E2E command does not discover these tests.
 
-Use `benchmarkWithBrowserTiming` from `@repo/e2e` to measure an action until its
-expected text reaches the DOM. Set up fixtures first, then return the timing
-options for each sample:
+Use `benchmarkWithBrowserTiming` from `@repo/e2e` to measure an action until its expected text reaches the DOM. Set up fixtures first, then return the timing options for each sample:
 
 ```ts
 import {benchmarkWithBrowserTiming} from '@repo/e2e'
@@ -102,23 +100,15 @@ await benchmarkWithBrowserTiming('external-edit-to-projection', (index) => {
 })
 ```
 
-The helper runs five samples sequentially and writes one line per benchmark to
-`apps/kitchensink-react/perf/test-results/benchmarks.txt`, for example:
+The helper runs five samples sequentially and writes one line per benchmark to `apps/performance-react/perf/test-results/benchmarks.txt`, for example:
 
 ```text
 external-edit-to-projection: 123.4 ms
 ```
 
-The duration is the median. Playwright clears results when a new run starts, so copy
-the file elsewhere to keep it across runs. Pass `{samples: 10}` as the third
-argument to change the count. The callback's index
-starts at 0; use it to produce fresh expected text for each sample. The helper waits
-for that text, so a separate text assertion is unnecessary. For click-driven
-measurements, add `startOn` with the clicked element's CSS selector to start timing
-at the click. See the helper's docstring for timing details and limitations.
+The duration is the median. Playwright clears results when a new run starts, so copy the file elsewhere to keep it across runs. Pass `{samples: 10}` as the third argument to change the count. The callback's index starts at 0; use it to produce fresh expected text for each sample. The helper waits for that text, so a separate text assertion is unnecessary. For click-driven measurements, add `startOn` with the clicked element's CSS selector to start timing at the click. See the helper's docstring for timing details and limitations.
 
-Use `benchmark` alone for other measurement methods, or `measureBrowserTiming`
-alone for a single action-to-DOM measurement.
+Use `benchmark` alone for other measurement methods (for example, waiting for a mount), or `measureBrowserTiming` alone for a single action-to-DOM measurement.
 
 Run `pnpm --filter @repo/e2e test:browser` to verify the timer in Chromium against local HTML, without starting the app or accessing a backend. Install Chromium with `pnpm --filter @repo/e2e exec playwright install chromium` if necessary.
 
@@ -127,3 +117,19 @@ Run `pnpm --filter @repo/e2e test:browser` to verify the timer in Chromium again
 These tests run in CI with a built application (rather than dev server). It also has more workers and retries. If you'd like to replicate that, you should add the following variables to your .env.local file:
 
 - `CI`: true
+
+### `performance-react` app
+
+The dedicated `apps/performance-react` app contains minimal projection, editor, and hook screens. App-specific Playwright fixtures and diagnostics live in `apps/performance-react/perf/fixtures.ts`. Performance specs import the extended `test` and response-delay helpers locally. General benchmark and browser-timing helpers remain in `@repo/e2e` alongside authentication and document fixtures (since they might also be desired in normal e2e testing). The harness also supplies the minimal hook screen. Playwright injects `window.__SDK_PERFORMANCE__` before the performance app starts.
+
+The delayed cases use real response bodies. Both zero-delay and delayed variants use request interception (which disables the browser HTTP cache). Delays are outside the SDK and do not change its batching, permissions, or listener behavior. Pending intercepted responses drain outside the measurement before changing pages or starting another sample. The tests record current behavior without requiring today's waterfalls to remain in place.
+
+Startup samples attach `startup-network-N` JSON diagnostics to the Playwright test results. Entries contain operation tags and request/response/completion offsets from measurement setup, using the runner's clock. They omit URLs, document bodies, and credentials. These diagnostics help inspect list/projection sequencing and the editor's ACL, listener connection, and snapshot requests. Listener response timing indicates headers arriving, not receipt of the SSE welcome event; the editor's content-ready measurement includes the wait for that event. Use the browser-clock medians in `benchmarks.txt` for performance comparisons.
+
+For example, run only the new baselines with:
+
+```sh
+pnpm --filter @sanity/performance-react test:perf projection-loading startup
+```
+
+Keep a copy of `benchmarks.txt` from the base revision and compare it with the same suite, build mode, backend, and machine after an optimization. Results remain informational until repeat runs establish useful budgets.
