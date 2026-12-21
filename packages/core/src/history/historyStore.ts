@@ -174,7 +174,12 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
         }
         // First-load lifecycle rows are visible before transactions or users settle.
         if (!before.data) updateTimeline(context, {...patch, error: undefined})
-        return fetchHistoryOpenEdits(client, raw, currentEntry(context).request).pipe(
+        return fetchHistoryOpenEdits(
+          client,
+          raw,
+          currentEntry(context).request,
+          currentEntry(context).open,
+        ).pipe(
           tap((open) => updateTimeline(context, {...patch, open, error: open.error})),
           map(() => undefined),
         )

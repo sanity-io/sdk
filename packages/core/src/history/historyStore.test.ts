@@ -854,7 +854,179 @@ describe('resource entries', () => {
 })
 
 describe('foundation integration', () => {
-  it('reports truncated open edits while keeping the fetched edit rows', async () => {
+  it.each(['drafts.book-1', 'versions.winter.book-1'])(
+    'retains loaded edits after a live transaction failure for %s',
+    async (target) => {
+      const options: DocumentHistoryOptions = {
+        ...HANDLE,
+        documentId: target,
+        ...(target.startsWith('versions.') ? {perspective: {releaseName: 'winter'}} : {}),
+      }
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+        of(page({[target]: [{...CREATED, versionId: target}]})),
+      )
+      vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(
+        of({
+          transactions: [
+            {
+              ...transaction(),
+              documentIDs: [target],
+              effects: {[target]: {apply: [1, 2], revert: [1, 3]}},
+            },
+          ],
+          truncated: false,
+        }),
+      )
+      const source = getDocumentHistoryState(instance, options)
+      const stop = source.subscribe()
+      await resolveDocumentHistory(instance, options)
+      const before = source.getCurrent()
+      expect(before?.[0]?.action).toBe('edited')
+      const failure = new ServerError({statusCode: 503, headers: {}, body: {message: 'busy'}})
+      vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(throwError(() => failure))
+      changes.next(mutation(target))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(source.getCurrent()).toEqual(before)
+      expect(getDocumentHistoryErrorState(instance, options).getCurrent()).toBe(failure)
+      await refetchDocumentHistory(instance, options)
+      expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(client, {
+        targetDocumentId: target,
+        fromTransaction: 'edit-1',
+        skipFromCursor: true,
+      })
+      expect(source.getCurrent()).toEqual(before)
+      expect(getDocumentHistoryErrorState(instance, options).getCurrent()).toBeUndefined()
+      stop()
+    },
+  )
+
+  it('catches up beyond ten transaction pages and reads only new transactions on live refresh', async () => {
+    const actual = await vi.importActual<typeof import('./historyClient')>('./historyClient')
+    vi.mocked(fetchDocumentTransactions).mockImplementation(actual.fetchDocumentTransactions)
+    const transactions = Array.from({length: 650}, (_, index) => ({
+      ...transaction(`edit-${index}`),
+      timestamp: new Date(Date.parse('2026-12-01T10:02:00Z') + index * 1000).toISOString(),
+    }))
+    const request = vi.fn(({query}: {query: Record<string, string>}) => {
+      const cursor = transactions.findIndex((tx) => tx.id === query['fromTransaction'])
+      return of(
+        transactions
+          .slice(Math.max(0, cursor), Math.max(0, cursor) + Number(query['limit']))
+          .map((tx) => JSON.stringify(tx))
+          .join('\n'),
+      )
+    })
+    Object.assign(client, {getDataUrl: () => '/transactions', observable: {request}})
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+    const source = getDocumentHistoryState(instance, HANDLE)
+    const stop = source.subscribe()
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(source.getCurrent()?.[0]?.revision?.id).toBe('edit-649')
+    expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toBeUndefined()
+    const calls = request.mock.calls.length
+    expect(calls).toBeGreaterThan(10)
+    transactions.push({...transaction('latest'), timestamp: '2026-12-01T11:00:00Z'})
+    changes.next(mutation())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(request).toHaveBeenCalledTimes(calls + 1)
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({query: expect.objectContaining({fromTransaction: 'edit-649'})}),
+    )
+    expect(source.getCurrent()?.[0]?.revision?.id).toBe('latest')
+    stop()
+  })
+
+  it('retains completed transaction batches when a continuation fails and resumes from them', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+    const failure = new Error('continuation failed')
+    vi.mocked(fetchDocumentTransactions)
+      .mockReturnValueOnce(of({transactions: [transaction()], truncated: false}))
+      .mockReturnValueOnce(
+        of({
+          transactions: [{...transaction('edit-2'), timestamp: '2026-12-01T11:00:00Z'}],
+          truncated: true,
+        }),
+      )
+      .mockReturnValueOnce(throwError(() => failure))
+      .mockReturnValueOnce(
+        of({
+          transactions: [{...transaction('edit-3'), timestamp: '2026-12-01T12:00:00Z'}],
+          truncated: false,
+        }),
+      )
+    const source = getDocumentHistoryState(instance, HANDLE)
+    const stop = source.subscribe()
+    await resolveDocumentHistory(instance, HANDLE)
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(
+      source
+        .getCurrent()
+        ?.filter((event) => event.action === 'edited')
+        .map((event) => event.revision?.id),
+    ).toEqual(['edit-2', 'edit-1'])
+    expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toBe(failure)
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(client, {
+      targetDocumentId: 'drafts.book-1',
+      fromTransaction: 'edit-2',
+      skipFromCursor: true,
+    })
+    expect(
+      source
+        .getCurrent()
+        ?.filter((event) => event.action === 'edited')
+        .map((event) => event.revision?.id),
+    ).toEqual(['edit-3', 'edit-2', 'edit-1'])
+    expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toBeUndefined()
+    stop()
+  })
+
+  it.each(['published', 'recreated'])(
+    'clears cached open edits when the draft is %s',
+    async (kind) => {
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
+        of(page({'drafts.book-1': [CREATED]})),
+      )
+      vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(
+        of({transactions: [transaction()], truncated: false}),
+      )
+      const source = getDocumentHistoryState(instance, HANDLE)
+      const stop = source.subscribe()
+      await resolveDocumentHistory(instance, HANDLE)
+      expect(source.getCurrent()?.[0]?.action).toBe('edited')
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(
+        of(
+          page({
+            'drafts.book-1': [
+              kind === 'published'
+                ? PUBLISHED
+                : {
+                    ...CREATED,
+                    timestamp: '2026-12-01T12:00:00Z',
+                    versionRevisionId: 'recreated',
+                  },
+            ],
+          }),
+        ),
+      )
+      vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(
+        throwError(() => new Error('unavailable')),
+      )
+      await refetchDocumentHistory(instance, HANDLE)
+      expect(source.getCurrent()?.some((event) => event.action === 'edited')).toBe(false)
+      if (kind === 'published') {
+        expect(fetchDocumentTransactions).toHaveBeenCalledOnce()
+      } else {
+        expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(client, {
+          targetDocumentId: 'drafts.book-1',
+          fromTransaction: 'recreated',
+        })
+      }
+      stop()
+    },
+  )
+
+  it('stops and reports truncation when transaction pagination cannot advance', async () => {
     vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
     vi.mocked(fetchDocumentTransactions).mockReturnValue(
       of({transactions: [transaction()], truncated: true}),
@@ -862,8 +1034,9 @@ describe('foundation integration', () => {
     await refetchDocumentHistory(instance, HANDLE)
     expect(getDocumentHistoryState(instance, HANDLE).getCurrent()?.[0]?.action).toBe('edited')
     expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toEqual(
-      expect.objectContaining({message: expect.stringContaining('page limit')}),
+      expect.objectContaining({message: expect.stringContaining('pagination did not advance')}),
     )
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
   })
 
   it('does not read transactions for a draft closed by a group deletion', async () => {

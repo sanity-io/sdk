@@ -2,7 +2,7 @@
 
 import {type SanityClient} from '@sanity/client'
 import {type TransactionLogEventWithEffects} from '@sanity/types'
-import {catchError, map, type Observable, of} from 'rxjs'
+import {catchError, defer, EMPTY, expand, last, map, type Observable, of} from 'rxjs'
 
 import {
   fetchDocumentTransactions,
@@ -15,10 +15,50 @@ import {mergeRawDocumentEvents} from './normalizeHistoryEvents'
 /** Raw lifecycle streams accumulated across history pages. */
 export type HistoryStreams = Record<string, RawDocumentHistoryEvent[]>
 
-/** The current open edit cycle, replaced whenever the newest page is refreshed. */
+/** Cached transactions for the current open edit cycle. */
 export interface HistoryOpenEdits {
   transactions: Record<string, TransactionLogEventWithEffects[]>
+  /** Lifecycle revision that opened this cached edit cycle. */
+  fromTransaction?: string
   error?: unknown
+}
+
+interface OpenEditsBatch {
+  open: HistoryOpenEdits
+  more: boolean
+}
+
+function fetchOpenEditsBatch(
+  client: SanityClient,
+  target: string,
+  fromTransaction: string,
+  cached: TransactionLogEventWithEffects[],
+): Observable<OpenEditsBatch> {
+  const cursor = cached.at(-1)?.id
+  return defer(() =>
+    fetchDocumentTransactions(client, {
+      targetDocumentId: target,
+      fromTransaction: cursor ?? fromTransaction,
+      ...(cursor ? {skipFromCursor: true} : {}),
+    }),
+  ).pipe(
+    map(({transactions, truncated}) => ({
+      open: {
+        fromTransaction,
+        transactions: {
+          [target]: Array.from(
+            new Map([...cached, ...transactions].map((tx) => [tx.id, tx])).values(),
+          ),
+        },
+        ...(truncated ? {error: new Error('Open document edit pagination did not advance.')} : {}),
+      },
+      // Stop if pagination cannot advance, even if the server reports more data.
+      more: truncated && transactions.length > 0 && transactions.at(-1)?.id !== cursor,
+    })),
+    catchError((error: unknown) =>
+      of({open: {fromTransaction, transactions: {[target]: cached}, error}, more: false}),
+    ),
+  )
 }
 
 /** Merges a fresh page into each copy's stream, retaining older loaded events. */
@@ -58,11 +98,15 @@ function isOpenEvent(
   )
 }
 
-/** Fetches edits only for an open draft/version; failure never hides lifecycle history. */
+/**
+ * Fetches new transactions for an open draft/version, retaining cached edits on failure.
+ * Continues truncated batches until caught up or pagination stops advancing.
+ */
 export function fetchHistoryOpenEdits(
   client: SanityClient,
   raw: HistoryStreams,
   request: ResolvedDocumentHistoryRequest,
+  previous: HistoryOpenEdits,
 ): Observable<HistoryOpenEdits> {
   const target = openTarget(raw, request)
   const newest = target ? raw[target]?.[0] : undefined
@@ -79,16 +123,22 @@ export function fetchHistoryOpenEdits(
   )
   if (deleted) return of({transactions: {}})
 
-  return fetchDocumentTransactions(client, {
-    targetDocumentId: target,
-    fromTransaction: newest.versionRevisionId,
-  }).pipe(
-    map(({transactions, truncated}) => ({
-      transactions: {[target]: transactions},
-      ...(truncated
-        ? {error: new Error('Open document edits exceeded the history transaction page limit.')}
-        : {}),
-    })),
-    catchError((error: unknown) => of({transactions: {}, error})),
+  const cached =
+    previous.fromTransaction === newest.versionRevisionId
+      ? (previous.transactions[target] ?? [])
+      : []
+  return fetchOpenEditsBatch(client, target, newest.versionRevisionId, cached).pipe(
+    expand((batch) =>
+      batch.more
+        ? fetchOpenEditsBatch(
+            client,
+            target,
+            newest.versionRevisionId,
+            batch.open.transactions[target]!,
+          )
+        : EMPTY,
+    ),
+    last(),
+    map((batch) => batch.open),
   )
 }
