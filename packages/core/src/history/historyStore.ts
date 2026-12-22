@@ -386,6 +386,7 @@ export const getDocumentHistoryHasMoreState = createHistoryReader((entry) =>
 
 /**
  * Non-fatal transaction, pagination, refetch, or listener failure after history loads.
+ * Also reports when the open-edit page budget leaves newer edits unloaded; refetch to continue.
  * Load and open-edit failures take precedence over listener failures.
  *
  * @internal

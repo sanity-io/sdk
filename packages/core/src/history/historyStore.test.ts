@@ -927,7 +927,9 @@ describe('foundation integration', () => {
     await resolveDocumentHistory(instance, HANDLE)
     expect(request).toHaveBeenCalledTimes(10)
     expect(source.getCurrent()?.[0]?.revision?.id).toBe('edit-490')
-    expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toBeUndefined()
+    expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toEqual(
+      new Error('Open document edits are incomplete. Refresh to load more transactions.'),
+    )
     await refetchDocumentHistory(instance, HANDLE)
     expect(request.mock.calls.length).toBeLessThanOrEqual(20)
     expect(source.getCurrent()?.[0]?.revision?.id).toBe('edit-649')
@@ -944,6 +946,35 @@ describe('foundation integration', () => {
     expect(source.getCurrent()?.[0]?.revision?.id).toBe('latest')
     stop()
   })
+
+  it.each(['complete', 'failure'] as const)(
+    'preserves the final page result when the tenth transaction page ends with %s',
+    async (outcome) => {
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+      const failure = new Error('last page unavailable')
+      let pages = 0
+      vi.mocked(fetchDocumentTransactions).mockImplementation(() => {
+        const index = ++pages
+        if (index === 10 && outcome === 'failure') return throwError(() => failure)
+        return of({
+          transactions: [transaction(`edit-${index}`)],
+          nextCursor: `edit-${index}`,
+          complete: index === 10,
+        })
+      })
+      const source = getDocumentHistoryState(instance, HANDLE)
+      const stop = source.subscribe()
+      await resolveDocumentHistory(instance, HANDLE)
+      expect(fetchDocumentTransactions).toHaveBeenCalledTimes(10)
+      expect(source.getCurrent()?.[0]?.revision?.id).toBe(
+        outcome === 'complete' ? 'edit-10' : 'edit-9',
+      )
+      expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toBe(
+        outcome === 'failure' ? failure : undefined,
+      )
+      stop()
+    },
+  )
 
   it('publishes each transaction page while keeping the refresh pending until its bounded load completes', async () => {
     vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(

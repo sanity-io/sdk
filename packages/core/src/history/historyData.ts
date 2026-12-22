@@ -124,6 +124,7 @@ function isOpenEvent(
 /**
  * Fetches new transactions for an open draft/version, retaining cached edits on failure.
  * Emits each page, fetching at most ten pages per load. Later loads resume from the cached cursor.
+ * Reaching the page budget while more edits remain reports a nonfatal timeline warning.
  */
 export function fetchHistoryOpenEdits(
   client: SanityClient,
@@ -156,6 +157,17 @@ export function fetchHistoryOpenEdits(
         ? fetchOpenEditsBatch(client, target, newest.versionRevisionId, batch.open)
         : EMPTY,
     ),
-    map((batch) => batch.open),
+    map((batch, index) => {
+      // Timeline readers expose errors but not completeness yet. Make a capped load visible.
+      if (batch.more && index + 1 >= MAX_OPEN_EDIT_PAGES_PER_LOAD) {
+        return {
+          ...batch.open,
+          error: new Error(
+            'Open document edits are incomplete. Refresh to load more transactions.',
+          ),
+        }
+      }
+      return batch.open
+    }),
   )
 }

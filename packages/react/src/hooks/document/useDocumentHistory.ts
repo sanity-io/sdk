@@ -70,7 +70,10 @@ export interface UseDocumentHistoryResult {
   hasMore: boolean
   /** True while paginating or transitioning between document or release perspective selections. */
   isPending: boolean
-  /** Non-fatal error from a background reload, listener failure, or `loadMore` after initial load. */
+  /**
+   * Non-fatal background reload, listener, or pagination error. Also warns when the open-edit page
+   * budget leaves newer edits unloaded; call `refetch` to continue loading them.
+   */
   error: unknown
   /** Loads the next page of older history events. Failures are exposed through `error`. */
   loadMore: () => void
