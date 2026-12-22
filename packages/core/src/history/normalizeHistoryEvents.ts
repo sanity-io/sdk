@@ -441,6 +441,7 @@ function annotateEventsWithRevisionWindow(
     if (raw.type === 'publishDocumentVersion' || raw.type === 'deleteDocumentVersion') {
       const fromTransaction = openings.get(raw.versionId)
       if (raw.versionRevisionId) {
+        // This is the version's last writing transaction, preceding the publish/discard transaction.
         attachHistoryEventRange(event, {
           documentId: raw.versionId,
           ...(fromTransaction ? {fromTransaction} : {}),
@@ -499,6 +500,7 @@ function toTransactionEdit(
     author,
     revision: {
       documentId: targetDocumentId,
+      // The modified copy's resulting revision ID is the writing transaction's ID.
       id: tx.id,
       ...(previousId ? {fromId: previousId} : {}),
     },

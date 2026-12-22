@@ -6,7 +6,8 @@ import {
 } from '@sanity/types'
 import {catchError, defer, EMPTY, expand, map, type Observable, of} from 'rxjs'
 
-const TRANSACTIONS_PAGE_SIZE = 50
+/** Maximum number of raw transactions requested per page. */
+export const TRANSACTIONS_PAGE_SIZE = 50
 
 interface RawDocumentHistoryBaseEvent {
   author: string
@@ -73,7 +74,8 @@ interface HistoryEventsApiResponse {
   nextCursor?: string
 }
 
-interface TransactionPage {
+/** One raw transaction page, with pagination metadata before boundary deduplication. */
+export interface TransactionPage {
   entries: TransactionLogEventWithEffects[]
   rawCount: number
   lastRawId?: string
@@ -131,18 +133,21 @@ function parseTransactionsResponse(raw: unknown): TransactionLogEventWithEffects
   return [parseTransactionRecord(raw)]
 }
 
-function fetchTransactionPage(
+/** Fetches one transaction page in either direction, preserving raw pagination metadata. */
+export function fetchTransactionPage(
   client: SanityClient,
   {
     targetDocumentId,
     fromCursor,
     toTransaction,
     skipFrom,
+    reverse = false,
   }: {
     targetDocumentId: string
     fromCursor?: string
     toTransaction?: string
     skipFrom: boolean
+    reverse?: boolean
   },
 ): Observable<TransactionPage> {
   const query: Record<string, string> = {
@@ -151,6 +156,7 @@ function fetchTransactionPage(
     includeIdentifiedDocumentsOnly: 'true',
     effectFormat: 'mendoza',
     limit: String(TRANSACTIONS_PAGE_SIZE),
+    ...(reverse ? {reverse: 'true'} : {}),
     ...(fromCursor ? {fromTransaction: fromCursor} : {}),
     ...(toTransaction ? {toTransaction} : {}),
   }
@@ -182,7 +188,11 @@ function fetchTransactionPage(
 export interface TransactionLoadResult {
   /** Transactions accumulated in chronological order across successful pages in this load. */
   transactions: TransactionLogEventWithEffects[]
-  /** Last successful raw cursor. Retained at the head so open windows can load later edits. */
+  /**
+   * Last successful raw transaction-log ID, or the initial bound before any page succeeds.
+   * Revision IDs identify their writing transaction and can also serve as these cursors.
+   * Retained at the head so open windows can load later edits.
+   */
   nextCursor?: string
   /** Whether this load reached the observed head or requested endpoint. */
   complete: boolean
@@ -201,6 +211,7 @@ function accumulateTransactionPage(
   toTransaction?: string,
 ): TransactionBatch {
   const {lastRawId} = page
+  // A document revision ID is the ID of its writing transaction, even when supplied as an API bound.
   const complete =
     (lastRawId === toTransaction && toTransaction !== undefined) ||
     page.rawCount < TRANSACTIONS_PAGE_SIZE
@@ -238,7 +249,9 @@ export function fetchDocumentTransactions(
     maxPages = 10,
   }: {
     targetDocumentId: string
+    /** Inclusive transaction ID, also addressable by the revision ID of the copy it wrote. */
     fromTransaction?: string
+    /** Inclusive transaction ID, also addressable by the revision ID of the copy it wrote. */
     toTransaction?: string
     skipFromCursor?: boolean
     /** Maximum number of transaction pages to fetch (default 10). */

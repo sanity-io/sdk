@@ -20,9 +20,9 @@ export type HistoryStreams = Record<string, RawDocumentHistoryEvent[]>
 /** Cached transactions for the current open edit cycle. */
 export interface HistoryOpenEdits {
   transactions: Record<string, TransactionLogEventWithEffects[]>
-  /** Lifecycle revision that opened this cached edit cycle. */
+  /** Lifecycle opening revision ID; also the ID of the transaction that wrote this copy. */
   fromTransaction?: string
-  /** Last successful raw cursor for this document copy and opening revision. */
+  /** Last successful raw transaction-log ID for this document copy and opening revision. */
   nextCursor?: string
   /** Whether the open cycle is caught up to the observed head. */
   complete: boolean

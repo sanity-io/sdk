@@ -3,6 +3,8 @@ import {type DocumentHistoryEvent} from './types'
 /**
  * Inclusive transaction ranges for an event, which may differ from the event's revision
  * (because of event normalization).
+ * Bounds use the History API's parameter names. A copy's revision ID identifies the transaction
+ * that wrote it, so lifecycle revision IDs and transaction-log IDs can be compared directly.
  * Event ranges are as follows:
  *   - Publication or discard: all transactions from the draft/version’s creation or unpublication through its
      last content revision.
@@ -13,9 +15,9 @@ import {type DocumentHistoryEvent} from './types'
 export interface HistoryEventRange {
   /** Exact published, draft, or version document that the transactions happened against. */
   documentId: string
-  /** Inclusive first transaction. Omitted when a lifecycle opening is not loaded. */
+  /** Inclusive opening revision / transaction ID. Omitted when a lifecycle opening is not loaded. */
   fromTransaction?: string
-  /** Inclusive last transaction currently represented by this event. */
+  /** Inclusive ending revision / transaction ID on this copy, which may precede its closing event. */
   toTransaction: string
   /** Whether subsequent edits can extend this range (i.e., events that are occurring to a draft that hasn't been published yet). Unrelated to loading completeness. */
   open: boolean

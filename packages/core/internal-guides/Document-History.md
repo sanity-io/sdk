@@ -6,17 +6,19 @@ It explains how lifecycle events and transaction logs become a timeline. The typ
 
 ## Where to start
 
-| File                                                                    | Responsibility                                                            |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [`historyOptions.ts`](../src/history/historyOptions.ts)                 | Resolve resource rules, perspective, and document IDs into a request mode |
-| [`historyClient.ts`](../src/history/historyClient.ts)                   | Make HTTP requests and parse lifecycle pages and transaction logs         |
-| [`normalizeHistoryEvents.ts`](../src/history/normalizeHistoryEvents.ts) | Map events, link revisions, group edits, and merge streams                |
-| [`historyEventMeta.ts`](../src/history/historyEventMeta.ts)             | Associate publication/discard events with their transaction bounds        |
-| [`types.ts`](../src/history/types.ts)                                   | Define the normalized event contract                                      |
-| [`historyStore.ts`](../src/history/historyStore.ts)                     | Load, paginate, and refresh entries in one resource store                 |
-| [`historyStoreState.ts`](../src/history/historyStoreState.ts)           | Key entries and manage their subscribers and cleanup                      |
-| [`historyData.ts`](../src/history/historyData.ts)                       | Fetch open edits and merge raw streams                                    |
-| [`historyAuthors.ts`](../src/history/historyAuthors.ts)                 | Resolve authors through the shared users cache                            |
+| File                                                                    | Responsibility                                                              |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [`historyOptions.ts`](../src/history/historyOptions.ts)                 | Resolve resource rules, perspective, and document IDs into a request mode   |
+| [`historyClient.ts`](../src/history/historyClient.ts)                   | Make HTTP requests and parse lifecycle pages and transaction logs           |
+| [`normalizeHistoryEvents.ts`](../src/history/normalizeHistoryEvents.ts) | Map events, link revisions, group edits, and merge streams                  |
+| [`historyEventMeta.ts`](../src/history/historyEventMeta.ts)             | Associate publication/discard events with their transaction bounds          |
+| [`types.ts`](../src/history/types.ts)                                   | Define the normalized event contract                                        |
+| [`historyStore.ts`](../src/history/historyStore.ts)                     | Load, paginate, and refresh entries in one resource store                   |
+| [`historyStoreState.ts`](../src/history/historyStoreState.ts)           | Key entries and manage their subscribers and cleanup                        |
+| [`historyData.ts`](../src/history/historyData.ts)                       | Fetch open edits and merge raw streams                                      |
+| [`historyWindowLoader.ts`](../src/history/historyWindowLoader.ts)       | Load closed ranges and discover missing creation boundaries backward        |
+| [`historyWindowStore.ts`](../src/history/historyWindowStore.ts)         | Share and retain closed-window transaction loads independently of timelines |
+| [`historyAuthors.ts`](../src/history/historyAuthors.ts)                 | Resolve authors through the shared users cache                              |
 
 ## Terms
 
@@ -129,7 +131,19 @@ Creation and unpublication open a lifecycle window, and publication and discard 
 
 If the opening event is outside the loaded history, `fromTransaction` remains unknown. If publication omits `versionRevisionId`, no range is attached. Normalization makes no requests to discover missing boundaries.
 
-This is a first step toward the on-demand detail hydration in commit `b9c62fda` (Binoy's implementation). That commit also attaches preloaded open transactions, fetches ranges for completed events, and synchronizes active detail readers with live edits. This implementation currently retains only closed publication/discard bounds, keeping the simplified store's loading and subscription model. It does not yet annotate open edit groups or fetch nested changes. Studio's nested timeline presentation remains a separate difference, described below.
+### Revision IDs and transaction IDs
+
+`fromTransaction` and `toTransaction` follow the History API's parameter names. A document copy's revision ID also identifies the transaction that wrote that revision. This means that `revisionId` / `versionRevisionId` values can be used as transaction bounds and compared directly with transaction-log entries' `id` values.
+
+This relationship is copy-specific, especially for events that cross different copies. A publication's published `revisionId` can identify a different transaction from its draft/version `versionRevisionId`; use the bound for the copy being loaded.
+
+### Loading closed windows
+
+`loadHistoryWindow(instance, {range, resource?, maxPages?})` loads one bounded batch of transactions for a closed range (for example, the creation of a draft and its subsequent publication) and returns an Observable. It may have the full history of transactions -- in which case `complete` is marked true. It may be `false` if we hit the batch limit. `exhausted` means available history ended, a deletion blocked discovery, or a boundary was reached without proving the whole window. These partial results are explicitly incomplete.
+
+A later load restarts at the original bounds so newly available history can be picked up.
+
+The on-demand detail hydration in commit `b9c62fda` (Binoy's implementation) also attaches preloaded open transactions, derives grouped changes and effects, and synchronizes active detail readers with live edits. Those pieces and the `historyEvent` reader / React hook remain follow-ups. Studio's nested timeline presentation remains a separate difference, described below.
 
 ## Identity and ordering
 
@@ -164,5 +178,5 @@ These are outside the simplified store's scope and can be evaluated as history s
 
 - **Release-stream discovery:** If a combined first page contains no release-version events, the timeline will fall back to drafts. Loading an older page MAY reveal a release stream and change which timeline is shown. Binoy's original PR [#1612](https://github.com/sanity-io/sdk/pull/1612) probes the version stream separately when the first page has a cursor but no version events. This is probably more "correct"; we just need to validate the complexity it adds.
 - **Dedicated open-edit refresh:** Open-edit requests already resume from their stored transaction cursor, but each refresh also requests the newest lifecycle page. Binoy's #1612 has a separate transaction tail channel that could avoid that lifecycle request for ordinary edits; live updates already work through the shared document change source.
-- **Expand older edit cycles:** The normalizer now retains closed transaction bounds as the first step toward the lazy hydration in PR [#1624](https://github.com/sanity-io/sdk/pull/1624). Discovering missing boundaries, fetching transactions, and exposing grouped changes and Mendoza effects remain follow-ups.
+- **Expand older edit cycles:** Closed transaction bounds can now be loaded on demand, including backward discovery of unknown creation boundaries. Deriving grouped changes and Mendoza effects, connecting active detail subscriptions, and exposing the event reader / React hook remain follow-ups toward the lazy hydration in PR [#1624](https://github.com/sanity-io/sdk/pull/1624).
 - **Delayed History API visibility:** Verify whether a mutation notification can arrive before the corresponding history data is readable. If the throttled refresh succeeds without the new event and no further mutation, resync, or explicit refetch occurs, the timeline could remain stale. Cover this with an integration test that subscribes only to history, without opening the document for editing, and consider a bounded follow-up refresh if delayed visibility is observed.
