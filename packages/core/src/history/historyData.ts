@@ -22,6 +22,10 @@ export interface HistoryOpenEdits {
   transactions: Record<string, TransactionLogEventWithEffects[]>
   /** Lifecycle revision that opened this cached edit cycle. */
   fromTransaction?: string
+  /** Last successful raw cursor for this document copy and opening revision. */
+  nextCursor?: string
+  /** Whether the open cycle is caught up to the observed head. */
+  complete: boolean
   error?: unknown
 }
 
@@ -30,13 +34,22 @@ interface OpenEditsBatch {
   more: boolean
 }
 
+function hasCursorProgress(
+  cached: TransactionLogEventWithEffects[],
+  cursor: string | undefined,
+  nextCursor: string | undefined,
+): boolean {
+  return Boolean(nextCursor) && nextCursor !== cursor && !cached.some((tx) => tx.id === nextCursor)
+}
+
 function fetchOpenEditsBatch(
   client: SanityClient,
   target: string,
   fromTransaction: string,
-  cached: TransactionLogEventWithEffects[],
+  previous: HistoryOpenEdits,
 ): Observable<OpenEditsBatch> {
-  const cursor = cached.at(-1)?.id
+  const cached = previous.transactions[target] ?? []
+  const cursor = previous.nextCursor
   return defer(() =>
     fetchDocumentTransactions(client, {
       targetDocumentId: target,
@@ -45,8 +58,11 @@ function fetchOpenEditsBatch(
       maxPages: 1,
     }),
   ).pipe(
-    map(({transactions, truncated}) => {
-      const more = truncated && transactions.length > 0 && transactions.at(-1)?.id !== cursor
+    map(({transactions, nextCursor, complete, error}): OpenEditsBatch => {
+      const stalled =
+        !complete && error === undefined && !hasCursorProgress(cached, cursor, nextCursor)
+      const failure =
+        error ?? (stalled ? new Error('Open document edit pagination did not advance.') : undefined)
       return {
         open: {
           fromTransaction,
@@ -55,22 +71,15 @@ function fetchOpenEditsBatch(
               new Map([...cached, ...transactions].map((tx) => [tx.id, tx])).values(),
             ),
           },
-          ...(truncated
-            ? {
-                error: new Error(
-                  more
-                    ? 'Open document edits are incomplete. Refresh to load more transactions.'
-                    : 'Open document edit pagination did not advance.',
-                ),
-              }
-            : {}),
+          nextCursor: failure !== undefined ? cursor : nextCursor,
+          complete,
+          ...(failure !== undefined ? {error: failure} : {}),
         },
-        // Stop if pagination cannot advance, even if the server reports more data.
-        more,
+        more: !complete && failure === undefined,
       }
     }),
     catchError((error: unknown) =>
-      of({open: {fromTransaction, transactions: {[target]: cached}, error}, more: false}),
+      of({open: {...previous, fromTransaction, complete: false, error}, more: false}),
     ),
   )
 }
@@ -125,7 +134,7 @@ export function fetchHistoryOpenEdits(
   const target = openTarget(raw, request)
   const newest = target ? raw[target]?.[0] : undefined
   if (!target || !isOpenEvent(newest) || newest.versionId !== target) {
-    return of({transactions: {}})
+    return of({transactions: {}, complete: true})
   }
 
   // A group deletion closes an older draft even if its own stream has no closing event.
@@ -135,21 +144,16 @@ export function fetchHistoryOpenEdits(
       'timestamp' in event &&
       Date.parse(event.timestamp) >= Date.parse(newest.timestamp),
   )
-  if (deleted) return of({transactions: {}})
+  if (deleted) return of({transactions: {}, complete: true})
 
   const cached =
     previous.fromTransaction === newest.versionRevisionId
-      ? (previous.transactions[target] ?? [])
-      : []
+      ? previous
+      : {transactions: {}, complete: false}
   return fetchOpenEditsBatch(client, target, newest.versionRevisionId, cached).pipe(
     expand((batch, index) =>
       batch.more && index + 1 < MAX_OPEN_EDIT_PAGES_PER_LOAD
-        ? fetchOpenEditsBatch(
-            client,
-            target,
-            newest.versionRevisionId,
-            batch.open.transactions[target]!,
-          )
+        ? fetchOpenEditsBatch(client, target, newest.versionRevisionId, batch.open)
         : EMPTY,
     ),
     map((batch) => batch.open),

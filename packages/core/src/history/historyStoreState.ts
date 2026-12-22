@@ -86,7 +86,7 @@ export function subscribeHistoryEntry(
       subscribers: [],
       imperativeSubscribers: [],
       raw: {},
-      open: {transactions: {}},
+      open: {transactions: {}, complete: false},
       authors: {},
       nextCursor: '',
     }

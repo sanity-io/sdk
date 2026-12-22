@@ -4,7 +4,7 @@ import {
   type MendozaPatch,
   type TransactionLogEventWithEffects,
 } from '@sanity/types'
-import {EMPTY, expand, map, type Observable, reduce} from 'rxjs'
+import {catchError, defer, EMPTY, expand, map, type Observable, of} from 'rxjs'
 
 const TRANSACTIONS_PAGE_SIZE = 50
 
@@ -77,7 +77,6 @@ interface TransactionPage {
   entries: TransactionLogEventWithEffects[]
   rawCount: number
   lastRawId?: string
-  fromCursor?: string
 }
 
 function isMendozaNull(patch: MendozaPatch | undefined): boolean {
@@ -174,16 +173,58 @@ function fetchTransactionPage(
           entries,
           rawCount: rawEntries.length,
           lastRawId,
-          fromCursor,
         }
       }),
     )
 }
 
+/** Progress for a bounded transaction load, including a cursor usable after completion or failure. */
+export interface TransactionLoadResult {
+  /** Transactions accumulated in chronological order across successful pages in this load. */
+  transactions: TransactionLogEventWithEffects[]
+  /** Last successful raw cursor. Retained at the head so open windows can load later edits. */
+  nextCursor?: string
+  /** Whether this load reached the observed head or requested endpoint. */
+  complete: boolean
+  /** Request, parsing, or cursor-progress failure. Reaching the batch limit is not an error. */
+  error?: unknown
+}
+
+interface TransactionBatch {
+  result: TransactionLoadResult
+  cursors: readonly string[]
+}
+
+function accumulateTransactionPage(
+  previous: TransactionBatch,
+  page: TransactionPage,
+  toTransaction?: string,
+): TransactionBatch {
+  const {lastRawId} = page
+  const complete =
+    (lastRawId === toTransaction && toTransaction !== undefined) ||
+    page.rawCount < TRANSACTIONS_PAGE_SIZE
+  const stalled = !complete && (!lastRawId || previous.cursors.includes(lastRawId))
+  return {
+    result: {
+      transactions: Array.from(
+        new Map(
+          [...previous.result.transactions, ...page.entries].map((tx) => [tx.id, tx]),
+        ).values(),
+      ),
+      nextCursor: stalled ? previous.result.nextCursor : (lastRawId ?? previous.result.nextCursor),
+      complete,
+      ...(stalled ? {error: new Error('History transaction pagination did not advance.')} : {}),
+    },
+    cursors: lastRawId ? [...previous.cursors, lastRawId] : previous.cursors,
+  }
+}
+
 /**
- * Fetches forward-paginated Mendoza-effect transaction logs for a single document from Content Lake
- * `/history/transactions/<id>`, stitching up to `maxPages` 50-item NDJSON pages into a chronological list.
- * `truncated` indicates that more transactions may remain after the final page.
+ * Fetches at most `maxPages` 50-item transaction pages, emitting accumulated progress after each page.
+ * Failures emit the last successful progress with an error. Resume from `nextCursor` with
+ * `skipFromCursor` to exclude the inclusive boundary. A batch limit leaves `complete` false
+ * without an error; for open windows, completion means caught up to the observed head.
  *
  * @internal
  */
@@ -203,38 +244,42 @@ export function fetchDocumentTransactions(
     /** Maximum number of transaction pages to fetch (default 10). */
     maxPages?: number
   },
-): Observable<{transactions: TransactionLogEventWithEffects[]; truncated: boolean}> {
+): Observable<TransactionLoadResult> {
   if (!Number.isInteger(maxPages) || maxPages < 1) {
     throw new RangeError('maxPages must be a positive integer.')
   }
-  const hasMore = (page: TransactionPage): boolean =>
-    page.rawCount >= TRANSACTIONS_PAGE_SIZE &&
-    Boolean(page.lastRawId) &&
-    page.lastRawId !== page.fromCursor &&
-    page.lastRawId !== toTransaction
-
-  return fetchTransactionPage(client, {
-    targetDocumentId,
-    fromCursor: fromTransaction,
-    toTransaction,
-    skipFrom: skipFromCursor,
-  }).pipe(
-    expand((page, index) => {
-      if (index + 1 >= maxPages || !hasMore(page)) return EMPTY
-      return fetchTransactionPage(client, {
+  const fetchNext = (previous: TransactionBatch, skipFrom: boolean) =>
+    defer(() =>
+      fetchTransactionPage(client, {
         targetDocumentId,
-        fromCursor: page.lastRawId,
+        fromCursor: previous.result.nextCursor,
         toTransaction,
-        skipFrom: true,
-      })
-    }),
-    reduce<TransactionPage, {transactions: TransactionLogEventWithEffects[]; truncated: boolean}>(
-      (all, page) => ({
-        transactions: all.transactions.concat(page.entries),
-        truncated: hasMore(page),
+        skipFrom,
       }),
-      {transactions: [] as TransactionLogEventWithEffects[], truncated: false},
-    ),
+    ).pipe(
+      map((page) => accumulateTransactionPage(previous, page, toTransaction)),
+      catchError((error: unknown) =>
+        of({
+          ...previous,
+          result: {...previous.result, complete: false, error},
+        }),
+      ),
+    )
+
+  return fetchNext(
+    {
+      result: {transactions: [], nextCursor: fromTransaction, complete: false},
+      cursors: fromTransaction ? [fromTransaction] : [],
+    },
+    skipFromCursor,
+  ).pipe(
+    expand((batch, index) => {
+      if (index + 1 >= maxPages || batch.result.complete || batch.result.error !== undefined) {
+        return EMPTY
+      }
+      return fetchNext(batch, true)
+    }),
+    map((batch) => batch.result),
   )
 }
 
