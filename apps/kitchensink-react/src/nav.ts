@@ -18,6 +18,7 @@ import {ProjectsIcon} from '@sanity/icons/Projects'
 import {PublishIcon} from '@sanity/icons/Publish'
 import {SchemaIcon} from '@sanity/icons/Schema'
 import {SearchIcon} from '@sanity/icons/Search'
+import {StackIcon} from '@sanity/icons/Stack'
 import {ThLargeIcon} from '@sanity/icons/ThLarge'
 import {UsersIcon} from '@sanity/icons/Users'
 import {type ComponentType, type SVGProps} from 'react'
@@ -64,6 +65,7 @@ export const navGroups: NavGroup[] = [
       {path: 'document-grid', title: 'Document grid', icon: ThLargeIcon},
       {path: 'document-editor', title: 'Document editor', icon: EditIcon},
       {path: 'document-projection', title: 'Document projection', icon: SchemaIcon},
+      {path: 'document-versions', title: 'Document versions', icon: StackIcon},
       {path: 'search', title: 'Search', icon: SearchIcon},
       {path: 'portable-text', title: 'Portable Text', icon: BlockContentIcon},
       {path: 'multi-resource', title: 'Multi-resource', icon: DocumentsIcon},
