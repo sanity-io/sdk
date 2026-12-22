@@ -369,6 +369,33 @@
     "versions": [1]
   },
   {
+    "key": "manage.recent.projects",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^(?:project):.{1,256}$"
+          },
+          "data": {
+            "not": {}
+          }
+        },
+        "required": ["ref"],
+        "additionalProperties": false
+      },
+      "default": []
+    },
+    "levels": ["user"],
+    "write": {},
+    "maxBytes": 16384,
+    "versions": [1]
+  },
+  {
     "key": "manage.overview.layout",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
