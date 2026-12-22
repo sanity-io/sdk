@@ -9,7 +9,11 @@ import {
   type KnownDocumentHistoryEvent,
   type RawDocumentHistoryEvent,
 } from './historyClient'
-import {attachHistoryEventRange, getHistoryEventRange} from './historyEventMeta'
+import {
+  attachHistoryEventRange,
+  getHistoryEventRange,
+  type HistoryEventRange,
+} from './historyEventMeta'
 import {type DocumentHistoryMode} from './historyOptions'
 import {
   type DocumentHistoryAction,
@@ -358,15 +362,24 @@ function mergeEditGroup(
         ...(previous.revision?.fromId ? {fromId: previous.revision.fromId} : {}),
       }
     : undefined
-  return {
+  const merged = {
     ...event,
     id: previous.id,
     ...(revision ? {revision} : {}),
     contributors: mergeEditContributors(event, previous),
   }
+  const first = getHistoryEventRange(previous)
+  const last = getHistoryEventRange(event)
+  if (first && last) {
+    attachHistoryEventRange(merged, {...last, fromTransaction: first.fromTransaction})
+  }
+  return merged
 }
 
-function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistoryEvent[] {
+function squashConsecutiveEdits(
+  events: DocumentHistoryEvent[],
+  growing = false,
+): DocumentHistoryEvent[] {
   const chronological: DocumentHistoryEvent[] = []
   let groupStart = ''
   for (const event of [...events].reverse()) {
@@ -378,7 +391,27 @@ function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistory
       chronological.push(event)
     }
   }
+  const latest = chronological.at(-1)
+  const range = latest && getHistoryEventRange(latest)
+  if (latest?.action === 'edited' && range && growing) {
+    attachHistoryEventRange(latest, {...range, open: true})
+  }
   return chronological.reverse()
+}
+
+function setDefaultRevisionRange(
+  event: DocumentHistoryEvent,
+  raw: KnownDocumentHistoryEvent,
+): HistoryEventRange | null {
+  const revision = event.revision
+  return revision && raw.type !== 'publishDocumentVersion'
+    ? {
+        documentId: revision.documentId,
+        fromTransaction: revision.id,
+        toTransaction: revision.id,
+        open: false,
+      }
+    : null
 }
 
 /*
@@ -400,6 +433,7 @@ function annotateEventsWithRevisionWindow(
   return chronological.map((raw) => {
     const event = toHistoryEvent(raw, authors, document, previousRevision)
     previousRevision = event.revision
+    attachHistoryEventRange(event, setDefaultRevisionRange(event, raw))
     if (raw.type === 'deleteDocumentGroup') openings.clear()
     if (raw.type === 'createDocumentVersion' || raw.type === 'unpublishDocument') {
       openings.set(raw.versionId, raw.versionRevisionId)
@@ -411,6 +445,7 @@ function annotateEventsWithRevisionWindow(
           documentId: raw.versionId,
           ...(fromTransaction ? {fromTransaction} : {}),
           toTransaction: raw.versionRevisionId,
+          open: false,
         })
       }
       openings.delete(raw.versionId)
@@ -427,7 +462,10 @@ function normalizeStream(
   // Input streams are newest first. Link revisions and lifecycle bounds before grouping.
   const chronological = rawEvents.filter(isKnownEvent).reverse()
   const events = annotateEventsWithRevisionWindow(chronological, authors, document)
-  return squashConsecutiveEdits(events.reverse())
+  return squashConsecutiveEdits(
+    events.reverse(),
+    chronological.at(-1)?.type === 'updateLiveDocument',
+  )
 }
 
 function resolveOpenVersionEditState(
@@ -452,7 +490,7 @@ function toTransactionEdit(
   previousId?: string,
   releaseId?: string,
 ): DocumentHistoryEvent {
-  return {
+  const event: DocumentHistoryEvent = {
     ...document,
     id: `edited:${state}:${tx.id}`,
     action: 'edited',
@@ -467,6 +505,13 @@ function toTransactionEdit(
     contributors: [author],
     ...(releaseId !== undefined ? {releaseId} : {}),
   }
+  attachHistoryEventRange(event, {
+    documentId: targetDocumentId,
+    fromTransaction: tx.id,
+    toTransaction: tx.id,
+    open: false,
+  })
+  return event
 }
 
 function getOpenEditContext(
@@ -524,7 +569,13 @@ function synthesizeOpenEditEvents(
     }
     previousId = effect === 'deleted' ? undefined : tx.id
   }
-  return squashConsecutiveEdits(events.reverse())
+  const latest = [...chronological]
+    .reverse()
+    .find((tx) => getEffectState(tx.effects?.[targetDocumentId]) !== 'noop')
+  return squashConsecutiveEdits(
+    events.reverse(),
+    getEffectState(latest?.effects?.[targetDocumentId]) === 'modified',
+  )
 }
 
 function compareMilestones(a: DocumentHistoryEvent, b: DocumentHistoryEvent): number {
@@ -570,7 +621,7 @@ function mergeDuplicateEvent(
   const secondaryRange = getHistoryEventRange(incoming)
   // Prefer a range with a known opening over a duplicate with only an endpoint.
   const range = primaryRange?.fromTransaction ? primaryRange : (secondaryRange ?? primaryRange)
-  if (range) {
+  if (range !== undefined) {
     attachHistoryEventRange(merged, range)
   }
   return merged

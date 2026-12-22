@@ -1,33 +1,50 @@
 import {type DocumentHistoryEvent} from './types'
 
 /**
- * Transactions that happen within events
- * (for example, between a draft creation and resulting publication or discard)
- *
+ * Inclusive transaction ranges for an event, which may differ from the event's revision
+ * (because of event normalization).
+ * Event ranges are as follows:
+ *   - Publication or discard: all transactions from the draft/version’s creation or unpublication through its
+     last content revision.
+     - Creation: just the transaction that created that document copy.
+     - Edit group: just the editing transactions grouped into that timeline entry.
  * @internal
  */
 export interface HistoryEventRange {
-  /** Exact draft or version document that the transactions happened against. */
+  /** Exact published, draft, or version document that the transactions happened against. */
   documentId: string
-  /** Inclusive lifecycle opening revision. Omitted when the opening event is not loaded. */
+  /** Inclusive first transaction. Omitted when a lifecycle opening is not loaded. */
   fromTransaction?: string
-  /** Inclusive last content revision of the draft or version at publication or discard. */
+  /** Inclusive last transaction currently represented by this event. */
   toTransaction: string
+  /** Whether subsequent edits can extend this range (i.e., events that are occurring to a draft that hasn't been published yet). Unrelated to loading completeness. */
+  open: boolean
 }
 
-const eventRanges = new WeakMap<DocumentHistoryEvent, HistoryEventRange>()
+/* eventRanges associates each normalized event object
+ * with its internal transaction range or null when transaction details
+ * weren't available. It's stored here to be a retrievable source of truth
+ * during event normalization / deduplication.
+* Once an event is no longer referenced, its metadata can be garbage collected too.
 
-/** Associates internal transaction bounds with an event. */
+ * Keys use object identity. Copying an event with {...event} doesn’t carry its
+ * metadata, so grouping and deduplication must explicitly attach the range to the resulting object.
+ */
+const eventRanges = new WeakMap<DocumentHistoryEvent, HistoryEventRange | null>()
+
+/** Associates transaction bounds with an event. */
 export function attachHistoryEventRange(
   event: DocumentHistoryEvent,
-  range: HistoryEventRange,
+  range: HistoryEventRange | null,
 ): void {
   eventRanges.set(event, range)
 }
 
 /** Reads the transaction range associated with an event during normalization.
- * A range is available only when the raw event supplies its closing draft/version revision.
+ * `null` means details are unavailable; `undefined` means the event was not annotated.
  */
-export function getHistoryEventRange(event: DocumentHistoryEvent): HistoryEventRange | undefined {
+export function getHistoryEventRange(
+  event: DocumentHistoryEvent,
+): HistoryEventRange | null | undefined {
   return eventRanges.get(event)
 }

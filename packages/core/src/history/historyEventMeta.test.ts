@@ -68,6 +68,7 @@ describe('closed history event ranges', () => {
         documentId: 'drafts.book-1',
         fromTransaction: 'opening',
         toTransaction: 'last-edit',
+        open: false,
       })
     },
   )
@@ -81,6 +82,7 @@ describe('closed history event ranges', () => {
       documentId: 'versions.release-1.book-1',
       fromTransaction: 'opening',
       toTransaction: 'last-edit',
+      open: false,
     })
   })
 
@@ -89,6 +91,7 @@ describe('closed history event ranges', () => {
     expect(getHistoryEventRange(event)).toEqual({
       documentId: 'drafts.book-1',
       toTransaction: 'last-edit',
+      open: false,
     })
   })
 
@@ -98,7 +101,7 @@ describe('closed history event ranges', () => {
       {type: 'publishDocumentVersion'}
     >
     const [event] = normalize({'book-1': [raw]})
-    expect(getHistoryEventRange(event)).toBeUndefined()
+    expect(getHistoryEventRange(event)).toBeNull()
   })
 
   it.each([true, false])(
@@ -116,6 +119,7 @@ describe('closed history event ranges', () => {
         documentId: 'drafts.book-1',
         fromTransaction: 'opening',
         toTransaction: 'last-edit',
+        open: false,
       })
     },
   )
@@ -167,6 +171,120 @@ describe('closed history event ranges', () => {
     expect(getHistoryEventRange(event)).toEqual({
       documentId: 'drafts.book-1',
       toTransaction: 'last-edit',
+      open: false,
     })
+  })
+})
+
+describe('creation and edit ranges', () => {
+  it.each(['createDocumentVersion', 'unpublishDocument'] as const)(
+    'keeps %s fixed while its lifecycle remains open',
+    (type) => {
+      const [event] = normalize({
+        'drafts.book-1': [{...opening('drafts.book-1'), type}],
+      })
+      expect(getHistoryEventRange(event)).toEqual({
+        documentId: 'drafts.book-1',
+        fromTransaction: 'opening',
+        toTransaction: 'opening',
+        open: false,
+      })
+    },
+  )
+
+  it('marks group deletion as having no transaction details', () => {
+    const [event] = normalize({
+      'book-1': [{...actor, type: 'deleteDocumentGroup', timestamp: '2026-12-01T10:00:00Z'}],
+    })
+    expect(getHistoryEventRange(event)).toBeNull()
+  })
+
+  it('preserves inclusive live edit bounds and only allows the newest group to grow', () => {
+    const events = normalizeDocumentHistoryTimeline(
+      {
+        'book-1': [
+          {
+            type: 'updateLiveDocument' as const,
+            revisionId: 'third',
+            timestamp: '2026-12-01T10:20:00Z',
+          },
+          {
+            type: 'updateLiveDocument' as const,
+            revisionId: 'second',
+            timestamp: '2026-12-01T10:04:00Z',
+          },
+          {
+            type: 'updateLiveDocument' as const,
+            revisionId: 'first',
+            timestamp: '2026-12-01T10:01:00Z',
+          },
+          {
+            type: 'createLiveDocument' as const,
+            revisionId: 'created',
+            timestamp: '2026-12-01T10:00:00Z',
+          },
+        ].map((event) => ({...actor, ...event})),
+      },
+      {},
+      {...document, mode: 'liveEdit', publishedId: 'book-1', draftId: 'drafts.book-1'},
+    )
+    expect(events.map(getHistoryEventRange)).toEqual([
+      {documentId: 'book-1', fromTransaction: 'third', toTransaction: 'third', open: true},
+      {documentId: 'book-1', fromTransaction: 'first', toTransaction: 'second', open: false},
+      {documentId: 'book-1', fromTransaction: 'created', toTransaction: 'created', open: false},
+    ])
+    expect(events[1].revision).toEqual({documentId: 'book-1', fromId: 'created', id: 'second'})
+  })
+
+  it('retains grouped open transaction bounds independently of the revision baseline', () => {
+    const events = normalizeDocumentHistoryTimeline(
+      {'drafts.book-1': [opening('drafts.book-1')]},
+      {},
+      {
+        ...document,
+        mode: 'drafts',
+        publishedId: 'book-1',
+        draftId: 'drafts.book-1',
+        openTransactions: {
+          'drafts.book-1': ['10:01', '10:04', '10:20'].map((time, index) => ({
+            id: `edit-${index}`,
+            timestamp: `2026-12-01T${time}:00Z`,
+            author: 'author',
+            documentIDs: ['drafts.book-1'],
+            effects: {'drafts.book-1': {apply: [1], revert: [1]}},
+          })),
+        },
+      },
+    )
+    expect(events.slice(0, 2).map(getHistoryEventRange)).toEqual([
+      {documentId: 'drafts.book-1', fromTransaction: 'edit-2', toTransaction: 'edit-2', open: true},
+      {
+        documentId: 'drafts.book-1',
+        fromTransaction: 'edit-0',
+        toTransaction: 'edit-1',
+        open: false,
+      },
+    ])
+    expect(events[1].revision?.fromId).toBe('opening')
+  })
+
+  it('closes live edit groups when a deletion follows', () => {
+    const events = normalizeDocumentHistoryTimeline(
+      {
+        'book-1': [
+          {...actor, type: 'deleteDocumentGroup', timestamp: '2026-12-01T10:03:00Z'},
+          {
+            ...actor,
+            type: 'updateLiveDocument',
+            revisionId: 'edit',
+            timestamp: '2026-12-01T10:02:00Z',
+          },
+        ],
+      },
+      {},
+      {...document, mode: 'liveEdit', publishedId: 'book-1', draftId: 'drafts.book-1'},
+    )
+    expect(getHistoryEventRange(events[0])).toBeNull()
+    expect(getHistoryEventRange(events[1])?.open).toBe(false)
   })
 })
