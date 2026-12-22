@@ -11,6 +11,7 @@ It explains how lifecycle events and transaction logs become a timeline. The typ
 | [`historyOptions.ts`](../src/history/historyOptions.ts)                 | Resolve resource rules, perspective, and document IDs into a request mode |
 | [`historyClient.ts`](../src/history/historyClient.ts)                   | Make HTTP requests and parse lifecycle pages and transaction logs         |
 | [`normalizeHistoryEvents.ts`](../src/history/normalizeHistoryEvents.ts) | Map events, link revisions, group edits, and merge streams                |
+| [`historyEventMeta.ts`](../src/history/historyEventMeta.ts)             | Associate publication/discard events with their transaction bounds        |
 | [`types.ts`](../src/history/types.ts)                                   | Define the normalized event contract                                      |
 | [`historyStore.ts`](../src/history/historyStore.ts)                     | Load, paginate, and refresh entries in one resource store                 |
 | [`historyStoreState.ts`](../src/history/historyStoreState.ts)           | Key entries and manage their subscribers and cleanup                      |
@@ -116,6 +117,18 @@ For example, modifications at 10:01, 10:03, and 10:07 form one group. Another at
 
 Grouping happens within each stream before the final merge. The normalizer doesn't regroup edits across published, draft, or version streams.
 
+## Transaction windows for publication and discard
+
+A event's addressed revision and its transaction window can refer to different document copies. For example, `event.revision` can identify published revision `P1` on `book-1`, but the changes leading to that publication ran from `D0` through `D2` on `drafts.book-1`.
+
+The normalizer retains that window and its metadata through `getHistoryEventRange(event)`. The range's `documentId` identifies the draft/version transaction target. Both `fromTransaction` and `toTransaction` are inclusive: the opening transaction is part of the window. This differs from an edit group's `revision.fromId`, which identifies the revision _preceding_ the first edit.
+
+Creation and unpublication open a lifecycle window, and publication and discard close it.
+
+If the opening event is outside the loaded history, `fromTransaction` remains unknown. If publication omits `versionRevisionId`, no range is attached. Normalization makes no requests to discover missing boundaries.
+
+This is a first step toward the on-demand detail hydration in commit `b9c62fda` (Binoy's implementation). That commit also attaches preloaded open transactions, fetches ranges for completed events, and synchronizes active detail readers with live edits. This implementation currently retains only closed publication/discard bounds, keeping the simplified store's loading and subscription model. It does not yet annotate open edit groups or fetch nested changes. Studio's nested timeline presentation remains a separate difference, described below.
+
 ## Identity and ordering
 
 There are two identity layers: raw event keys reconcile pages within a stream, while canonical event IDs reconcile normalized events across streams. Unpublish IDs also include the timestamp: the same untouched draft can be unpublished more than once.
@@ -149,5 +162,5 @@ These are outside the simplified store's scope and can be evaluated as history s
 
 - **Release-stream discovery:** If a combined first page contains no release-version events, the timeline will fall back to drafts. Loading an older page MAY reveal a release stream and change which timeline is shown. Binoy's original PR [#1612](https://github.com/sanity-io/sdk/pull/1612) probes the version stream separately when the first page has a cursor but no version events. This is probably more "correct"; we just need to validate the complexity it adds.
 - **Dedicated open-edit refresh:** Open-edit requests already resume after the last cached transaction, but each refresh also requests the newest lifecycle page. Binoy's #1612 has a separate transaction tail channel that could avoid that lifecycle request for ordinary edits; live updates already work through the shared document change source.
-- **Expand older edit cycles:** There's an existing PR [#1624](https://github.com/sanity-io/sdk/pull/1624) to lazily hydrate the transactions behind older publish/discard events and expose grouped changes and Mendoza effects. This is explicitly deferred.
+- **Expand older edit cycles:** The normalizer now retains closed transaction bounds as the first step toward the lazy hydration in PR [#1624](https://github.com/sanity-io/sdk/pull/1624). Discovering missing boundaries, fetching transactions, and exposing grouped changes and Mendoza effects remain follow-ups.
 - **Delayed History API visibility:** Verify whether a mutation notification can arrive before the corresponding history data is readable. If the throttled refresh succeeds without the new event and no further mutation, resync, or explicit refetch occurs, the timeline could remain stale. Cover this with an integration test that subscribes only to history, without opening the document for editing, and consider a bounded follow-up refresh if delayed visibility is observed.

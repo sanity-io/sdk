@@ -9,6 +9,7 @@ import {
   type KnownDocumentHistoryEvent,
   type RawDocumentHistoryEvent,
 } from './historyClient'
+import {attachHistoryEventRange, getHistoryEventRange} from './historyEventMeta'
 import {type DocumentHistoryMode} from './historyOptions'
 import {
   type DocumentHistoryAction,
@@ -286,6 +287,7 @@ function toHistoryEvent(
   event: KnownDocumentHistoryEvent,
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
   document: DocumentHandle,
+  previousRevision?: DocumentHistoryRevision,
 ): DocumentHistoryEvent {
   const releaseId = resolveEventReleaseId(event, document)
   const builder = RAW_EVENT_BUILDERS[event.type] as (
@@ -293,7 +295,7 @@ function toHistoryEvent(
     context: HistoryEventBuildContext,
   ) => DocumentHistoryEvent
 
-  return builder(event, {
+  const normalized = builder(event, {
     base: {
       ...document,
       id: getCanonicalEventId(event, document),
@@ -304,6 +306,18 @@ function toHistoryEvent(
     releaseField: releaseId !== undefined ? {releaseId} : {},
     document,
   })
+  if (normalized.action !== 'edited' || !normalized.revision) return normalized
+  return {
+    ...normalized,
+    contributors: [normalized.author],
+    revision: {
+      ...normalized.revision,
+      // Only the immediately preceding event on the same copy can supply fromId.
+      ...(previousRevision?.documentId === normalized.revision.documentId
+        ? {fromId: previousRevision.id}
+        : {}),
+    },
+  }
 }
 
 function mergeEditContributors(
@@ -367,29 +381,53 @@ function squashConsecutiveEdits(events: DocumentHistoryEvent[]): DocumentHistory
   return chronological.reverse()
 }
 
+/*
+ * Annotate significant lifecycle events (like publishing or discarding a document)
+ * with the revision IDs that start and end a period of possible edits.
+ *
+ * In other words, save the revision ID that marks when a draft or version was created,
+ * as well as the revision ID that marks the draft / version's last edit, so we can later
+ * understand which editing transactions fall into that window.
+ */
+function annotateEventsWithRevisionWindow(
+  chronological: readonly KnownDocumentHistoryEvent[],
+  authors: Readonly<Record<string, DocumentHistoryAuthor>>,
+  document: DocumentHandle,
+): DocumentHistoryEvent[] {
+  // Track when drafts / versions begin without changing the supplied events.
+  const openings = new Map<string, string>()
+  let previousRevision: DocumentHistoryRevision | undefined
+  return chronological.map((raw) => {
+    const event = toHistoryEvent(raw, authors, document, previousRevision)
+    previousRevision = event.revision
+    if (raw.type === 'deleteDocumentGroup') openings.clear()
+    if (raw.type === 'createDocumentVersion' || raw.type === 'unpublishDocument') {
+      openings.set(raw.versionId, raw.versionRevisionId)
+    }
+    if (raw.type === 'publishDocumentVersion' || raw.type === 'deleteDocumentVersion') {
+      const fromTransaction = openings.get(raw.versionId)
+      if (raw.versionRevisionId) {
+        attachHistoryEventRange(event, {
+          documentId: raw.versionId,
+          ...(fromTransaction ? {fromTransaction} : {}),
+          toTransaction: raw.versionRevisionId,
+        })
+      }
+      openings.delete(raw.versionId)
+    }
+    return event
+  })
+}
+
 function normalizeStream(
   rawEvents: readonly RawDocumentHistoryEvent[],
   authors: Readonly<Record<string, DocumentHistoryAuthor>>,
   document: DocumentHandle,
 ): DocumentHistoryEvent[] {
-  // Input streams are newest first. Walk forward to
-  // link revisions to each other (via the `fromId` field) before grouping.
-  // Only the immediately preceding event on the same copy can supply fromId.
-  const chronological = rawEvents
-    .filter(isKnownEvent)
-    .map((ev) => toHistoryEvent(ev, authors, document))
-    .reverse()
-  let previousRevision: DocumentHistoryRevision | undefined
-  for (const event of chronological) {
-    if (event.action === 'edited' && event.revision) {
-      event.contributors = [event.author]
-      if (previousRevision?.documentId === event.revision.documentId) {
-        event.revision = {...event.revision, fromId: previousRevision.id}
-      }
-    }
-    previousRevision = event.revision
-  }
-  return squashConsecutiveEdits(chronological.reverse())
+  // Input streams are newest first. Link revisions and lifecycle bounds before grouping.
+  const chronological = rawEvents.filter(isKnownEvent).reverse()
+  const events = annotateEventsWithRevisionWindow(chronological, authors, document)
+  return squashConsecutiveEdits(events.reverse())
 }
 
 function resolveOpenVersionEditState(
@@ -524,10 +562,18 @@ function mergeDuplicateEvent(
   const existingReleaseId = getEventReleaseId(existing)
   const releaseId = existingReleaseId ?? getEventReleaseId(incoming)
   const contributors = existing.contributors ?? incoming.contributors
-  if (releaseId === existingReleaseId && contributors === existing.contributors) {
-    return existing
+  const merged =
+    releaseId === existingReleaseId && contributors === existing.contributors
+      ? existing
+      : withMergedFields(existing, releaseId, contributors)
+  const primaryRange = getHistoryEventRange(existing)
+  const secondaryRange = getHistoryEventRange(incoming)
+  // Prefer a range with a known opening over a duplicate with only an endpoint.
+  const range = primaryRange?.fromTransaction ? primaryRange : (secondaryRange ?? primaryRange)
+  if (range) {
+    attachHistoryEventRange(merged, range)
   }
-  return withMergedFields(existing, releaseId, contributors)
+  return merged
 }
 
 function mergeMilestones(
