@@ -11,7 +11,11 @@ import {
 } from './historyClient'
 import {type HistoryEventRange} from './historyEventMeta'
 
-/** Progress for an inclusive, fixed transaction window. */
+/**
+ * Progress for an inclusive, fixed transaction window.
+ *
+ * @internal
+ */
 export interface HistoryWindowLoadResult extends TransactionLoadResult {
   /** Exact document copy whose history is being loaded. */
   documentId: string

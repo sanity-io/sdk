@@ -28,7 +28,11 @@ import {
 // Freshness never expires for complete windows; unused windows are still collected.
 const WINDOW_RETAIN_MS = 5 * 60 * 1000
 
-/** Options for a bounded load of one closed event's transactions. */
+/**
+ * Options for a bounded load of one closed event's transactions.
+ *
+ * @internal
+ */
 export interface HistoryWindowOptions {
   /** Resource containing the exact document copy. Defaults to the instance's resource. */
   resource?: DocumentResource

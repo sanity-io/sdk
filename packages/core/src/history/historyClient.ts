@@ -184,7 +184,11 @@ export function fetchTransactionPage(
     )
 }
 
-/** Progress for a bounded transaction load, including a cursor usable after completion or failure. */
+/**
+ * Progress for a bounded transaction load, including a cursor usable after completion or failure.
+ *
+ * @internal
+ */
 export interface TransactionLoadResult {
   /** Transactions accumulated in chronological order across successful pages in this load. */
   transactions: TransactionLogEventWithEffects[]
