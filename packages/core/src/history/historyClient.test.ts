@@ -1,6 +1,6 @@
 import {type SanityClient} from '@sanity/client'
 import {type TransactionLogEventWithEffects} from '@sanity/types'
-import {firstValueFrom, of} from 'rxjs'
+import {lastValueFrom, of, Subject, toArray} from 'rxjs'
 import {describe, expect, it, vi} from 'vitest'
 
 import {
@@ -8,6 +8,7 @@ import {
   fetchDocumentTransactions,
   getEffectState,
   type RawDocumentHistoryEvent,
+  type TransactionLoadResult,
 } from './historyClient'
 
 function createMockClient(responses: unknown | unknown[]) {
@@ -64,7 +65,7 @@ describe('historyClient', () => {
         nextCursor: 'cursor-2',
       })
 
-      const result = await firstValueFrom(
+      const result = await lastValueFrom(
         fetchDocumentsHistoryEvents(client, {
           documentIds: ['book-1', 'drafts.book-1'],
           limit: 20,
@@ -86,7 +87,7 @@ describe('historyClient', () => {
     it('defaults missing events and nextCursor cleanly', async () => {
       const {client, request} = createMockClient({})
 
-      const result = await firstValueFrom(
+      const result = await lastValueFrom(
         fetchDocumentsHistoryEvents(client, {documentIds: ['book-1']}),
       )
 
@@ -106,7 +107,7 @@ describe('historyClient', () => {
       const ndjson = `${JSON.stringify(tx1)}\n\n${JSON.stringify(tx2)}\n`
       const {client, request} = createMockClient(ndjson)
 
-      const result = await firstValueFrom(
+      const result = await lastValueFrom(
         fetchDocumentTransactions(client, {
           targetDocumentId: 'drafts.book-1',
           fromTransaction: 'tx-1',
@@ -127,22 +128,20 @@ describe('historyClient', () => {
         },
         tag: 'history.transactions',
       })
-      expect(result).toEqual({transactions: [tx1, tx2], truncated: false})
+      expect(result).toEqual({transactions: [tx1, tx2], nextCursor: 'tx-2', complete: true})
     })
 
     it('handles a single pre-parsed JSON object and empty responses', async () => {
       const tx1 = makeTx('tx-1', 1)
       const {client: singleClient} = createMockClient(tx1)
       await expect(
-        firstValueFrom(
-          fetchDocumentTransactions(singleClient, {targetDocumentId: 'drafts.book-1'}),
-        ),
-      ).resolves.toEqual({transactions: [tx1], truncated: false})
+        lastValueFrom(fetchDocumentTransactions(singleClient, {targetDocumentId: 'drafts.book-1'})),
+      ).resolves.toEqual({transactions: [tx1], nextCursor: 'tx-1', complete: true})
 
       const {client: emptyClient} = createMockClient('')
       await expect(
-        firstValueFrom(fetchDocumentTransactions(emptyClient, {targetDocumentId: 'drafts.book-1'})),
-      ).resolves.toEqual({transactions: [], truncated: false})
+        lastValueFrom(fetchDocumentTransactions(emptyClient, {targetDocumentId: 'drafts.book-1'})),
+      ).resolves.toEqual({transactions: [], nextCursor: undefined, complete: true})
     })
 
     it('skips the leading cursor entry on page 1 when skipFromCursor is true', async () => {
@@ -150,7 +149,7 @@ describe('historyClient', () => {
       const tx2 = makeTx('tx-2', 2)
       const {client} = createMockClient(`${JSON.stringify(tx1)}\n${JSON.stringify(tx2)}\n`)
 
-      const result = await firstValueFrom(
+      const result = await lastValueFrom(
         fetchDocumentTransactions(client, {
           targetDocumentId: 'drafts.book-1',
           fromTransaction: 'tx-1',
@@ -158,7 +157,7 @@ describe('historyClient', () => {
         }),
       )
 
-      expect(result).toEqual({transactions: [tx2], truncated: false})
+      expect(result).toEqual({transactions: [tx2], nextCursor: 'tx-2', complete: true})
     })
 
     it('paginates forward across 50-item pages and deduplicates the boundary cursor', async () => {
@@ -169,7 +168,7 @@ describe('historyClient', () => {
 
       const {client, request} = createMockClient([page1Ndjson, page2Ndjson])
 
-      const result = await firstValueFrom(
+      const result = await lastValueFrom(
         fetchDocumentTransactions(client, {
           targetDocumentId: 'drafts.book-1',
           fromTransaction: 'tx-0',
@@ -201,7 +200,7 @@ describe('historyClient', () => {
       const page1Ndjson = page1Txs.map((tx) => JSON.stringify(tx)).join('\n')
       const {client, request} = createMockClient(page1Ndjson)
 
-      const result = await firstValueFrom(
+      const result = await lastValueFrom(
         fetchDocumentTransactions(client, {
           targetDocumentId: 'drafts.book-1',
           fromTransaction: 'tx-0',
@@ -213,22 +212,24 @@ describe('historyClient', () => {
       expect(result.transactions).toHaveLength(50)
     })
 
-    it('throws an Error when a stream entry contains an error payload', async () => {
+    it('reports an error without completing when a stream entry contains an error payload', async () => {
       const {client: ndjsonErrClient} = createMockClient(
         `${JSON.stringify(makeTx('tx-1'))}\n${JSON.stringify({error: {description: 'Retention limit exceeded'}})}\n`,
       )
       await expect(
-        firstValueFrom(
+        lastValueFrom(
           fetchDocumentTransactions(ndjsonErrClient, {targetDocumentId: 'drafts.book-1'}),
         ),
-      ).rejects.toThrow('Retention limit exceeded')
+      ).resolves.toMatchObject({
+        transactions: [],
+        complete: false,
+        error: new Error('Retention limit exceeded'),
+      })
 
       const {client: objErrClient} = createMockClient({error: 'Forbidden'})
       await expect(
-        firstValueFrom(
-          fetchDocumentTransactions(objErrClient, {targetDocumentId: 'drafts.book-1'}),
-        ),
-      ).rejects.toThrow('Forbidden')
+        lastValueFrom(fetchDocumentTransactions(objErrClient, {targetDocumentId: 'drafts.book-1'})),
+      ).resolves.toMatchObject({transactions: [], complete: false, error: new Error('Forbidden')})
     })
   })
 })
@@ -238,30 +239,30 @@ describe('bounded transaction paging', () => {
     return Array.from({length: 50}, (_, i) => JSON.stringify(makeTx(`tx-${start + i}`))).join('\n')
   }
 
-  it('stops after ten pages by default and reports truncation', async () => {
+  it('stops after ten pages by default and reports more to load', async () => {
     const {client, request} = createMockClient(Array.from({length: 11}, (_, i) => fullPage(i * 49)))
-    const result = await firstValueFrom(
+    const result = await lastValueFrom(
       fetchDocumentTransactions(client, {targetDocumentId: 'drafts.book-1'}),
     )
     expect(request).toHaveBeenCalledTimes(10)
-    expect(result.truncated).toBe(true)
+    expect(result.complete).toBe(false)
     expect(result.transactions).toHaveLength(491)
     expect(result.transactions.at(-1)?.id).toBe('tx-490')
   })
 
   it('honors a custom cap without fetching another page', async () => {
     const {client, request} = createMockClient([fullPage(0), fullPage(49), fullPage(98)])
-    const result = await firstValueFrom(
+    const result = await lastValueFrom(
       fetchDocumentTransactions(client, {targetDocumentId: 'drafts.book-1', maxPages: 2}),
     )
     expect(request).toHaveBeenCalledTimes(2)
-    expect(result.truncated).toBe(true)
+    expect(result.complete).toBe(false)
     expect(result.transactions).toHaveLength(99)
   })
 
-  it('does not report truncation when the final allowed page reaches the requested endpoint', async () => {
+  it('completes when the final allowed page reaches the requested endpoint', async () => {
     const {client, request} = createMockClient(fullPage(0))
-    const result = await firstValueFrom(
+    const result = await lastValueFrom(
       fetchDocumentTransactions(client, {
         targetDocumentId: 'drafts.book-1',
         maxPages: 1,
@@ -269,28 +270,136 @@ describe('bounded transaction paging', () => {
       }),
     )
     expect(request).toHaveBeenCalledTimes(1)
-    expect(result.truncated).toBe(false)
+    expect(result.complete).toBe(true)
   })
 
-  it('does not report truncation when the final allowed page is short', async () => {
+  it('completes when the final allowed page is short', async () => {
     const {client} = createMockClient([fullPage(0), JSON.stringify(makeTx('tx-49'))])
-    const result = await firstValueFrom(
+    const result = await lastValueFrom(
       fetchDocumentTransactions(client, {targetDocumentId: 'drafts.book-1', maxPages: 2}),
     )
-    expect(result.truncated).toBe(false)
+    expect(result.complete).toBe(true)
     expect(result.transactions).toHaveLength(50)
   })
 
   it('stops when the cursor does not advance', async () => {
     const {client, request} = createMockClient(fullPage(0))
-    const result = await firstValueFrom(
+    const result = await lastValueFrom(
       fetchDocumentTransactions(client, {
         targetDocumentId: 'drafts.book-1',
         fromTransaction: 'tx-49',
       }),
     )
     expect(request).toHaveBeenCalledTimes(1)
-    expect(result.truncated).toBe(false)
+    expect(result.complete).toBe(false)
+    expect(result.nextCursor).toBe('tx-49')
+    expect(result.error).toEqual(new Error('History transaction pagination did not advance.'))
+  })
+
+  it('emits each page and preserves progress when a later request fails, ready for retry', async () => {
+    const {client, request} = createMockClient(fullPage(0))
+    const continuation = new Subject<unknown>()
+    request.mockReturnValueOnce(of(fullPage(0))).mockReturnValueOnce(continuation)
+    const progress: TransactionLoadResult[] = []
+    const done = vi.fn()
+    fetchDocumentTransactions(client, {targetDocumentId: 'drafts.book-1'}).subscribe({
+      next: (result) => progress.push(result),
+      complete: done,
+    })
+    expect(progress).toHaveLength(1)
+    expect(progress[0]).toMatchObject({nextCursor: 'tx-49', complete: false})
+    expect(done).not.toHaveBeenCalled()
+    const failure = new Error('unavailable')
+    continuation.error(failure)
+    expect(done).toHaveBeenCalledOnce()
+    expect(progress).toHaveLength(2)
+    expect(progress[1]).toEqual({...progress[0], error: failure})
+    request.mockReturnValueOnce(of(JSON.stringify(makeTx('tx-50'))))
+    const retried = await lastValueFrom(
+      fetchDocumentTransactions(client, {
+        targetDocumentId: 'drafts.book-1',
+        fromTransaction: progress[1]!.nextCursor,
+        skipFromCursor: true,
+      }),
+    )
+    expect(retried).toEqual({transactions: [makeTx('tx-50')], nextCursor: 'tx-50', complete: true})
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({fromTransaction: 'tx-49'}),
+      }),
+    )
+  })
+
+  it('cancels an in-flight page without mutating previously emitted progress', () => {
+    const {client, request} = createMockClient(fullPage(0))
+    const continuation = new Subject<unknown>()
+    request.mockReturnValueOnce(of(fullPage(0))).mockReturnValueOnce(continuation)
+    const progress: TransactionLoadResult[] = []
+    const subscription = fetchDocumentTransactions(client, {
+      targetDocumentId: 'drafts.book-1',
+    }).subscribe((result) => progress.push(result))
+    subscription.unsubscribe()
+    expect(continuation.observed).toBe(false)
+    continuation.next(fullPage(49))
+    expect(progress).toHaveLength(1)
+    expect(progress[0]?.transactions).toHaveLength(50)
+    expect(progress[0]?.nextCursor).toBe('tx-49')
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('resumes a bounded batch without duplicating overlapping transactions', async () => {
+    const {client, request} = createMockClient([fullPage(0), fullPage(49)])
+    const first = await lastValueFrom(
+      fetchDocumentTransactions(client, {
+        targetDocumentId: 'drafts.book-1',
+        maxPages: 1,
+      }),
+    )
+    expect(first).toMatchObject({nextCursor: 'tx-49', complete: false})
+    expect(first.error).toBeUndefined()
+    const second = await lastValueFrom(
+      fetchDocumentTransactions(client, {
+        targetDocumentId: 'drafts.book-1',
+        maxPages: 1,
+        fromTransaction: first.nextCursor,
+        skipFromCursor: true,
+      }),
+    )
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(second.nextCursor).toBe('tx-98')
+    expect(second.complete).toBe(false)
+    expect(second.error).toBeUndefined()
+    expect([...first.transactions, ...second.transactions]).toHaveLength(99)
+    expect(second.transactions[0]?.id).toBe('tx-50')
+  })
+
+  it('stops cursor cycles and keeps the last successful cursor', async () => {
+    const {client, request} = createMockClient([fullPage(0), fullPage(49), fullPage(0)])
+    const progress = await lastValueFrom(
+      fetchDocumentTransactions(client, {
+        targetDocumentId: 'drafts.book-1',
+      }).pipe(toArray()),
+    )
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(progress.map((result) => result.nextCursor)).toEqual(['tx-49', 'tx-98', 'tx-98'])
+    expect(progress.at(-1)).toMatchObject({
+      complete: false,
+      error: new Error('History transaction pagination did not advance.'),
+    })
+    expect(progress.at(-1)?.transactions).toHaveLength(99)
+  })
+
+  it('retains the cursor when caught up with an empty response', async () => {
+    const {client} = createMockClient('')
+    await expect(
+      lastValueFrom(
+        fetchDocumentTransactions(client, {
+          targetDocumentId: 'drafts.book-1',
+          fromTransaction: 'tx-49',
+          skipFromCursor: true,
+        }),
+      ),
+    ).resolves.toEqual({transactions: [], nextCursor: 'tx-49', complete: true})
   })
 
   it.each([0, -1, 1.5, Infinity, NaN])('rejects invalid maxPages %s', (maxPages) => {
@@ -305,7 +414,7 @@ describe('bounded transaction paging', () => {
     const unknown: RawDocumentHistoryEvent = {type: 'futureHistoryEvent'}
     const {client} = createMockClient({events: {'book-1': [unknown]}})
     await expect(
-      firstValueFrom(fetchDocumentsHistoryEvents(client, {documentIds: ['book-1']})),
+      lastValueFrom(fetchDocumentsHistoryEvents(client, {documentIds: ['book-1']})),
     ).resolves.toEqual({
       eventsByDocument: {'book-1': [unknown]},
       nextCursor: '',
