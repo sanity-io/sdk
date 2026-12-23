@@ -4,7 +4,11 @@ import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'v
 
 import {NO_CREDENTIAL} from '../auth/utils'
 import {DatasetAccessError} from '../document/datasetAccessError'
-import {OUT_OF_SYNC_RETRY_COUNT, OUT_OF_SYNC_RETRY_MAX_DELAY} from '../document/documentConstants'
+import {
+  OUT_OF_SYNC_RETRY_BASE_DELAY,
+  OUT_OF_SYNC_RETRY_COUNT,
+  OUT_OF_SYNC_RETRY_MAX_DELAY,
+} from '../document/documentConstants'
 import {DocumentInaccessibleError} from '../document/documentInaccessibleError'
 import {PreferenceError} from '../preferences/preferenceError'
 import {retryOnCredentialChange, retryRead} from './retry'
@@ -360,4 +364,81 @@ it('retryOnCredentialChange reports each failure, then retries once the credenti
   renew(credentials)
 
   expect(values).toEqual(['ok'])
+})
+
+describe('retryRead onAttempt', () => {
+  beforeEach(() => vi.useFakeTimers({now: 0}))
+  afterEach(() => vi.useRealTimers())
+
+  function startReadWithAttempts(failures: unknown[]) {
+    const credentials = new BehaviorSubject<unknown>(Promise.resolve({token: 'initial'}))
+    const setError = vi.fn()
+    const onAttempt = vi.fn()
+    let attempts = 0
+    defer(() => {
+      const failure = failures[attempts++]
+      return failure ? throwError(() => failure) : of('ok')
+    })
+      .pipe(
+        retryRead(
+          {getCurrent: () => credentials.value, observable: credentials},
+          setError,
+          undefined,
+          onAttempt,
+        ),
+      )
+      .subscribe()
+    return {setError, onAttempt}
+  }
+
+  it('reports every transient failure with its count and the time of the next retry', async () => {
+    const error = new ServerError({statusCode: 503, headers: {}, body: {}})
+    const {onAttempt, setError} = startReadWithAttempts([error, error])
+
+    expect(onAttempt).toHaveBeenLastCalledWith({
+      error,
+      failure: 'transient',
+      retryCount: 1,
+      retryAt: OUT_OF_SYNC_RETRY_BASE_DELAY,
+    })
+    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_BASE_DELAY)
+    expect(onAttempt).toHaveBeenLastCalledWith({
+      error,
+      failure: 'transient',
+      retryCount: 2,
+      retryAt: OUT_OF_SYNC_RETRY_BASE_DELAY * 3,
+    })
+    // Hidden from setError, the same as without onAttempt
+    expect(setError).not.toHaveBeenCalled()
+  })
+
+  it('reports a failure that waits for an event or is not retried without a retry time', () => {
+    const terminal = clientError(400)
+    expect(startReadWithAttempts([terminal]).onAttempt).toHaveBeenCalledWith({
+      error: terminal,
+      failure: 'terminal',
+      retryCount: 1,
+      retryAt: undefined,
+    })
+
+    const session = clientError(401)
+    expect(startReadWithAttempts([session]).onAttempt).toHaveBeenCalledWith({
+      error: session,
+      failure: 'session',
+      retryCount: 1,
+      retryAt: undefined,
+    })
+  })
+
+  it('reports to setError exactly as it does without onAttempt', async () => {
+    const error = new ServerError({statusCode: 503, headers: {}, body: {}})
+    const failures = Array.from({length: OUT_OF_SYNC_RETRY_COUNT + 2}, () => error)
+    const withAttempts = startReadWithAttempts(failures)
+    const without = startRead([...failures])
+
+    await vi.advanceTimersByTimeAsync(OUT_OF_SYNC_RETRY_MAX_DELAY * (OUT_OF_SYNC_RETRY_COUNT + 2))
+
+    expect(withAttempts.setError.mock.calls).toEqual(without.setError.mock.calls)
+    expect(withAttempts.setError.mock.calls).toEqual([[error], [undefined]])
+  })
 })

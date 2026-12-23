@@ -24,8 +24,8 @@ import {
 import {getClientAuthState} from '../auth/authStore'
 import {withProjectAccessMessage} from '../auth/projectAccessError'
 import {getClientState} from '../client/clientStore'
-import {observeLiveEvents} from '../client/liveEvents'
-import {retryRead} from '../client/retry'
+import {type LiveConnectionState, observeLiveEvents} from '../client/liveEvents'
+import {type FailedReadAttempt, retryRead} from '../client/retry'
 import {type DatasetHandle} from '../config/sanityConfig'
 import {getPerspectiveState} from '../releases/getPerspectiveState'
 import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
@@ -48,11 +48,16 @@ import {
 } from './queryStoreConstants'
 import {
   addSubscriber,
+  bumpRetryNonce,
   type QueryStoreState,
   removeSubscriber,
+  setFailedAttempt,
   setLastLiveEventId,
+  setLastLiveEventIdOnStatusQueries,
+  setLiveConnectionState,
   setQueryData,
   setQueryError,
+  STATUS_SUBSCRIBER_PREFIX,
 } from './reducers'
 
 /**
@@ -192,7 +197,15 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
               resource,
             }).observable
 
-            return combineLatest({
+            // `retryQuery` bumps the nonce: restarting here drops a pending backoff and resets
+            // the retry count. Without a call it emits once, so the fetch starts as before.
+            const retryNonce$ = state.observable.pipe(
+              filter((s) => s.queries[group$.key] !== undefined),
+              map((s) => s.queries[group$.key]?.retryNonce),
+              distinctUntilChanged(),
+            )
+
+            const fetch$ = combineLatest({
               lastLiveEventId: lastLiveEventId$,
               client: client$,
               perspective: perspective$,
@@ -214,13 +227,27 @@ const listenForNewSubscribersAndFetch = ({state, instance}: StoreContext<QuerySt
               // complete the group's subscription, and since `groupBy` above never
               // removes its group subjects, re-adding the key would emit into a
               // subject with no subscribers — the key could never be fetched again.
-              retryRead(getClientAuthState(instance), (error) =>
-                state.set(
-                  'setQueryError',
-                  setQueryError(group$.key, withProjectAccessMessage(instance, error)),
-                ),
+              retryRead(
+                getClientAuthState(instance),
+                (error) =>
+                  state.set(
+                    'setQueryError',
+                    setQueryError(group$.key, withProjectAccessMessage(instance, error)),
+                  ),
+                undefined,
+                // The same error `getQueryState` throws, with the project access message
+                ({error, ...attempt}) =>
+                  state.set(
+                    'setFailedAttempt',
+                    setFailedAttempt(group$.key, {
+                      ...attempt,
+                      error: withProjectAccessMessage(instance, error),
+                    }),
+                  ),
               ),
             )
+
+            return retryNonce$.pipe(switchMap(() => fetch$))
           }),
         ),
       ),
@@ -233,6 +260,8 @@ const listenToLiveClientAndSetLastLiveEventIds = ({
   instance,
   key: {resource},
 }: StoreContext<QueryStoreState, BoundResourceKey>) => {
+  // A restart on the first connection says nothing about missed messages: the queries were just fetched
+  let connected = false
   const liveMessages$ = observeLiveEvents(instance, {
     resource,
     // Surface CORS errors as store state (handled by the Cors Error
@@ -240,6 +269,16 @@ const listenToLiveClientAndSetLastLiveEventIds = ({
     // reach the outer subscription's errorHandler, set the store-wide
     // `state.error`, and permanently brick every query selector.
     onCorsError: (error) => state.set('setError', {error}),
+    onConnectionState: (live) => {
+      // A new connection, after a reopen or a token change, is a first connection again
+      if (live === 'connecting') connected = false
+      connected ||= live === 'connected'
+      state.set('setLiveConnectionState', setLiveConnectionState(live))
+    },
+    onRestart: (id) => {
+      if (!connected) return
+      state.set('setLastLiveEventIdOnStatusQueries', setLastLiveEventIdOnStatusQueries(id))
+    },
   }).pipe(share())
 
   return state.observable
@@ -322,21 +361,140 @@ const _getQueryState = bindActionByResource(
       if (queryState?.error) throw queryState.error
       return queryState?.result
     },
-    onSubscribe: ({state, instance}, options: QueryOptions) => {
-      const subscriptionId = randomId(16)
-      const key = getQueryKey(instance, options)
-
-      state.set('addSubscriber', addSubscriber(key, subscriptionId))
-
-      return () => {
-        // this runs on unsubscribe
-        setCleanupTimeout(
-          () => state.set('removeSubscriber', removeSubscriber(key, subscriptionId)),
-          QUERY_STATE_CLEAR_DELAY,
-        )
-      }
-    },
+    onSubscribe: subscribeToQuery,
   }),
+)
+
+function subscribeToQuery(
+  {state, instance}: StoreContext<QueryStoreState>,
+  options: QueryOptions,
+  idPrefix = '',
+): () => void {
+  const subscriptionId = `${idPrefix}${randomId(16)}`
+  const key = getQueryKey(instance, options)
+
+  state.set('addSubscriber', addSubscriber(key, subscriptionId))
+
+  return () => {
+    // this runs on unsubscribe
+    setCleanupTimeout(
+      () => state.set('removeSubscriber', removeSubscriber(key, subscriptionId)),
+      QUERY_STATE_CLEAR_DELAY,
+    )
+  }
+}
+
+/**
+ * The fetch and live connection status of a query, from {@link getQueryStatus}.
+ *
+ * @beta
+ */
+export interface QueryStatus<TData = unknown> {
+  /** The latest result, kept while later fetches fail. `undefined` until the first fetch succeeds. */
+  data: TData | undefined
+  /**
+   * The latest failed fetch, reported from its first failure on. Cleared once a fetch succeeds or
+   * `retryQuery` is called.
+   */
+  error: unknown
+  /**
+   * How the latest failure is retried: `transient` after a backoff, `session` and `access` once
+   * the token changes, `blocked` once the browser is back online, `terminal` not at all.
+   */
+  failure: 'transient' | 'session' | 'blocked' | 'access' | 'terminal' | undefined
+  /** How many fetches in a row have failed. `0` after a success. */
+  retryCount: number
+  /** Whether {@link getQueryState} throws for this query now. */
+  throwing: boolean
+  /**
+   * Whether a fetch is on its way without another call to `retryQuery`: a retry is scheduled, or
+   * a `retryQuery` fetch hasn't settled yet.
+   */
+  retrying: boolean
+  /** When the next retry is sent, in milliseconds since the epoch, if it waits on a timer. */
+  nextRetryAt: number | undefined
+  /** The state of the live connection that refetches the query when its documents change. */
+  live: LiveConnectionState
+}
+
+/**
+ * Returns a state source for a query's result and fetch status. Subscribing fetches the query and
+ * keeps it live, the same as {@link getQueryState}, but the source never throws: a failed fetch is
+ * reported in the status, next to the last result.
+ *
+ * @beta
+ */
+export function getQueryStatus<TData = unknown>(
+  instance: SanityInstance,
+  queryOptions: QueryOptions,
+): StateSource<QueryStatus<TData>> {
+  const source = _getQueryStatus(instance, queryOptions) as StateSource<QueryStatus<TData>>
+  // The selector builds a new object on every read. Return the previous one while it is equal, so
+  // `getCurrent` is a stable snapshot, which `useSyncExternalStore` requires.
+  let last: QueryStatus<TData> | undefined
+  const getCurrent = () => {
+    const next = source.getCurrent()
+    if (last === undefined || !shallowEqual(last, next)) last = next
+    return last
+  }
+  return {...source, getCurrent}
+}
+
+const _getQueryStatus = bindActionByResource(
+  queryStore,
+  createStateSourceAction({
+    selector: ({state, instance}: SelectorContext<QueryStoreState>, options: QueryOptions) => {
+      const queryState = state.queries[getQueryKey(instance, options)]
+      // What `getQueryState` throws, which can be a store-wide error with no failed attempt
+      const thrown = state.error ?? queryState?.error
+      const attempt = queryState?.failedAttempt
+      return {
+        data: queryState?.result,
+        throwing: thrown !== undefined,
+        live: state.live ?? 'connecting',
+        ...attemptStatus(attempt, queryState?.retryPending === true),
+        error: attempt ? attempt.error : thrown,
+      } satisfies QueryStatus
+    },
+    // Marked, so a live `restart` refetches only the queries a status subscriber watches
+    onSubscribe: (context, options: QueryOptions) =>
+      subscribeToQuery(context, options, STATUS_SUBSCRIBER_PREFIX),
+    isEqual: shallowEqual,
+  }),
+)
+
+function attemptStatus(
+  attempt: FailedReadAttempt | undefined,
+  retryPending: boolean,
+): Pick<QueryStatus, 'failure' | 'retryCount' | 'retrying' | 'nextRetryAt'> {
+  if (!attempt) {
+    return {failure: undefined, retryCount: 0, retrying: retryPending, nextRetryAt: undefined}
+  }
+  return {
+    failure: attempt.failure,
+    retryCount: attempt.retryCount,
+    retrying: attempt.failure !== 'terminal',
+    nextRetryAt: attempt.retryAt,
+  }
+}
+
+function shallowEqual(a: QueryStatus, b: QueryStatus): boolean {
+  return (Object.keys(a) as (keyof QueryStatus)[]).every((k) => Object.is(a[k], b[k]))
+}
+
+/**
+ * Fetches a query again now, without waiting for a pending retry. This also refetches a query
+ * whose fetch failed in a way that isn't retried, like a 400. The retry count starts again from
+ * zero, and the error is cleared, so {@link getQueryState} stops throwing it until the new fetch
+ * fails in a way that is shown. Does nothing for a query with no subscribers.
+ *
+ * @beta
+ */
+export const retryQuery = bindActionByResource(
+  queryStore,
+  ({state, instance}, options: QueryOptions): void => {
+    state.set('bumpRetryNonce', bumpRetryNonce(getQueryKey(instance, options)))
+  },
 )
 
 /**
