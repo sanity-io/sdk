@@ -18,6 +18,7 @@ It explains how lifecycle events and transaction logs become a timeline. The typ
 | [`historyData.ts`](../src/history/historyData.ts)                       | Fetch open edits and merge raw streams                                      |
 | [`historyWindowLoader.ts`](../src/history/historyWindowLoader.ts)       | Load closed ranges and discover missing creation boundaries backward        |
 | [`historyWindowStore.ts`](../src/history/historyWindowStore.ts)         | Share and retain closed-window transaction loads independently of timelines |
+| [`historyChanges.ts`](../src/history/historyChanges.ts)                 | Derive grouped detail changes and chronological effects for one copy        |
 | [`historyAuthors.ts`](../src/history/historyAuthors.ts)                 | Resolve authors through the shared users cache                              |
 
 ## Terms
@@ -141,9 +142,20 @@ This relationship is copy-specific, especially for events that cross different c
 
 `loadHistoryWindow(instance, {range, resource?, maxPages?})` loads one bounded batch of transactions for a closed range (for example, the creation of a draft and its subsequent publication) and returns an Observable. It may have the full history of transactions -- in which case `complete` is marked true. It may be `false` if we hit the batch limit. `exhausted` means available history ended, a deletion blocked discovery, or a boundary was reached without proving the whole window. These partial results are explicitly incomplete.
 
-A later load restarts at the original bounds so newly available history can be picked up.
+A later load resumes partial windows from their retained cursor. Exhausted windows restart at the original bounds so newly available history can be picked up.
 
-The on-demand detail hydration in commit `b9c62fda` (Binoy's implementation) also attaches preloaded open transactions, derives grouped changes and effects, and synchronizes active detail readers with live edits. Those pieces and the `historyEvent` reader / React hook remain follow-ups. Studio's nested timeline presentation remains a separate difference, described below.
+The on-demand detail hydration in commit `b9c62fda` (Binoy's implementation) also attaches preloaded open transactions and synchronizes active detail readers with live edits. Those pieces and the `historyEvent` reader / React hook remain follow-ups. Studio's nested timeline presentation remains a separate difference, described below.
+
+## Deriving detail changes and effects
+
+`buildHistoryChanges(transactions, options, authors)` is a pure helper; it reads only `options.targetDocumentId`, deduplicates transactions by ID, and orders them chronologically. It returns two separate views:
+
+- `changes`: newest-first display changes, with chronological effects inside each change. Consecutive modifications use the same grouping rule as the timeline: adjacent gaps strictly less than five minutes and total span at most one hour.
+- `effects`: every effect for the exact copy, oldest first, including creation and deletion patches. Apply patches in this order; revert patches in reverse order. This sequence does not depend on edit grouping or display filtering, and partial windows may lack the baseline required to reconstruct a document.
+
+Every creation or deletion breaks an edit group.
+
+The result carries no completeness claim. Callers must preserve the transaction loader's `complete`, `exhausted`, and error state separately. Connecting these derived details to retained store subscriptions remains the next step.
 
 ## Identity and ordering
 
@@ -178,5 +190,5 @@ These are outside the simplified store's scope and can be evaluated as history s
 
 - **Release-stream discovery:** If a combined first page contains no release-version events, the timeline will fall back to drafts. Loading an older page MAY reveal a release stream and change which timeline is shown. Binoy's original PR [#1612](https://github.com/sanity-io/sdk/pull/1612) probes the version stream separately when the first page has a cursor but no version events. This is probably more "correct"; we just need to validate the complexity it adds.
 - **Dedicated open-edit refresh:** Open-edit requests already resume from their stored transaction cursor, but each refresh also requests the newest lifecycle page. Binoy's #1612 has a separate transaction tail channel that could avoid that lifecycle request for ordinary edits; live updates already work through the shared document change source.
-- **Expand older edit cycles:** Closed transaction bounds can now be loaded on demand, including backward discovery of unknown creation boundaries. Deriving grouped changes and Mendoza effects, connecting active detail subscriptions, and exposing the event reader / React hook remain follow-ups toward the lazy hydration in PR [#1624](https://github.com/sanity-io/sdk/pull/1624).
+- **Expand older edit cycles:** Closed transaction bounds can now be loaded on demand, including backward discovery of unknown creation boundaries. Connecting grouped changes and Mendoza effects to active detail subscriptions, and exposing the event reader / React hook remain follow-ups toward the lazy hydration in PR [#1624](https://github.com/sanity-io/sdk/pull/1624).
 - **Delayed History API visibility:** Verify whether a mutation notification can arrive before the corresponding history data is readable. If the throttled refresh succeeds without the new event and no further mutation, resync, or explicit refetch occurs, the timeline could remain stale. Cover this with an integration test that subscribes only to history, without opening the document for editing, and consider a bounded follow-up refresh if delayed visibility is observed.

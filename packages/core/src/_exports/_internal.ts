@@ -38,6 +38,7 @@ export {DatasetAccessError} from '../document/datasetAccessError'
 export {reportError} from '../errorReporting/errorReporter'
 export {markSdkError} from '../errorReporting/sdkErrorOrigin'
 export {getBusFavoriteState, resolveBusFavorite, setBusFavorite} from '../favorites/busFavorites'
+export {buildHistoryChanges, type HistoryChangesOptions} from '../history/historyChanges'
 export type {HistoryEventRange} from '../history/historyEventMeta'
 // only used for memoizing in React, not needed for actual functionality
 export {
@@ -57,6 +58,10 @@ export {type HistoryWindowOptions, loadHistoryWindow} from '../history/historyWi
 export type {
   DocumentHistoryAction,
   DocumentHistoryAuthor,
+  DocumentHistoryChange,
+  DocumentHistoryChangeAction,
+  DocumentHistoryChanges,
+  DocumentHistoryEffect,
   DocumentHistoryEvent,
   DocumentHistoryOptions,
   DocumentHistoryRevision,

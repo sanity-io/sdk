@@ -4,6 +4,7 @@ import {type TransactionLogEventWithEffects} from '@sanity/types'
 import {type DocumentHandle} from '../config/sanityConfig'
 import {isReleasePerspective} from '../releases/utils/isReleasePerspective'
 import {createLogger} from '../utils/logger'
+import {canGroupHistoryEdits} from './historyChanges'
 import {
   getEffectState,
   type KnownDocumentHistoryEvent,
@@ -23,9 +24,6 @@ import {
   type DocumentHistoryState,
 } from './types'
 
-const MERGE_WINDOW_MS = 5 * 60 * 1000
-
-const MAX_GROUP_SPAN_MS = 60 * 60 * 1000
 const logger = createLogger('history')
 
 function toResolvedAuthor(
@@ -114,10 +112,6 @@ function isKnownEvent(event: RawDocumentHistoryEvent): event is KnownDocumentHis
   if (Object.hasOwn(RAW_EVENT_KEY_RESOLVERS, event.type)) return true
   logger.debug('Skipping unknown history event type', {type: event.type})
   return false
-}
-
-function isWithinMergeWindow(timestampA: string, timestampB: string): boolean {
-  return Math.abs(Date.parse(timestampA) - Date.parse(timestampB)) < MERGE_WINDOW_MS
 }
 
 function getRawEventKey(event: KnownDocumentHistoryEvent): string {
@@ -344,8 +338,7 @@ function canMergeEdits(
     previous?.action === 'edited' &&
     event.action === 'edited' &&
     previous.revision?.documentId === event.revision?.documentId &&
-    isWithinMergeWindow(previous.timestamp, event.timestamp) &&
-    Date.parse(event.timestamp) - Date.parse(groupStart) <= MAX_GROUP_SPAN_MS
+    canGroupHistoryEdits(groupStart, previous.timestamp, event.timestamp)
   )
 }
 
