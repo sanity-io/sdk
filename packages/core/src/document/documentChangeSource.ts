@@ -25,6 +25,11 @@ export interface DocumentMutationChangeEvent {
   previousRev?: string
   resultRev?: string
   mutations: Mutation[]
+  /**
+   * Content Lake's mendoza effects for this mutation, when the listener asked for them. Applying
+   * them gives exactly the document Content Lake stored.
+   */
+  effects?: MutationEvent['effects']
 }
 
 /**
@@ -90,6 +95,7 @@ function toDocumentMutationEvent(
     previousRev: event.previousRev,
     resultRev: event.resultRev,
     mutations: event.mutations as Mutation[],
+    ...(event.effects && {effects: event.effects}),
   }
 }
 

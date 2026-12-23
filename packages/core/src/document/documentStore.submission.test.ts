@@ -74,6 +74,9 @@ describe('document submission with the production edit interval', () => {
       documentStates: {},
       fetchDocument: () => NEVER,
       events: new Subject(),
+      engines: {},
+      engineChanges: 0,
+      engineTransactions: new Map(),
     })
     cleanup = documentStore.initialize?.({
       instance,
