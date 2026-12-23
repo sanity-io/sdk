@@ -27,7 +27,10 @@ export interface useDocumentPreviewOptions extends DocumentHandle {
  * @category Documents
  */
 export interface useDocumentPreviewResults {
-  /** The results of inferring the document's preview values */
+  /**
+   * The results of inferring the document's preview values.
+   * `null` at runtime when the document doesn't exist or can't be read.
+   */
   data: PreviewValue
   /** True when inferred preview values are being refreshed */
   isPending: boolean
@@ -61,7 +64,10 @@ export interface useDocumentPreviewResults {
  * ```
  * // PreviewComponent.jsx
  * export default function PreviewComponent({ document }) {
- *   const { data: { title, subtitle, media }, isPending } = useDocumentPreview({ document })
+ *   const { data, isPending } = useDocumentPreview({ document })
+ *   // `data` is null when the document doesn't exist or can't be read
+ *   if (!data) return <article>Not found</article>
+ *   const { title, subtitle, media } = data
  *   return (
  *     <article style={{ opacity: isPending ? 0.5 : 1}}>
  *       {media?.type === 'image-asset' ? <img src={media.url} alt='' /> : ''}
@@ -104,11 +110,17 @@ export function useDocumentPreview({
     ref,
   })
 
-  // Contract: useDocumentProjection suspends while data is null, so data is always available here.
-  // Keep this non-null assumption aligned with useDocumentPreviewResults.data.
+  // useDocumentProjection suspends until its first fetch settles, then returns null data when the
+  // document doesn't exist or can't be read. Pass that null through rather than inventing a preview.
   const previewValue = useMemo(
     () =>
-      transformProjectionToPreview(instance, projectionResult.data, normalizedDocHandle.resource),
+      projectionResult.data
+        ? transformProjectionToPreview(
+            instance,
+            projectionResult.data,
+            normalizedDocHandle.resource,
+          )
+        : (null as unknown as PreviewValue),
     [projectionResult.data, instance, normalizedDocHandle.resource],
   )
 

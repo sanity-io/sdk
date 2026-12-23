@@ -11,6 +11,7 @@ import {omitProperty} from '../utils/object'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
 import {projectionStore} from './projectionStore'
 import {
+  type DocumentProjectionValues,
   type ProjectionOptions,
   type ProjectionStoreState,
   type ProjectionValuePending,
@@ -18,9 +19,25 @@ import {
 import {
   getProjectionKey,
   PROJECTION_STATE_CLEAR_DELAY,
-  STABLE_EMPTY_PROJECTION,
+  STABLE_PENDING_PROJECTION,
   validateProjection,
 } from './util'
+
+/**
+ * Keeps found data as cache once nothing subscribes to it. A value with no data, whether never
+ * fetched or not found, is dropped instead, so the next reader waits for a fresh fetch rather
+ * than reading a stale "not found".
+ */
+function releaseProjectionValue<TValue extends object>(
+  values: DocumentProjectionValues<TValue>,
+  projectionHash: string,
+): DocumentProjectionValues<TValue> {
+  const value = values[projectionHash]
+  if (!value) return values
+  return value.data === null
+    ? omitProperty(values, projectionHash)
+    : {...values, [projectionHash]: {data: value.data, isPending: false}}
+}
 
 /**
  * @beta
@@ -76,7 +93,7 @@ export const _getProjectionState = bindActionByResourceAndPerspective(
       options: ProjectionOptions<string, string, string, string>,
     ): ProjectionValuePending<object> | undefined => {
       const {documentId, projectionHash} = getProjectionKey(options)
-      return state.values[documentId]?.[projectionHash] ?? STABLE_EMPTY_PROJECTION
+      return state.values[documentId]?.[projectionHash] ?? STABLE_PENDING_PROJECTION
     },
     onSubscribe: ({state}, options: ProjectionOptions<string, string, string, string>) => {
       const subscriptionId = randomId(16)
@@ -121,12 +138,11 @@ export const _getProjectionState = bindActionByResourceAndPerspective(
               delete nextSubscriptions[documentId]![projectionHash]
               delete nextDocumentProjections[documentId]![projectionHash]
 
-              const currentProjectionValue = prev.values[documentId]?.[projectionHash]
-              if (currentProjectionValue && nextValues[documentId]) {
-                nextValues[documentId]![projectionHash] = {
-                  data: currentProjectionValue.data,
-                  isPending: false,
-                }
+              if (nextValues[documentId]) {
+                nextValues[documentId] = releaseProjectionValue(
+                  nextValues[documentId],
+                  projectionHash,
+                )
               }
             } else {
               if (nextSubscriptions[documentId]) {

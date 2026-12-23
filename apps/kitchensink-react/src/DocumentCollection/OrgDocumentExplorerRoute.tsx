@@ -72,8 +72,8 @@ function DocumentTableRow(doc: DocumentHandle) {
   return (
     <>
       <TR ref={ref} data-testid={`org-document-row-${doc.documentId}`}>
-        <TD padding={3}>{data.title}</TD>
-        <TD padding={3}>{data.subtitle || '-'}</TD>
+        <TD padding={3}>{data?.title ?? 'Not found'}</TD>
+        <TD padding={3}>{data?.subtitle || '-'}</TD>
         <TD padding={3}>{doc.documentType}</TD>
         <TD padding={3}>
           <Button

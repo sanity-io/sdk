@@ -1,4 +1,4 @@
-import {DocumentHandle, useDocumentPreview} from '@sanity/sdk-react'
+import {DocumentHandle, type DocumentStatus, useDocumentPreview} from '@sanity/sdk-react'
 import {Suspense, useRef} from 'react'
 import {ErrorBoundary} from 'react-error-boundary'
 
@@ -24,25 +24,12 @@ export function DocumentPreview(documentPreviewProps: DocumentPreviewProps): Rea
 
 function DocumentPreviewResolved({onClick, ...docHandle}: DocumentPreviewProps): React.ReactNode {
   const ref = useRef(null)
-  const {
-    data: {title, subtitle, media, _status},
-  } = useDocumentPreview({...docHandle, ref})
+  const {data} = useDocumentPreview({...docHandle, ref})
+  // `data` is null when the document doesn't exist or can't be read
+  const {title = 'Not found', subtitle, media, _status}: Partial<typeof data> = data ?? {}
 
-  let statusLabel
-  if (_status?.lastEditedPublishedAt && _status?.lastEditedDraftAt) {
-    const published = new Date(_status.lastEditedPublishedAt)
-    const draft = new Date(_status.lastEditedDraftAt)
-
-    if (published.getTime() > draft.getTime()) {
-      statusLabel = 'published'
-    } else {
-      statusLabel = 'draft'
-    }
-  } else if (_status?.lastEditedPublishedAt) {
-    statusLabel = 'published'
-  } else {
-    statusLabel = 'draft'
-  }
+  // A missing document has no status, so it gets no draft or published badge
+  const statusLabel = data ? getStatusLabel(_status) : undefined
 
   return (
     <DocumentPreviewLayout
@@ -56,4 +43,12 @@ function DocumentPreviewResolved({onClick, ...docHandle}: DocumentPreviewProps):
       onClick={() => (onClick ? onClick() : alert(`Hello from ${title}`))}
     />
   )
+}
+
+function getStatusLabel(status: DocumentStatus | undefined): 'draft' | 'published' {
+  if (!status?.lastEditedPublishedAt) return 'draft'
+  if (!status.lastEditedDraftAt) return 'published'
+  const published = new Date(status.lastEditedPublishedAt)
+  const draft = new Date(status.lastEditedDraftAt)
+  return published.getTime() > draft.getTime() ? 'published' : 'draft'
 }
