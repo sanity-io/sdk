@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.23.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.22.0...sdk-v3.23.0)
+
+_2026-12-23_
+
+### Features
+
+- Add `getQueryStatus` and `retryQuery` to `@sanity/sdk`, and `useQueryStatus` to `@sanity/sdk-react`. They report a query's last result next to its fetch status (the failed fetch, how it is retried, the retry count and when the next retry is sent) and the state of the live connection, without throwing or suspending, and refetch a query on demand. A query read through them is also refetched when the live connection restarts. `getQueryState`, `useQuery` and the other hooks behave as before. ([#1781](https://github.com/sanity-io/sdk/pull/1781)) ([c5c1aff](https://github.com/sanity-io/sdk/commit/c5c1affba35437e516365e96d36d5920fb81bd8d)) by [@ryanbonial](https://github.com/ryanbonial)
+- Add internal `useDocumentHistory` hook to `@sanity/sdk-react/_internal` for reading a document's milestone history timeline with author resolution, content release support, pagination, and live updates. ([#1786](https://github.com/sanity-io/sdk/pull/1786)) ([c36fd80](https://github.com/sanity-io/sdk/commit/c36fd80171b94a891d5bcb3146d3abc2353543c1)) by [@cngonzalez](https://github.com/cngonzalez)
+
+### Bug Fixes
+
+- **react:** `useDocuments` and `usePaginatedDocuments` now honor the `nulls` option of each `orderings` item. Before, `nulls: 'first'` and `nulls: 'last'` were ignored. ([#1777](https://github.com/sanity-io/sdk/pull/1777)) ([1050ab5](https://github.com/sanity-io/sdk/commit/1050ab5195d66608af4ae7df84bc5dd2062eef61)) by [@ryanbonial](https://github.com/ryanbonial)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @sanity/sdk bumped to 3.23.0
+
 ## 3.22.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.21.0...sdk-v3.22.0)

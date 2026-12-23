@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.23.0
+
+[Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.22.0...sdk-v3.23.0)
+
+_2026-12-23_
+
+### Features
+
+- Preference keys and their value types now match the preferences API. ([#1784](https://github.com/sanity-io/sdk/pull/1784)) ([c239cb6](https://github.com/sanity-io/sdk/commit/c239cb6c8b3b7a62cf72d68912e6eee1d8b5da5e)) by [@squiggler-app](https://github.com/apps/squiggler-app)
+- Add `getQueryStatus` and `retryQuery` to `@sanity/sdk`, and `useQueryStatus` to `@sanity/sdk-react`. They report a query's last result next to its fetch status (the failed fetch, how it is retried, the retry count and when the next retry is sent) and the state of the live connection, without throwing or suspending, and refetch a query on demand. A query read through them is also refetched when the live connection restarts. `getQueryState`, `useQuery` and the other hooks behave as before. ([#1781](https://github.com/sanity-io/sdk/pull/1781)) ([c5c1aff](https://github.com/sanity-io/sdk/commit/c5c1affba35437e516365e96d36d5920fb81bd8d)) by [@ryanbonial](https://github.com/ryanbonial)
+
 ## 3.22.0
 
 [Compare changes](https://github.com/sanity-io/sdk/compare/sdk-v3.21.0...sdk-v3.22.0)
