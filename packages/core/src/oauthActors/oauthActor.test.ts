@@ -128,6 +128,65 @@ describe('oauthActor', () => {
     expect(request).toHaveBeenCalledTimes(1)
   })
 
+  it('carries kind through when the API returns it', async () => {
+    const studio = 'urn:io.sanity:oauth-client:oc-000000000003'
+    request.mockReturnValue(
+      of({
+        data: [
+          {
+            id: MCP,
+            type: 'oauth-client',
+            displayName: 'Sanity MCP Server',
+            kind: 'application',
+          },
+          {
+            id: studio,
+            type: 'oauth-client',
+            displayName: 'Marketing Studio',
+            kind: 'studio',
+          },
+        ],
+        omitted: [],
+      }),
+    )
+
+    const lookups = Promise.all([
+      oauthActor.resolveState(instance, MCP),
+      oauthActor.resolveState(instance, studio),
+    ])
+    await vi.advanceTimersByTimeAsync(BATCH_DELAY_MS)
+
+    expect(await lookups).toEqual([
+      {
+        id: MCP,
+        type: 'oauth-client',
+        displayName: 'Sanity MCP Server',
+        kind: 'application',
+      },
+      {
+        id: studio,
+        type: 'oauth-client',
+        displayName: 'Marketing Studio',
+        kind: 'studio',
+      },
+    ])
+  })
+
+  it('reads an older response without kind as the same actor as before', async () => {
+    request.mockReturnValue(
+      of({data: [{id: MCP, type: 'oauth-client', displayName: 'Sanity MCP Server'}], omitted: []}),
+    )
+
+    const lookup = oauthActor.resolveState(instance, MCP)
+    await vi.advanceTimersByTimeAsync(BATCH_DELAY_MS)
+
+    expect(await lookup).toStrictEqual({
+      id: MCP,
+      type: 'oauth-client',
+      displayName: 'Sanity MCP Server',
+    })
+  })
+
   it('asks for a client once when a refetch queues it twice', async () => {
     request.mockImplementation(({body}: {body: {ids: string[]}}) =>
       of({data: body.ids.map((id) => actor(id)), omitted: []}),

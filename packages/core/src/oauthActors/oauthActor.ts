@@ -36,6 +36,7 @@ interface ReturnedActor {
   id: string
   type: string
   displayName: string
+  kind?: string
 }
 
 interface ActorBatchResponse {
@@ -59,12 +60,16 @@ const readTogether = createBatchedRead<ActorBatchResponse>({
     ),
 })
 
+function toOAuthActor({id, type, displayName, kind}: ReturnedActor): OAuthActor {
+  return {id, type, displayName, ...(kind === undefined ? {} : {kind})}
+}
+
 function actorFrom(response: ActorBatchResponse, id: string): OAuthActor | null {
   if (!Array.isArray(response?.data)) {
     throw new Error('OAuth actor lookup returned no list of actors')
   }
   const actor = response.data.find((entry) => entry.id === id)
-  if (actor) return {id: actor.id, type: actor.type, displayName: actor.displayName}
+  if (actor) return toOAuthActor(actor)
   const omitted = response.omitted?.find((entry) => entry.id === id)
   if (omitted && UNNAMEABLE_REASONS.has(omitted.reason)) return null
   if (omitted) throw new Error(`OAuth actor "${id}" is ${omitted.reason}`)

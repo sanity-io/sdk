@@ -22,6 +22,11 @@ test('getOAuthActorState returns the public state source', () => {
   >()
 })
 
+test('OAuthActor keeps kind optional and open for older responses and new kinds', () => {
+  expectTypeOf<OAuthActor['kind']>().toEqualTypeOf<string | undefined>()
+  expectTypeOf({id: 'actor-1', type: 'oauth-client', displayName: 'MCP'}).toExtend<OAuthActor>()
+})
+
 test('OAuthActorState narrows on status', () => {
   const state = getOAuthActorState(instance, 'actor-1').getCurrent()
   if (state.status === 'success') {
