@@ -17,6 +17,12 @@ export interface OAuthActor {
    * The actor's name, for showing to readers.
    */
   displayName: string
+  /**
+   * What the client is: `'studio'` marks a Studio's own client, and `'application'`
+   * marks an app or agent. Older API responses omit it. It is a string so that a new
+   * kind is not a breaking change.
+   */
+  kind?: string
 }
 
 /**
