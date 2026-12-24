@@ -2,7 +2,7 @@
 
 import {type SanityClient} from '@sanity/client'
 import {type TransactionLogEventWithEffects} from '@sanity/types'
-import {catchError, defer, EMPTY, expand, map, type Observable, of} from 'rxjs'
+import {catchError, defer, EMPTY, expand, map, type Observable, of, startWith} from 'rxjs'
 
 import {
   fetchDocumentTransactions,
@@ -26,6 +26,8 @@ export interface HistoryOpenEdits {
   nextCursor?: string
   /** Whether the open cycle is caught up to the observed head. */
   complete: boolean
+  /** Whether the last load stopped at its page budget with more transactions available. */
+  batchLimitReached?: boolean
   error?: unknown
 }
 
@@ -153,14 +155,19 @@ export function fetchHistoryOpenEdits(
 
   const cached =
     previous.fromTransaction === newest.versionRevisionId
-      ? previous
+      ? {...previous, batchLimitReached: false}
       : {transactions: {}, complete: false}
-  return fetchOpenEditsBatch(client, target, newest.versionRevisionId, cached).pipe(
+  const progress = fetchOpenEditsBatch(client, target, newest.versionRevisionId, cached).pipe(
     expand((batch, index) =>
       batch.more && index + 1 < MAX_OPEN_EDIT_PAGES_PER_LOAD
         ? fetchOpenEditsBatch(client, target, newest.versionRevisionId, batch.open)
         : EMPTY,
     ),
-    map((batch) => batch.open),
+    map((batch, index) => ({
+      ...batch.open,
+      batchLimitReached: batch.more && index + 1 >= MAX_OPEN_EDIT_PAGES_PER_LOAD,
+    })),
   )
+  // A continuation is actively loading again, so the previous cap no longer warrants a warning.
+  return previous.batchLimitReached ? progress.pipe(startWith(cached)) : progress
 }

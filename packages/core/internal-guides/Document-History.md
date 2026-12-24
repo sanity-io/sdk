@@ -95,6 +95,7 @@ historyStore for project / production
     ├── [book-1, drafts mode, limit 100] ← one HistoryEntry
     │   ├── resolvedOptions     resolved document/resource/perspective options
     │   ├── raw                 accumulated lifecycle events from the API
+    │   ├── nextCursor          lifecycle cursor after the oldest loaded page
     │   ├── open                accumulated transactions after last lifecycle event + cursor
     │   ├── authors             resolved author information
     │   ├── subscribers         timeline readers
@@ -206,7 +207,9 @@ The result carries no completeness claim. Callers must preserve the transaction 
 
 Details subscribe to the original entry using `snapshot.resolvedOptions`, sharing its transaction requests, author resolution, and mutation listener. Keeping the resolved options matters for explicit versions so we respect what the caller originally asked for and the options for related queries.
 
-`getHistoryEventSnapshot(event)` reads the saved `HistoryEntrySnapshot`: references to the entry's resolved options, lifecycle events, open transactions, and authors when the event was produced. `getHistoryEventEntryState(instance, {resource, snapshot})` uses that snapshot to find and observe the live entry, recreating it from the cached data if necessary. The snapshot stays unchanged; the entry subscription supplies subsequent updates.
+`getHistoryEventSnapshot(event)` reads the saved `HistoryEntrySnapshot`: references to the entry's resolved options, lifecycle events, open transactions, and authors when the event was produced, together with the lifecycle pagination cursor after its oldest loaded page. `getHistoryEventEntryState(instance, {resource, snapshot})` uses that snapshot to find and observe the live entry, recreating it from the cached data if necessary. A recreated entry preserves that cursor when refreshing its newest page, so pagination continues after the retained pages. The snapshot stays unchanged; the entry subscription supplies subsequent updates.
+
+Open transaction progress distinguishes an in-flight load (`complete: false`) from a load that stopped at its ten-page budget with more transactions available (`batchLimitReached: true`). Only the latter produces the timeline's incomplete-edits warning. Starting a continuation clears that warning before its first transaction page arrives; request failures remain separate and retain their loading progress.
 
 ## Identity and ordering
 

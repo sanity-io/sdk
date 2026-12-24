@@ -89,7 +89,7 @@ const INCOMPLETE_OPEN_EDITS = new Error(
 )
 
 function openError(open: HistoryEntry['open']) {
-  return open.error ?? (open.fromTransaction && !open.complete ? INCOMPLETE_OPEN_EDITS : undefined)
+  return open.error ?? (open.batchLimitReached ? INCOMPLETE_OPEN_EDITS : undefined)
 }
 
 /*
@@ -118,6 +118,7 @@ function updateTimeline(context: HistoryEntryContext, patch: Partial<HistoryEntr
       raw: next.raw,
       open: next.open,
       authors: next.authors,
+      nextCursor: next.nextCursor,
     }
     for (const event of data) attachHistoryEventSnapshot(event, snapshot)
     return {
@@ -136,6 +137,8 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
     const before = currentEntry(context)
     if (kind === 'open' && !needsOpenContinuation(context)) return of(undefined)
     if (kind === 'more' && (!before.data || !before.nextCursor)) return of(undefined)
+    const hasLoadedHistory =
+      before.data !== undefined || Object.values(before.raw).some((events) => events.length > 0)
     const {
       resolvedOptions: {resource, targetDocumentIds: documentIds, limit},
     } = before
@@ -192,7 +195,9 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
         const patch = {
           raw,
           nextCursor:
-            kind === 'more' || !before.data ? page.nextCursor : currentEntry(context).nextCursor,
+            kind === 'more' || !hasLoadedHistory
+              ? page.nextCursor
+              : currentEntry(context).nextCursor,
         }
         if (kind === 'more') {
           updateTimeline(context, {...patch, error: currentEntry(context).open.error})
@@ -405,6 +410,7 @@ const eventEntryAction = createStateSourceAction({
       raw: snapshot.raw,
       open: snapshot.open,
       authors: snapshot.authors,
+      nextCursor: snapshot.nextCursor,
     }),
 })
 

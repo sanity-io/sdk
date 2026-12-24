@@ -26,6 +26,7 @@ export interface HistoryEntry {
   open: HistoryOpenEdits
   authors: Record<string, DocumentHistoryAuthor>
   data?: DocumentHistoryEvent[]
+  /** Pagination cursor after the oldest loaded lifecycle page, independent of open-edit loading. */
   nextCursor: string
   error?: unknown
   listenerError?: unknown
@@ -77,7 +78,7 @@ export function subscribeHistoryEntry(
   {state, instance}: HistoryStoreContext,
   options: DocumentHistoryOptions,
   kind: 'reader' | 'imperative' | 'detail' = 'reader',
-  initial?: Pick<HistoryEntry, 'raw' | 'open' | 'authors'> & {
+  initial?: Pick<HistoryEntry, 'raw' | 'open' | 'authors' | 'nextCursor'> & {
     resolvedOptions?: HistoryEntry['resolvedOptions']
   },
 ): () => void {

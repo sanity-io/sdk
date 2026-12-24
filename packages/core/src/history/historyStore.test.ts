@@ -962,6 +962,64 @@ describe('foundation integration', () => {
     stop()
   })
 
+  it.each(['initial', 'refresh'] as const)(
+    'does not report incomplete edits while an ordinary multi-page %s load is in flight',
+    async (kind) => {
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+      const timeline = getDocumentHistoryState(instance, HANDLE)
+      const stop = kind === 'refresh' ? timeline.subscribe() : () => {}
+      const first = new Subject<TransactionLoadResult>()
+      const second = new Subject<TransactionLoadResult>()
+      vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(first).mockReturnValueOnce(second)
+      const errors: unknown[] = []
+      const errorState = getDocumentHistoryErrorState(instance, HANDLE)
+      const errorSubscription = errorState.observable.subscribe((error) => errors.push(error))
+      const refresh = kind === 'refresh' ? refetchDocumentHistory(instance, HANDLE) : undefined
+
+      first.next({transactions: [transaction()], nextCursor: 'edit-1', complete: false})
+      first.complete()
+      expect(second.observed).toBe(true)
+      expect(timeline.getCurrent()?.[0]?.revision?.id).toBe('edit-1')
+      expect(errorState.getCurrent()).toBeUndefined()
+      expect(errors).toEqual([undefined])
+
+      second.next({transactions: [transaction('edit-2')], nextCursor: 'edit-2', complete: true})
+      second.complete()
+      await refresh
+      expect(timeline.getCurrent()?.[0]?.revision?.id).toBe('edit-2')
+      expect(errors).toEqual([undefined])
+      errorSubscription.unsubscribe()
+      stop()
+    },
+  )
+
+  it('clears the page-budget warning when a continuation starts, before its first page arrives', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+    let index = 0
+    vi.mocked(fetchDocumentTransactions).mockImplementation(() => {
+      const id = `edit-${++index}`
+      return of({transactions: [transaction(id)], nextCursor: id, complete: false})
+    })
+    const timeline = getDocumentHistoryState(instance, HANDLE)
+    const stop = timeline.subscribe()
+    const errorState = getDocumentHistoryErrorState(instance, HANDLE)
+    expect(errorState.getCurrent()).toEqual(
+      new Error('Open document edits are incomplete. Refresh to load more transactions.'),
+    )
+
+    const pending = new Subject<TransactionLoadResult>()
+    vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(pending)
+    const refresh = refetchDocumentHistory(instance, HANDLE)
+    expect(pending.observed).toBe(true)
+    expect(errorState.getCurrent()).toBeUndefined()
+    expect(timeline.getCurrent()?.[0]?.revision?.id).toBe('edit-10')
+    pending.next({transactions: [], nextCursor: 'edit-10', complete: true})
+    pending.complete()
+    await refresh
+    expect(errorState.getCurrent()).toBeUndefined()
+    stop()
+  })
+
   it.each(['complete', 'failure'] as const)(
     'preserves the final page result when the tenth transaction page ends with %s',
     async (outcome) => {
@@ -1619,6 +1677,58 @@ describe('retained event transactions', () => {
     )
     detail.unsubscribe()
   })
+
+  it.each(['', 'page-3'])(
+    'preserves the lifecycle cursor %j when details recreate an entry with multiple loaded pages',
+    async (nextCursor) => {
+      const newest = page({'drafts.book-1': [CREATED]}, 'page-2')
+      const older = page(
+        {
+          'book-1': [
+            {
+              type: 'createLiveDocument',
+              documentId: 'book-1',
+              revisionId: 'older-published',
+              timestamp: '2026-12-01T09:00:00Z',
+              author: 'alice',
+            },
+          ],
+        },
+        nextCursor,
+      )
+      vi.mocked(fetchDocumentsHistoryEvents)
+        .mockReturnValueOnce(of(newest))
+        .mockReturnValueOnce(of(older))
+        .mockReturnValue(of(newest))
+      const {timeline, stop} = openEvent()
+      await loadMoreDocumentHistory(instance, HANDLE)
+      const loaded = timeline.getCurrent()!
+      const event = loaded.find((candidate) => candidate.action === 'edited')!
+      stop()
+      await vi.advanceTimersByTimeAsync(1000)
+
+      const detail = observeHistoryEventTransactions(instance, event).subscribe()
+      const stopRemounted = timeline.subscribe()
+      expect(timeline.getCurrent()).toEqual(loaded)
+      expect(getDocumentHistoryHasMoreState(instance, HANDLE).getCurrent()).toBe(
+        Boolean(nextCursor),
+      )
+      const requests = vi.mocked(fetchDocumentsHistoryEvents).mock.calls.length
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(of(page()))
+      await loadMoreDocumentHistory(instance, HANDLE)
+      if (nextCursor) {
+        expect(fetchDocumentsHistoryEvents).toHaveBeenLastCalledWith(client, {
+          documentIds: ['book-1', 'drafts.book-1'],
+          limit: 100,
+          nextCursor,
+        })
+      } else {
+        expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(requests)
+      }
+      stopRemounted()
+      detail.unsubscribe()
+    },
+  )
 
   it('loads a closed milestone with its creation and chronological effects', async () => {
     vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(

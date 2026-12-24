@@ -4,7 +4,7 @@ import {type DocumentHistoryEvent} from './types'
 /** Saved entry options and cached data used to reconnect details without a timeline reader. */
 export type HistoryEntrySnapshot = Pick<
   HistoryEntry,
-  'resolvedOptions' | 'raw' | 'open' | 'authors'
+  'resolvedOptions' | 'raw' | 'open' | 'authors' | 'nextCursor'
 >
 
 /* Track individual events outside of the store -- for example, someone
