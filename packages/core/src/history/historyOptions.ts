@@ -33,11 +33,11 @@ export const DEFAULT_HISTORY_LIMIT = 100
 export type DocumentHistoryMode = 'drafts' | 'liveEdit' | 'release' | 'version'
 
 /**
- * Normalized request parameters for reading a single document's history timeline.
+ * Resolved options for loading and identifying a single document's history timeline.
  *
  * @internal
  */
-export interface ResolvedDocumentHistoryRequest extends DocumentHistoryOptions {
+export interface ResolvedDocumentHistoryOptions extends DocumentHistoryOptions {
   resource: DocumentResource
   publishedId: string
   draftId: string
@@ -54,10 +54,10 @@ export interface ResolvedDocumentHistoryRequest extends DocumentHistoryOptions {
  *
  * @internal
  */
-export function resolveDocumentHistoryRequest(
+export function resolveDocumentHistoryOptions(
   instance: SanityInstance,
   options: DocumentHistoryOptions,
-): ResolvedDocumentHistoryRequest {
+): ResolvedDocumentHistoryOptions {
   const {resource} = createResourceKey(instance, options.resource)
   const perspective = options.perspective ?? instance.config.perspective ?? 'drafts'
   const docId = DocumentId(options.documentId)

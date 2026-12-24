@@ -167,6 +167,6 @@
   "packageManager": "pnpm@12.29.0",
   "inlinedDependencies": {
     "@sanity/comlink": "4.0.3",
-    "xstate": "5.33.4"
+    "xstate": "5.33.5"
   }
 }

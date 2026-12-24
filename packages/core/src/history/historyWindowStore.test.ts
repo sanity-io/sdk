@@ -7,7 +7,7 @@ import {getClientState} from '../client/clientStore'
 import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {type HistoryEventRange} from './historyEventMeta'
 import {fetchHistoryWindow, type HistoryWindowLoadResult} from './historyWindowLoader'
-import {loadHistoryWindow} from './historyWindowStore'
+import {loadHistoryWindow, observeHistoryWindow} from './historyWindowStore'
 
 vi.mock('../client/clientStore', () => ({getClientState: vi.fn()}))
 
@@ -285,6 +285,100 @@ describe('closed transaction window loading', () => {
 })
 
 describe('closed transaction window cache', () => {
+  it('continues subscribed windows across batches and retains them until the last reader leaves', async () => {
+    server = createClient(120)
+    const options = {range: {...RANGE, toTransaction: 'tx-119'}, maxPages: 1}
+    const progress: HistoryWindowLoadResult[] = []
+    const stop = observeHistoryWindow(instance, options).subscribe((result) =>
+      progress.push(result),
+    )
+    expect(progress.map((result) => result.transactions.length)).toEqual([50])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(progress.at(-1)?.complete).toBe(true)
+    expect(progress.map((result) => result.transactions.length)).toEqual([50, 99, 120])
+    await vi.advanceTimersByTimeAsync(600_000)
+    await lastValueFrom(loadHistoryWindow(instance, options))
+    expect(server.request).toHaveBeenCalledTimes(3)
+    stop.unsubscribe()
+    await vi.advanceTimersByTimeAsync(300_000)
+    await lastValueFrom(loadHistoryWindow(instance, options))
+    expect(server.request).toHaveBeenCalledTimes(4)
+  })
+
+  it('cancels a queued continuation and resumes its retained cursor on a later subscription', async () => {
+    server = createClient(120)
+    const options = {range: {...RANGE, toTransaction: 'tx-119'}, maxPages: 1}
+    const stop = observeHistoryWindow(instance, options).subscribe()
+    stop.unsubscribe()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(server.request).toHaveBeenCalledOnce()
+    const progress: HistoryWindowLoadResult[] = []
+    const resumed = observeHistoryWindow(instance, options).subscribe((result) =>
+      progress.push(result),
+    )
+    expect(progress[0]?.transactions).toHaveLength(50)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(progress.at(-1)?.complete).toBe(true)
+    expect(server.request.mock.calls[1]?.[0].query['fromTransaction']).toBe('tx-49')
+    resumed.unsubscribe()
+  })
+
+  it('keeps failed observers synchronized with a separate retry without retrying in a loop', async () => {
+    const failure = new Error('offline')
+    server.request.mockReturnValueOnce(throwError(() => failure))
+    const progress: HistoryWindowLoadResult[] = []
+    const stop = observeHistoryWindow(instance, {range: RANGE}).subscribe((result) =>
+      progress.push(result),
+    )
+    expect(progress.at(-1)?.error).toBe(failure)
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(server.request).toHaveBeenCalledOnce()
+    await lastValueFrom(loadHistoryWindow(instance, {range: RANGE}))
+    expect(progress.at(-1)?.complete).toBe(true)
+    expect(progress.at(-1)?.error).toBeUndefined()
+    stop.unsubscribe()
+  })
+
+  it('does not automatically restart an exhausted incomplete window', async () => {
+    server.transactions.shift()
+    const progress: HistoryWindowLoadResult[] = []
+    const stop = observeHistoryWindow(instance, {range: RANGE}).subscribe((result) =>
+      progress.push(result),
+    )
+    expect(progress.at(-1)).toMatchObject({complete: false, exhausted: true})
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(server.request).toHaveBeenCalledOnce()
+    stop.unsubscribe()
+  })
+
+  it('seeds fixed windows from contiguous open progress and fetches only their missing tail', async () => {
+    const result = await lastValueFrom(
+      loadHistoryWindow(instance, {
+        range: RANGE,
+        preloaded: {
+          transactions: server.transactions.slice(0, 2),
+          nextCursor: 'tx-1',
+          complete: true,
+        },
+      }),
+    )
+    expect(result.complete).toBe(true)
+    expect(result.transactions).toEqual(server.transactions)
+    expect(server.request.mock.calls[0]?.[0].query['fromTransaction']).toBe('tx-1')
+  })
+
+  it('reuses fully cached subranges without including effects outside the bounds', async () => {
+    const result = await lastValueFrom(
+      loadHistoryWindow(instance, {
+        range: {...RANGE, fromTransaction: 'tx-1', toTransaction: 'tx-1'},
+        preloaded: {transactions: server.transactions, nextCursor: 'tx-2', complete: true},
+      }),
+    )
+    expect(result.complete).toBe(true)
+    expect(result.transactions).toEqual([transaction(1)])
+    expect(server.request).not.toHaveBeenCalled()
+  })
+
   it('detects a cursor cycle across separate bounded loads', async () => {
     server = createClient(120)
     const range = {...RANGE, toTransaction: 'tx-119'}

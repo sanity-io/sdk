@@ -1,15 +1,23 @@
 import {
   catchError,
   defer,
+  distinctUntilChanged,
+  filter,
   finalize,
   first,
+  ignoreElements,
+  map,
+  merge,
+  NEVER,
   type Observable,
   of,
+  repeat,
   shareReplay,
   Subject,
   switchMap,
   takeUntil,
   tap,
+  timer,
 } from 'rxjs'
 
 import {getClientState} from '../client/clientStore'
@@ -18,6 +26,7 @@ import {bindActionByResource, type BoundResourceKey} from '../store/createAction
 import {type StoreState} from '../store/createStoreState'
 import {defineStore, type StoreContext} from '../store/defineStore'
 import {setCleanupTimeout} from '../utils/setCleanupTimeout'
+import {type TransactionLoadResult} from './historyClient'
 import {type HistoryEventRange} from './historyEventMeta'
 import {
   fetchHistoryWindow,
@@ -40,6 +49,8 @@ export interface HistoryWindowOptions {
   range: HistoryEventRange
   /** Maximum number of 50-entry pages in this load. Defaults to ten. */
   maxPages?: number
+  /** Contiguous progress starting at or before the opening bound, from the same lifecycle. */
+  preloaded?: TransactionLoadResult
 }
 
 interface WindowStoreState {
@@ -141,6 +152,86 @@ function windowRequest(
   return request
 }
 
+function preloadedWindow(
+  range: HistoryEventRange,
+  preloaded: TransactionLoadResult,
+): HistoryWindowLoadResult | undefined {
+  if (!range.fromTransaction) return undefined
+  const start = preloaded.transactions.findIndex((tx) => tx.id === range.fromTransaction)
+  const end = preloaded.transactions.findIndex((tx) => tx.id === range.toTransaction)
+  if (start < 0 || (end >= 0 && end < start)) return undefined
+  const transactions = preloaded.transactions.slice(start, end < 0 ? undefined : end + 1)
+  return {
+    documentId: range.documentId,
+    fromTransaction: range.fromTransaction,
+    toTransaction: range.toTransaction,
+    transactions,
+    nextCursor: end < 0 ? preloaded.nextCursor : range.toTransaction,
+    complete: end >= start,
+    exhausted: false,
+  }
+}
+
+function seedWindow(context: WindowContext, options: HistoryWindowOptions, session: WindowSession) {
+  if (!options.preloaded || session.request) return
+  const result = preloadedWindow(options.range, options.preloaded)
+  if (!result) return
+  const cached = context.state.get().windows[windowKey(options.range)]
+  if (cached && (cached.complete || cached.transactions.length >= result.transactions.length))
+    return
+  saveProgress(context, session, result)
+}
+
+function subscribeWindow(
+  context: WindowContext,
+  options: HistoryWindowOptions,
+  continuous: boolean,
+) {
+  validateHistoryWindow(options.range, options.maxPages)
+  return defer(() => {
+    const runtime = runtimes.get(context.state)!
+    const key = windowKey(options.range)
+    let session = runtime.sessions.get(key)
+    if (!session) {
+      session = {readers: 0, keys: new Set([key])}
+      runtime.sessions.set(key, session)
+    }
+    clearTimeout(session.cleanup)
+    session.readers++
+    const retained = session
+    seedWindow(context, options, retained)
+    let latest: HistoryWindowLoadResult | undefined
+    const request = defer(() => windowRequest(context, options, key, retained))
+    return (
+      continuous
+        ? merge(
+            context.state.observable.pipe(
+              map(({windows}) => windows[key]),
+              filter((result): result is HistoryWindowLoadResult => result !== undefined),
+              distinctUntilChanged(),
+            ),
+            request.pipe(
+              tap((result) => {
+                latest = result
+              }),
+              // Yield between bounded batches. Errors and exhausted history wait for an explicit retry.
+              repeat({
+                delay: () =>
+                  latest?.complete || latest?.exhausted || latest?.error !== undefined
+                    ? NEVER
+                    : timer(0),
+              }),
+              ignoreElements(),
+            ),
+          )
+        : request
+    ).pipe(
+      takeUntil(runtime.disposed),
+      finalize(() => releaseWindow(context, retained)),
+    )
+  })
+}
+
 const historyWindowStore = defineStore<WindowStoreState, BoundResourceKey>({
   name: 'HistoryWindows',
   getInitialState: () => ({windows: {}}),
@@ -168,21 +259,16 @@ const historyWindowStore = defineStore<WindowStoreState, BoundResourceKey>({
 export const loadHistoryWindow = bindActionByResource(
   historyWindowStore,
   (context, options: HistoryWindowOptions): Observable<HistoryWindowLoadResult> => {
-    validateHistoryWindow(options.range, options.maxPages)
-    return defer(() => {
-      const runtime = runtimes.get(context.state)!
-      const key = windowKey(options.range)
-      let session = runtime.sessions.get(key)
-      if (!session) {
-        session = {readers: 0, keys: new Set([key])}
-        runtime.sessions.set(key, session)
-      }
-      clearTimeout(session.cleanup)
-      session.readers++
-      const retained = session
-      return windowRequest(context, options, key, session).pipe(
-        finalize(() => releaseWindow(context, retained)),
-      )
-    })
+    return subscribeWindow(context, options, false)
   },
+)
+
+/**
+ * Continues closed-window batches while subscribed and retains the result until released.
+ * Request failures and unprovable boundaries stop automatic continuation without losing progress.
+ * @internal
+ */
+export const observeHistoryWindow = bindActionByResource(
+  historyWindowStore,
+  (context, options: HistoryWindowOptions) => subscribeWindow(context, options, true),
 )

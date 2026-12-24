@@ -1,4 +1,31 @@
+import {type HistoryEntry} from './historyStoreState'
 import {type DocumentHistoryEvent} from './types'
+
+/** Saved entry options and cached data used to reconnect details without a timeline reader. */
+export type HistoryEntrySnapshot = Pick<
+  HistoryEntry,
+  'resolvedOptions' | 'raw' | 'open' | 'authors' | 'nextCursor'
+>
+
+/* Track individual events outside of the store -- for example, someone
+ * examining a transaction history without subscribing to a whole document's history.
+ */
+const eventSnapshots = new WeakMap<DocumentHistoryEvent, HistoryEntrySnapshot>()
+
+/** Associates a normalized event with a shared snapshot of its originating entry. */
+export function attachHistoryEventSnapshot(
+  event: DocumentHistoryEvent,
+  snapshot: HistoryEntrySnapshot,
+): void {
+  eventSnapshots.set(event, snapshot)
+}
+
+/** Reads the entry snapshot attached to an event by the history store. */
+export function getHistoryEventSnapshot(
+  event: DocumentHistoryEvent,
+): HistoryEntrySnapshot | undefined {
+  return eventSnapshots.get(event)
+}
 
 /**
  * Inclusive transaction ranges for an event, which may differ from the event's revision
@@ -42,7 +69,7 @@ export function attachHistoryEventRange(
   eventRanges.set(event, range)
 }
 
-/** Reads the transaction range associated with an event during normalization.
+/** Reads the transaction range from the weakmap associated with an event during normalization.
  * `null` means details are unavailable; `undefined` means the event was not annotated.
  */
 export function getHistoryEventRange(

@@ -1,6 +1,15 @@
 import {ClientError, type SanityClient, ServerError} from '@sanity/client'
 import {type TransactionLogEventWithEffects} from '@sanity/types'
-import {BehaviorSubject, defer, filter, of, Subject, throwError} from 'rxjs'
+import {
+  BehaviorSubject,
+  defer,
+  filter,
+  lastValueFrom,
+  type Observable,
+  of,
+  Subject,
+  throwError,
+} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {getClientAuthState} from '../auth/authStore'
@@ -18,6 +27,11 @@ import {
   type RawDocumentHistoryEvent,
   type TransactionLoadResult,
 } from './historyClient'
+import {getHistoryEventRange} from './historyEventMeta'
+import {
+  type HistoryEventTransactions,
+  observeHistoryEventTransactions,
+} from './historyEventTransactions'
 import {
   getDocumentHistoryErrorState,
   getDocumentHistoryHasMoreState,
@@ -26,6 +40,7 @@ import {
   refetchDocumentHistory,
   resolveDocumentHistory,
 } from './historyStore'
+import {loadHistoryWindow} from './historyWindowStore'
 import {type DocumentHistoryOptions} from './types'
 
 vi.mock('../client/clientStore', () => ({getClientState: vi.fn()}))
@@ -947,6 +962,64 @@ describe('foundation integration', () => {
     stop()
   })
 
+  it.each(['initial', 'refresh'] as const)(
+    'does not report incomplete edits while an ordinary multi-page %s load is in flight',
+    async (kind) => {
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+      const timeline = getDocumentHistoryState(instance, HANDLE)
+      const stop = kind === 'refresh' ? timeline.subscribe() : () => {}
+      const first = new Subject<TransactionLoadResult>()
+      const second = new Subject<TransactionLoadResult>()
+      vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(first).mockReturnValueOnce(second)
+      const errors: unknown[] = []
+      const errorState = getDocumentHistoryErrorState(instance, HANDLE)
+      const errorSubscription = errorState.observable.subscribe((error) => errors.push(error))
+      const refresh = kind === 'refresh' ? refetchDocumentHistory(instance, HANDLE) : undefined
+
+      first.next({transactions: [transaction()], nextCursor: 'edit-1', complete: false})
+      first.complete()
+      expect(second.observed).toBe(true)
+      expect(timeline.getCurrent()?.[0]?.revision?.id).toBe('edit-1')
+      expect(errorState.getCurrent()).toBeUndefined()
+      expect(errors).toEqual([undefined])
+
+      second.next({transactions: [transaction('edit-2')], nextCursor: 'edit-2', complete: true})
+      second.complete()
+      await refresh
+      expect(timeline.getCurrent()?.[0]?.revision?.id).toBe('edit-2')
+      expect(errors).toEqual([undefined])
+      errorSubscription.unsubscribe()
+      stop()
+    },
+  )
+
+  it('clears the page-budget warning when a continuation starts, before its first page arrives', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+    let index = 0
+    vi.mocked(fetchDocumentTransactions).mockImplementation(() => {
+      const id = `edit-${++index}`
+      return of({transactions: [transaction(id)], nextCursor: id, complete: false})
+    })
+    const timeline = getDocumentHistoryState(instance, HANDLE)
+    const stop = timeline.subscribe()
+    const errorState = getDocumentHistoryErrorState(instance, HANDLE)
+    expect(errorState.getCurrent()).toEqual(
+      new Error('Open document edits are incomplete. Refresh to load more transactions.'),
+    )
+
+    const pending = new Subject<TransactionLoadResult>()
+    vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(pending)
+    const refresh = refetchDocumentHistory(instance, HANDLE)
+    expect(pending.observed).toBe(true)
+    expect(errorState.getCurrent()).toBeUndefined()
+    expect(timeline.getCurrent()?.[0]?.revision?.id).toBe('edit-10')
+    pending.next({transactions: [], nextCursor: 'edit-10', complete: true})
+    pending.complete()
+    await refresh
+    expect(errorState.getCurrent()).toBeUndefined()
+    stop()
+  })
+
   it.each(['complete', 'failure'] as const)(
     'preserves the final page result when the tenth transaction page ends with %s',
     async (outcome) => {
@@ -1288,4 +1361,589 @@ describe('foundation integration', () => {
       resource: {projectId: 'other', dataset: 'test'},
     })
   })
+})
+
+describe('retained event transactions', () => {
+  let windowRequest: ReturnType<
+    typeof vi.fn<(options: {query: Record<string, string>}) => Observable<unknown>>
+  >
+  let log: TransactionLogEventWithEffects[]
+
+  const creation = (): TransactionLogEventWithEffects => ({
+    ...transaction('draft-created'),
+    timestamp: '2026-12-01T10:00:00Z',
+    effects: {'drafts.book-1': {apply: [1], revert: [0, null]}},
+  })
+  const edit = (id: string, minute = 2) => ({
+    ...transaction(id),
+    timestamp: `2026-12-01T10:${String(minute).padStart(2, '0')}:00Z`,
+  })
+
+  beforeEach(() => {
+    log = [creation(), edit('edit-1')]
+    windowRequest = vi.fn(({query}) => {
+      const start = log.findIndex((tx) => tx.id === query['fromTransaction'])
+      const end = log.findIndex((tx) => tx.id === query['toTransaction'])
+      const entries = log.slice(Math.max(0, start), end < 0 ? undefined : end + 1)
+      if (query['reverse'] === 'true') entries.reverse()
+      return of(
+        entries
+          .slice(0, 50)
+          .map((tx) => JSON.stringify(tx))
+          .join('\n'),
+      )
+    })
+    client = {
+      getDataUrl: (_operation: string, path: string) => `/history/${path}`,
+      observable: {request: windowRequest},
+    } as unknown as SanityClient
+    vi.mocked(getClientState).mockReturnValue({
+      observable: of(client),
+      getCurrent: () => client,
+      subscribe: () => () => {},
+    })
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'drafts.book-1': [CREATED]})))
+    vi.mocked(fetchDocumentTransactions).mockImplementation(() =>
+      of({
+        transactions: [...log],
+        nextCursor: log.at(-1)?.id,
+        complete: true,
+      }),
+    )
+  })
+
+  function openEvent(options: DocumentHistoryOptions = HANDLE) {
+    const timeline = getDocumentHistoryState(instance, options)
+    const stop = timeline.subscribe()
+    const event = timeline.getCurrent()!.find((candidate) => candidate.action === 'edited')!
+    return {timeline, stop, event}
+  }
+
+  it('uses cached transactions immediately and shares subsequent author updates', async () => {
+    // Hold author resolution until after details attach.
+    let finish!: (value: SanityUserResponse[]) => void
+    vi.mocked(users.resolveState).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const {event, stop} = openEvent()
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    expect(values.at(-1)).toMatchObject({
+      open: true,
+      complete: true,
+      changes: [{authors: [{id: 'alice'}]}],
+    })
+    expect(fetchDocumentTransactions).toHaveBeenCalledOnce()
+    expect(windowRequest).not.toHaveBeenCalled()
+    finish([
+      {
+        data: [
+          {
+            sanityUserId: 'alice',
+            memberships: [],
+            profile: {
+              id: 'alice',
+              displayName: 'Alice',
+              imageUrl: 'avatar',
+              email: 'alice@example.com',
+              provider: 'sanity',
+              createdAt: '2026-01-01T00:00:00Z',
+            },
+          },
+        ],
+        totalCount: 1,
+        nextCursor: null,
+      },
+    ])
+    await vi.waitFor(() =>
+      expect(values.at(-1)?.changes[0]?.authors).toEqual([
+        {id: 'alice', name: 'Alice', avatarUrl: 'avatar'},
+      ]),
+    )
+    expect(users.resolveState).toHaveBeenCalledOnce()
+    detail.unsubscribe()
+    stop()
+  })
+
+  it('keeps live changes active after the timeline unmounts and shares them across detail readers', async () => {
+    const {event, stop} = openEvent()
+    const first: HistoryEventTransactions[] = []
+    const second: HistoryEventTransactions[] = []
+    const one = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      first.push(value),
+    )
+    const two = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      second.push(value),
+    )
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    log.push(edit('edit-2', 3))
+    changes.next(mutation())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(first.at(-1)?.effects).toHaveLength(2)
+    expect(second.at(-1)?.effects).toHaveLength(2)
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(2)
+    expect(windowRequest).not.toHaveBeenCalled()
+    one.unsubscribe()
+    log.push(edit('edit-3', 4))
+    changes.next(mutation())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(second.at(-1)?.effects).toHaveLength(3)
+    two.unsubscribe()
+    await vi.advanceTimersByTimeAsync(1000)
+    const calls = vi.mocked(fetchDocumentsHistoryEvents).mock.calls.length
+    changes.next(mutation())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(calls)
+  })
+
+  it('continues beyond the ten-page budget while a detail reader remains subscribed', async () => {
+    let index = 0
+    vi.mocked(fetchDocumentTransactions).mockImplementation(() => {
+      index++
+      const tx = edit(`edit-${index}`)
+      return of({
+        transactions: index === 1 ? [creation(), tx] : [tx],
+        nextCursor: tx.id,
+        complete: index === 13,
+      })
+    })
+    const {event, stop} = openEvent()
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(10)
+    expect(getDocumentHistoryErrorState(instance, HANDLE).getCurrent()).toBeInstanceOf(Error)
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    await vi.waitFor(() => expect(values.at(-1)?.complete).toBe(true))
+    expect(values.at(-1)?.effects).toHaveLength(13)
+    expect(values.every((value) => value.error === undefined)).toBe(true)
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(13)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenCalledOnce()
+    detail.unsubscribe()
+    stop()
+  })
+
+  it('preserves partial effects on a continuation failure and resumes on refresh', async () => {
+    const {event, stop} = openEvent()
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    const failure = new Error('offline')
+    vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(throwError(() => failure))
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(values.at(-1)).toMatchObject({complete: false, error: failure})
+    expect(values.at(-1)?.effects).toHaveLength(1)
+    const calls = vi.mocked(fetchDocumentTransactions).mock.calls.length
+    await vi.runAllTimersAsync()
+    expect(fetchDocumentTransactions).toHaveBeenCalledTimes(calls)
+    log.push(edit('edit-2', 3))
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(values.at(-1)).toMatchObject({complete: true, error: undefined})
+    expect(values.at(-1)?.effects).toHaveLength(2)
+    detail.unsubscribe()
+    stop()
+  })
+
+  it('freezes a group when the next edit starts a new five-minute group', async () => {
+    const {event, stop} = openEvent()
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    log.push(edit('edit-2', 7))
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(values.at(-1)).toMatchObject({open: false, complete: true})
+    expect(values.at(-1)?.effects).toHaveLength(1)
+    expect(windowRequest).not.toHaveBeenCalled()
+    log.push(edit('edit-3', 8))
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(values.at(-1)?.effects).toHaveLength(1)
+    detail.unsubscribe()
+    stop()
+  })
+
+  it.each(['published', 'discarded'] as const)(
+    'finishes an unseen final edit when the lifecycle is %s, then retains the completed window',
+    async (action) => {
+      const {event, stop} = openEvent()
+      const values: HistoryEventTransactions[] = []
+      const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+        values.push(value),
+      )
+      stop()
+      log.push(edit('edit-2', 3))
+      const closed: RawDocumentHistoryEvent =
+        action === 'published'
+          ? {...PUBLISHED, versionRevisionId: 'edit-2'}
+          : {
+              type: 'deleteDocumentVersion',
+              documentId: 'book-1',
+              versionId: 'drafts.book-1',
+              versionRevisionId: 'edit-2',
+              timestamp: PUBLISHED.timestamp,
+              author: 'alice',
+            }
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+        of(page({'drafts.book-1': [closed, CREATED]})),
+      )
+      await refetchDocumentHistory(instance, HANDLE)
+      expect(values.at(-1)).toMatchObject({open: false, complete: true})
+      expect(values.at(-1)?.effects).toHaveLength(2)
+      expect(windowRequest).toHaveBeenCalledOnce()
+      expect(windowRequest.mock.calls[0]?.[0].query).toMatchObject({
+        fromTransaction: 'edit-1',
+        toTransaction: 'edit-2',
+      })
+      const range = {
+        documentId: 'drafts.book-1',
+        fromTransaction: 'draft-created',
+        toTransaction: 'edit-2',
+        open: false,
+      }
+      await vi.advanceTimersByTimeAsync(600_000)
+      const cached = await lastValueFrom(loadHistoryWindow(instance, {range}))
+      expect(cached.complete).toBe(true)
+      expect(windowRequest).toHaveBeenCalledOnce()
+      detail.unsubscribe()
+    },
+  )
+
+  it('keeps the original edit group separate from a later unseen group at closure', async () => {
+    const {event, stop} = openEvent()
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    log.push(edit('edit-2', 3), edit('edit-3', 8))
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(page({'drafts.book-1': [{...PUBLISHED, versionRevisionId: 'edit-3'}, CREATED]})),
+    )
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(values.at(-1)).toMatchObject({open: false, complete: true})
+    expect(values.at(-1)?.effects).toHaveLength(2)
+    detail.unsubscribe()
+    stop()
+  })
+
+  it('preserves incomplete details when group deletion supplies no final transaction bound', async () => {
+    const {event, stop} = openEvent()
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(
+        page({
+          'book-1': [
+            {
+              type: 'deleteDocumentGroup',
+              documentId: 'book-1',
+              timestamp: '2026-12-01T11:00:00Z',
+              author: 'alice',
+            },
+          ],
+          'drafts.book-1': [CREATED],
+        }),
+      ),
+    )
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(values.at(-1)).toMatchObject({open: false, complete: false, exhausted: true})
+    expect(values.at(-1)?.effects).toHaveLength(1)
+    expect(windowRequest).not.toHaveBeenCalled()
+    detail.unsubscribe()
+    stop()
+  })
+
+  it('reconnects from an old event after its source entry was collected', async () => {
+    const {event, stop} = openEvent()
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    log.push(edit('edit-2', 3))
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    expect(values[0]?.effects).toHaveLength(1)
+    expect(values.at(-1)?.effects).toHaveLength(2)
+    expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(
+      client,
+      expect.objectContaining({fromTransaction: 'edit-1', skipFromCursor: true}),
+    )
+    detail.unsubscribe()
+  })
+
+  it.each(['', 'page-3'])(
+    'preserves the lifecycle cursor %j when details recreate an entry with multiple loaded pages',
+    async (nextCursor) => {
+      const newest = page({'drafts.book-1': [CREATED]}, 'page-2')
+      const older = page(
+        {
+          'book-1': [
+            {
+              type: 'createLiveDocument',
+              documentId: 'book-1',
+              revisionId: 'older-published',
+              timestamp: '2026-12-01T09:00:00Z',
+              author: 'alice',
+            },
+          ],
+        },
+        nextCursor,
+      )
+      vi.mocked(fetchDocumentsHistoryEvents)
+        .mockReturnValueOnce(of(newest))
+        .mockReturnValueOnce(of(older))
+        .mockReturnValue(of(newest))
+      const {timeline, stop} = openEvent()
+      await loadMoreDocumentHistory(instance, HANDLE)
+      const loaded = timeline.getCurrent()!
+      const event = loaded.find((candidate) => candidate.action === 'edited')!
+      stop()
+      await vi.advanceTimersByTimeAsync(1000)
+
+      const detail = observeHistoryEventTransactions(instance, event).subscribe()
+      const stopRemounted = timeline.subscribe()
+      expect(timeline.getCurrent()).toEqual(loaded)
+      expect(getDocumentHistoryHasMoreState(instance, HANDLE).getCurrent()).toBe(
+        Boolean(nextCursor),
+      )
+      const requests = vi.mocked(fetchDocumentsHistoryEvents).mock.calls.length
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(of(page()))
+      await loadMoreDocumentHistory(instance, HANDLE)
+      if (nextCursor) {
+        expect(fetchDocumentsHistoryEvents).toHaveBeenLastCalledWith(client, {
+          documentIds: ['book-1', 'drafts.book-1'],
+          limit: 100,
+          nextCursor,
+        })
+      } else {
+        expect(fetchDocumentsHistoryEvents).toHaveBeenCalledTimes(requests)
+      }
+      stopRemounted()
+      detail.unsubscribe()
+    },
+  )
+
+  it('loads a closed milestone with its creation and chronological effects', async () => {
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(page({'drafts.book-1': [{...PUBLISHED, versionRevisionId: 'edit-1'}, CREATED]})),
+    )
+    const timeline = getDocumentHistoryState(instance, HANDLE)
+    const stop = timeline.subscribe()
+    const published = timeline.getCurrent()!.find((event) => event.action === 'published')!
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, published).subscribe((value) =>
+      values.push(value),
+    )
+    expect(values.at(-1)).toMatchObject({
+      open: false,
+      complete: true,
+      changes: [{action: 'edited'}, {action: 'created'}],
+    })
+    expect(values.at(-1)?.effects).toHaveLength(2)
+    expect(getHistoryEventRange(published)?.documentId).toBe('drafts.book-1')
+    detail.unsubscribe()
+    stop()
+  })
+
+  it('does not mix a newly opened lifecycle into details from the previous cycle', async () => {
+    const {event, stop} = openEvent()
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    const closed = {...PUBLISHED, versionRevisionId: 'edit-1'}
+    const reopened = {
+      ...CREATED,
+      versionRevisionId: 'next-created',
+      timestamp: '2026-12-01T12:00:00Z',
+    }
+    const previous = [...log]
+    log = [
+      {...creation(), id: 'next-created', timestamp: '2026-12-01T12:00:00Z'},
+      {...edit('next-edit'), timestamp: '2026-12-01T12:02:00Z'},
+    ]
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(page({'drafts.book-1': [reopened, closed, CREATED]})),
+    )
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(values.at(-1)).toMatchObject({open: false, complete: true})
+    expect(values.at(-1)?.effects).toEqual(
+      previous.slice(1).map((tx) => ({
+        ...tx.effects['drafts.book-1'],
+        author: tx.author,
+        timestamp: tx.timestamp,
+      })),
+    )
+    expect(windowRequest).not.toHaveBeenCalled()
+    detail.unsubscribe()
+    stop()
+  })
+
+  it('retains an explicit version source without falling back to the draft', async () => {
+    const documentId = 'versions.variant.book-1'
+    log = log.map((tx) => ({
+      ...tx,
+      documentIDs: [documentId],
+      effects: {[documentId]: tx.effects['drafts.book-1']!},
+    }))
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(page({[documentId]: [{...CREATED, versionId: documentId}]})),
+    )
+    const {event, stop} = openEvent({...HANDLE, documentId})
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    log.push({
+      ...edit('version-edit', 3),
+      documentIDs: [documentId],
+      effects: {[documentId]: {apply: [1], revert: [2]}},
+    })
+    changes.next(mutation(documentId))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(values.at(-1)?.effects).toHaveLength(2)
+    expect(fetchDocumentsHistoryEvents).toHaveBeenLastCalledWith(client, {
+      documentIds: [documentId],
+      limit: 100,
+    })
+    expect(fetchDocumentTransactions).toHaveBeenLastCalledWith(
+      client,
+      expect.objectContaining({targetDocumentId: documentId}),
+    )
+    detail.unsubscribe()
+  })
+
+  it('continues a closing lifecycle across bounded batches without keeping its timeline subscribed', async () => {
+    const {event, stop} = openEvent()
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    stop()
+    for (let index = 2; index <= 550; index++) log.push(edit(`edit-${index}`, 3))
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(page({'drafts.book-1': [{...PUBLISHED, versionRevisionId: 'edit-550'}, CREATED]})),
+    )
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(windowRequest).toHaveBeenCalledTimes(10)
+    expect(values.at(-1)).toMatchObject({open: false, complete: false, error: undefined})
+    await vi.advanceTimersByTimeAsync(1)
+    expect(values.at(-1)).toMatchObject({open: false, complete: true})
+    expect(values.at(-1)?.effects).toHaveLength(550)
+    detail.unsubscribe()
+  })
+
+  it('aborts a detail-only open request when its final reader releases the entry', async () => {
+    const {event, stop} = openEvent()
+    const detail = observeHistoryEventTransactions(instance, event).subscribe()
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    const pending = new Subject<TransactionLoadResult>()
+    vi.mocked(fetchDocumentTransactions).mockReturnValueOnce(pending)
+    changes.next(mutation())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(pending.observed).toBe(true)
+    detail.unsubscribe()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(pending.observed).toBe(false)
+  })
+
+  it('follows live-edit range updates after its timeline unmounts', async () => {
+    log = log.slice(1).map((tx) => ({
+      ...tx,
+      documentIDs: ['book-1'],
+      effects: {'book-1': tx.effects['drafts.book-1']!},
+    }))
+    const live: RawDocumentHistoryEvent = {
+      type: 'updateLiveDocument',
+      documentId: 'book-1',
+      revisionId: 'edit-1',
+      timestamp: log[0]!.timestamp,
+      author: 'alice',
+    }
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(of(page({'book-1': [live]})))
+    const {event, stop} = openEvent({...HANDLE, liveEdit: true})
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    expect(values.at(-1)).toMatchObject({open: true, complete: true})
+    expect(values.at(-1)?.effects).toHaveLength(1)
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    log.push({
+      ...edit('edit-2', 3),
+      documentIDs: ['book-1'],
+      effects: {'book-1': {apply: [1], revert: [2]}},
+    })
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(page({'book-1': [{...live, revisionId: 'edit-2', timestamp: log[1]!.timestamp}, live]})),
+    )
+    changes.next(mutation('book-1'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(values.at(-1)?.effects).toHaveLength(2)
+    expect(fetchDocumentTransactions).not.toHaveBeenCalled()
+    detail.unsubscribe()
+  })
+
+  it('keeps details incomplete when publication does not provide its version revision', async () => {
+    const {event, stop} = openEvent()
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+      of(page({'drafts.book-1': [{...PUBLISHED, versionRevisionId: undefined}, CREATED]})),
+    )
+    await refetchDocumentHistory(instance, HANDLE)
+    expect(values.at(-1)).toMatchObject({open: false, complete: false, exhausted: true})
+    expect(values.at(-1)?.effects).toHaveLength(1)
+    expect(windowRequest).not.toHaveBeenCalled()
+    detail.unsubscribe()
+    stop()
+  })
+
+  it('reports a source reload failure after collection while preserving cached effects', async () => {
+    const {event, stop} = openEvent()
+    stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    const failure = new Error('history unavailable')
+    vi.mocked(fetchDocumentsHistoryEvents).mockReturnValueOnce(throwError(() => failure))
+    const values: HistoryEventTransactions[] = []
+    const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+      values.push(value),
+    )
+    expect(values.at(-1)?.error).toBe(failure)
+    expect(values.at(-1)?.effects).toHaveLength(1)
+    detail.unsubscribe()
+  })
+
+  it.each([false, true])(
+    'closes details when publication arrives only in the published stream (missing bound: %s)',
+    async (missing) => {
+      const {event, stop} = openEvent()
+      const values: HistoryEventTransactions[] = []
+      const detail = observeHistoryEventTransactions(instance, event).subscribe((value) =>
+        values.push(value),
+      )
+      log.push(edit('edit-2', 3))
+      vi.mocked(fetchDocumentsHistoryEvents).mockReturnValue(
+        of(page({'book-1': [{...PUBLISHED, versionRevisionId: missing ? undefined : 'edit-2'}]})),
+      )
+      await refetchDocumentHistory(instance, HANDLE)
+      expect(values.at(-1)).toMatchObject({open: false, complete: !missing, exhausted: missing})
+      expect(values.at(-1)?.effects).toHaveLength(missing ? 1 : 2)
+      detail.unsubscribe()
+      stop()
+    },
+  )
 })

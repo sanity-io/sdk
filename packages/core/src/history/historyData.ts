@@ -2,14 +2,14 @@
 
 import {type SanityClient} from '@sanity/client'
 import {type TransactionLogEventWithEffects} from '@sanity/types'
-import {catchError, defer, EMPTY, expand, map, type Observable, of} from 'rxjs'
+import {catchError, defer, EMPTY, expand, map, type Observable, of, startWith} from 'rxjs'
 
 import {
   fetchDocumentTransactions,
   type KnownDocumentHistoryEvent,
   type RawDocumentHistoryEvent,
 } from './historyClient'
-import {type ResolvedDocumentHistoryRequest} from './historyOptions'
+import {type ResolvedDocumentHistoryOptions} from './historyOptions'
 import {mergeRawDocumentEvents} from './normalizeHistoryEvents'
 
 const MAX_OPEN_EDIT_PAGES_PER_LOAD = 10
@@ -26,6 +26,8 @@ export interface HistoryOpenEdits {
   nextCursor?: string
   /** Whether the open cycle is caught up to the observed head. */
   complete: boolean
+  /** Whether the last load stopped at its page budget with more transactions available. */
+  batchLimitReached?: boolean
   error?: unknown
 }
 
@@ -97,13 +99,17 @@ export function mergeHistoryStreams(
   )
 }
 
-function openTarget(raw: HistoryStreams, request: ResolvedDocumentHistoryRequest) {
-  if (request.mode === 'liveEdit') return undefined
-  if (request.mode === 'version') return request.versionId
-  if (request.mode === 'release' && request.versionId && raw[request.versionId]?.length) {
-    return request.versionId
+function openTarget(raw: HistoryStreams, resolvedOptions: ResolvedDocumentHistoryOptions) {
+  if (resolvedOptions.mode === 'liveEdit') return undefined
+  if (resolvedOptions.mode === 'version') return resolvedOptions.versionId
+  if (
+    resolvedOptions.mode === 'release' &&
+    resolvedOptions.versionId &&
+    raw[resolvedOptions.versionId]?.length
+  ) {
+    return resolvedOptions.versionId
   }
-  return request.draftId
+  return resolvedOptions.draftId
 }
 
 function isOpenEvent(
@@ -124,22 +130,22 @@ function isOpenEvent(
 /**
  * Fetches new transactions for an open draft/version, retaining cached edits on failure.
  * Emits each page, fetching at most ten pages per load. Later loads resume from the cached cursor.
- * Reaching the page budget while more edits remain reports a nonfatal timeline warning.
+ * Reaching the page budget leaves more to load, independently of request failures.
  */
 export function fetchHistoryOpenEdits(
   client: SanityClient,
   raw: HistoryStreams,
-  request: ResolvedDocumentHistoryRequest,
+  resolvedOptions: ResolvedDocumentHistoryOptions,
   previous: HistoryOpenEdits,
 ): Observable<HistoryOpenEdits> {
-  const target = openTarget(raw, request)
+  const target = openTarget(raw, resolvedOptions)
   const newest = target ? raw[target]?.[0] : undefined
   if (!target || !isOpenEvent(newest) || newest.versionId !== target) {
     return of({transactions: {}, complete: true})
   }
 
   // A group deletion closes an older draft even if its own stream has no closing event.
-  const deleted = raw[request.publishedId]?.some(
+  const deleted = raw[resolvedOptions.publishedId]?.some(
     (event) =>
       event.type === 'deleteDocumentGroup' &&
       'timestamp' in event &&
@@ -149,25 +155,19 @@ export function fetchHistoryOpenEdits(
 
   const cached =
     previous.fromTransaction === newest.versionRevisionId
-      ? previous
+      ? {...previous, batchLimitReached: false}
       : {transactions: {}, complete: false}
-  return fetchOpenEditsBatch(client, target, newest.versionRevisionId, cached).pipe(
+  const progress = fetchOpenEditsBatch(client, target, newest.versionRevisionId, cached).pipe(
     expand((batch, index) =>
       batch.more && index + 1 < MAX_OPEN_EDIT_PAGES_PER_LOAD
         ? fetchOpenEditsBatch(client, target, newest.versionRevisionId, batch.open)
         : EMPTY,
     ),
-    map((batch, index) => {
-      // Timeline readers expose errors but not completeness yet. Make a capped load visible.
-      if (batch.more && index + 1 >= MAX_OPEN_EDIT_PAGES_PER_LOAD) {
-        return {
-          ...batch.open,
-          error: new Error(
-            'Open document edits are incomplete. Refresh to load more transactions.',
-          ),
-        }
-      }
-      return batch.open
-    }),
+    map((batch, index) => ({
+      ...batch.open,
+      batchLimitReached: batch.more && index + 1 >= MAX_OPEN_EDIT_PAGES_PER_LOAD,
+    })),
   )
+  // A continuation is actively loading again, so the previous cap no longer warrants a warning.
+  return previous.batchLimitReached ? progress.pipe(startWith(cached)) : progress
 }

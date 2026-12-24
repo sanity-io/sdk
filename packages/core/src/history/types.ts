@@ -1,3 +1,5 @@
+import {type MendozaEffectPair} from '@sanity/types'
+
 import {type DocumentHandle} from '../config/sanityConfig'
 
 /**
@@ -117,4 +119,40 @@ export interface DocumentHistoryOptions<
    * @defaultValue 100
    */
   limit?: number
+}
+
+/** Action represented by a grouped transaction change. @internal */
+export type DocumentHistoryChangeAction = 'created' | 'edited' | 'discarded' | 'deleted'
+
+/** A transaction's Mendoza effects for one exact document copy. @internal */
+export interface DocumentHistoryEffect extends MendozaEffectPair {
+  /** ISO-8601 timestamp of the transaction. */
+  timestamp: string
+  /** ID of the actor who authored the transaction. */
+  author: string
+}
+
+/** A display change with its underlying effects in chronological order. @internal */
+export interface DocumentHistoryChange {
+  /** Stable key formed from the copy ID and oldest transaction ID. */
+  id: string
+  /** Action represented by this change. */
+  action: DocumentHistoryChangeAction
+  /** ISO-8601 timestamp of the newest transaction in this change. */
+  timestamp: string
+  /** Distinct contributors in order of first contribution. */
+  authors: DocumentHistoryAuthor[]
+  /** Effects in chronological order, independent of the newest-first display order. */
+  effects: DocumentHistoryEffect[]
+}
+
+/** Derived transaction details; completeness belongs to the transaction loader. @internal */
+export interface DocumentHistoryChanges {
+  /** Display changes ordered newest first, with lifecycle baselines optionally hidden. */
+  changes: DocumentHistoryChange[]
+  /**
+   * All effects for this copy, oldest first, including hidden creation and deletion effects.
+   * Apply forward in this order; revert in reverse order. Partial loads may lack a baseline.
+   */
+  effects: DocumentHistoryEffect[]
 }
