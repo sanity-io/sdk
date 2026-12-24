@@ -7,6 +7,8 @@ import {
   defer,
   distinctUntilChanged,
   EMPTY,
+  exhaustMap,
+  expand,
   filter,
   finalize,
   first,
@@ -47,7 +49,8 @@ import {defineStore} from '../store/defineStore'
 import {collectHistoryAuthorIds, resolveHistoryAuthors} from './historyAuthors'
 import {fetchDocumentsHistoryEvents} from './historyClient'
 import {fetchHistoryOpenEdits, mergeHistoryStreams} from './historyData'
-import {resolveDocumentHistoryRequest} from './historyOptions'
+import {attachHistoryEventSnapshot, type HistoryEntrySnapshot} from './historyEventMeta'
+import {resolveDocumentHistoryOptions} from './historyOptions'
 import {
   currentEntry,
   getHistoryEntryKey,
@@ -67,7 +70,7 @@ type HistoryReader<T> = (
   options: DocumentHistoryOptions,
 ) => StateSource<T>
 type HistoryOperation = (instance: SanityInstance, options: DocumentHistoryOptions) => Promise<void>
-type HistoryLoadMode = 'refresh' | 'more'
+type HistoryLoadMode = 'refresh' | 'more' | 'open'
 interface Command {
   kind: HistoryLoadMode
   result: AsyncSubject<void>
@@ -81,6 +84,14 @@ interface HistorySession {
 // Track request queues against the store's lifetime, outside data snapshots.
 const sessionsByStore = new WeakMap<StoreState<HistoryStoreState>, Map<string, HistorySession>>()
 
+const INCOMPLETE_OPEN_EDITS = new Error(
+  'Open document edits are incomplete. Refresh to load more transactions.',
+)
+
+function openError(open: HistoryEntry['open']) {
+  return open.error ?? (open.fromTransaction && !open.complete ? INCOMPLETE_OPEN_EDITS : undefined)
+}
+
 /*
  * Invokes the timeline normalizer to format raw events data
  * and sets the entry in the store.
@@ -89,21 +100,29 @@ function updateTimeline(context: HistoryEntryContext, patch: Partial<HistoryEntr
   const {state, entryKey} = context
   updateHistoryEntry(state, entryKey, (previous) => {
     const next = {...previous, ...patch}
-    const {request} = next
+    const {resolvedOptions} = next
+    const data = normalizeDocumentHistoryTimeline(next.raw, next.authors, {
+      documentId: resolvedOptions.documentId,
+      documentType: resolvedOptions.documentType,
+      resource: resolvedOptions.resource,
+      perspective: resolvedOptions.perspective,
+      ...(resolvedOptions.liveEdit !== undefined ? {liveEdit: resolvedOptions.liveEdit} : {}),
+      mode: resolvedOptions.mode,
+      publishedId: resolvedOptions.publishedId,
+      draftId: resolvedOptions.draftId,
+      ...(resolvedOptions.versionId ? {versionId: resolvedOptions.versionId} : {}),
+      openTransactions: next.open.transactions,
+    })
+    const snapshot: HistoryEntrySnapshot = {
+      resolvedOptions,
+      raw: next.raw,
+      open: next.open,
+      authors: next.authors,
+    }
+    for (const event of data) attachHistoryEventSnapshot(event, snapshot)
     return {
       ...next,
-      data: normalizeDocumentHistoryTimeline(next.raw, next.authors, {
-        documentId: request.documentId,
-        documentType: request.documentType,
-        resource: request.resource,
-        perspective: request.perspective,
-        ...(request.liveEdit !== undefined ? {liveEdit: request.liveEdit} : {}),
-        mode: request.mode,
-        publishedId: request.publishedId,
-        draftId: request.draftId,
-        ...(request.versionId ? {versionId: request.versionId} : {}),
-        openTransactions: next.open.transactions,
-      }),
+      data,
     }
   })
 }
@@ -115,9 +134,10 @@ function updateTimeline(context: HistoryEntryContext, patch: Partial<HistoryEntr
 function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
   return defer(() => {
     const before = currentEntry(context)
+    if (kind === 'open' && !needsOpenContinuation(context)) return of(undefined)
     if (kind === 'more' && (!before.data || !before.nextCursor)) return of(undefined)
     const {
-      request: {resource, targetDocumentIds: documentIds, limit},
+      resolvedOptions: {resource, targetDocumentIds: documentIds, limit},
     } = before
     let failure: unknown
     const failures = new Subject<{error: unknown} | undefined>()
@@ -126,7 +146,10 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
       switchMap((failed) =>
         failed
           ? context.state.observable.pipe(
-              filter((state) => !state.entries[context.entryKey]?.subscribers.length),
+              filter((state) => {
+                const entry = state.entries[context.entryKey]
+                return !entry?.subscribers.length && !entry?.detailSubscribers.length
+              }),
               first(),
               map(() => {
                 throw failed.error
@@ -143,11 +166,14 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
       }).observable.pipe(
         first(),
         switchMap((client) =>
-          fetchDocumentsHistoryEvents(client, {
-            documentIds,
-            limit,
-            ...(kind === 'more' ? {nextCursor: before.nextCursor} : {}),
-          }).pipe(map((page) => ({client, page}))),
+          (kind === 'open'
+            ? of({eventsByDocument: {}, nextCursor: before.nextCursor})
+            : fetchDocumentsHistoryEvents(client, {
+                documentIds,
+                limit,
+                ...(kind === 'more' ? {nextCursor: before.nextCursor} : {}),
+              })
+          ).pipe(map((page) => ({client, page}))),
         ),
       ),
     ).pipe(
@@ -177,7 +203,7 @@ function loadHistoryPage(context: HistoryEntryContext, kind: HistoryLoadMode) {
         return fetchHistoryOpenEdits(
           client,
           raw,
-          currentEntry(context).request,
+          currentEntry(context).resolvedOptions,
           currentEntry(context).open,
         ).pipe(
           tap((open) => updateTimeline(context, {...patch, open, error: open.error})),
@@ -219,7 +245,7 @@ function watchAuthors(context: HistoryEntryContext) {
  * Update history entries as documents change.
  */
 function watchChanges(context: HistoryEntryContext, source: DocumentChangeSource) {
-  return source.observe(currentEntry(context).request.targetDocumentIds).pipe(
+  return source.observe(currentEntry(context).resolvedOptions.targetDocumentIds).pipe(
     retryRead(getClientAuthState(context.instance), (listenerError) =>
       updateHistoryEntry(context.state, context.entryKey, (entry) => ({...entry, listenerError})),
     ),
@@ -285,6 +311,15 @@ function createSession(context: HistoryEntryContext, source: DocumentChangeSourc
   subscription.add(
     merge(
       watchAuthors(context),
+      context.state.observable.pipe(
+        filter(() => needsOpenContinuation(context)),
+        exhaustMap(() =>
+          defer(() => enqueue('open')).pipe(
+            expand(() => (needsOpenContinuation(context) ? defer(() => enqueue('open')) : EMPTY)),
+            catchError(() => EMPTY),
+          ),
+        ),
+      ),
       watchChanges(context, source).pipe(
         switchMap(() => defer(() => enqueue('refresh')).pipe(catchError(() => EMPTY))),
       ),
@@ -301,6 +336,17 @@ function createSession(context: HistoryEntryContext, source: DocumentChangeSourc
       }
     },
   }
+}
+
+function needsOpenContinuation(context: HistoryEntryContext): boolean {
+  const entry = currentEntry(context)
+  return Boolean(
+    entry?.data &&
+    entry.detailSubscribers.length &&
+    entry.open.fromTransaction &&
+    !entry.open.complete &&
+    entry.open.error === undefined,
+  )
 }
 
 const historyStore = defineStore<HistoryStoreState, HistoryStoreContext['key']>({
@@ -348,6 +394,32 @@ const historyStore = defineStore<HistoryStoreState, HistoryStoreContext['key']>(
   },
 })
 
+const eventEntryAction = createStateSourceAction({
+  selector: ({state}: SelectorContext<HistoryStoreState>, snapshot: HistoryEntrySnapshot) =>
+    state.entries[getHistoryEntryKey(snapshot.resolvedOptions)],
+  onSubscribe: (context: HistoryStoreContext, snapshot: HistoryEntrySnapshot) =>
+    subscribeHistoryEntry(context, snapshot.resolvedOptions, 'detail', {
+      // Preserve resolved mode: resolving an explicit version again with its default
+      // perspective filled in would select the unified drafts timeline.
+      resolvedOptions: snapshot.resolvedOptions,
+      raw: snapshot.raw,
+      open: snapshot.open,
+      authors: snapshot.authors,
+    }),
+})
+
+/** Retains and observes an event's originating entry using its saved snapshot. @internal */
+export const getHistoryEventEntryState = bindActionByResource(
+  historyStore,
+  (
+    context,
+    options: {
+      resource: HistoryEntrySnapshot['resolvedOptions']['resource']
+      snapshot: HistoryEntrySnapshot
+    },
+  ) => eventEntryAction(context, options.snapshot),
+)
+
 /* @__NO_SIDE_EFFECTS__ */
 function createHistoryReader<T>(select: (entry: HistoryEntry | undefined) => T): HistoryReader<T> {
   const action = createStateSourceAction({
@@ -355,7 +427,7 @@ function createHistoryReader<T>(select: (entry: HistoryEntry | undefined) => T):
       {state, instance}: SelectorContext<HistoryStoreState>,
       options: DocumentHistoryOptions,
     ) =>
-      select(state.entries[getHistoryEntryKey(resolveDocumentHistoryRequest(instance, options))]),
+      select(state.entries[getHistoryEntryKey(resolveDocumentHistoryOptions(instance, options))]),
     onSubscribe: subscribeHistoryEntry,
   })
   return bindActionByResource(historyStore, (context, options: DocumentHistoryOptions) =>
@@ -392,7 +464,7 @@ export const getDocumentHistoryHasMoreState = createHistoryReader((entry) =>
  * @internal
  */
 export const getDocumentHistoryErrorState = createHistoryReader((entry) =>
-  entry?.data ? (entry.error ?? entry.listenerError) : undefined,
+  entry?.data ? (entry.error ?? openError(entry.open) ?? entry.listenerError) : undefined,
 )
 
 function abortStream(signal?: AbortSignal) {
@@ -432,7 +504,7 @@ function enqueueHistoryLoad(
 ): Promise<void> {
   const scopedOptions = {...options, resource: context.key.resource}
   const entryKey = getHistoryEntryKey(
-    resolveDocumentHistoryRequest(context.instance, scopedOptions),
+    resolveDocumentHistoryOptions(context.instance, scopedOptions),
   )
   const existed = Boolean(context.state.get().entries[entryKey])
   if (kind === 'more' && !existed) return Promise.resolve()

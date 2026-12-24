@@ -1,14 +1,14 @@
 import {describe, expect, it} from 'vitest'
 
 import {createSanityInstance} from '../store/createSanityInstance'
-import {DEFAULT_HISTORY_LIMIT, resolveDocumentHistoryRequest} from './historyOptions'
+import {DEFAULT_HISTORY_LIMIT, resolveDocumentHistoryOptions} from './historyOptions'
 
 const DATASET_RESOURCE = {projectId: 'p1', dataset: 'prod'}
 
 describe('historyOptions', () => {
-  describe('resolveDocumentHistoryRequest', () => {
+  describe('resolveDocumentHistoryOptions', () => {
     it('defaults to drafts mode and resolves the instance project and dataset', () => {
-      const resolved = resolveDocumentHistoryRequest(createSanityInstance(DATASET_RESOURCE), {
+      const resolved = resolveDocumentHistoryOptions(createSanityInstance(DATASET_RESOURCE), {
         documentId: 'book-1',
         documentType: 'book',
       })
@@ -28,7 +28,7 @@ describe('historyOptions', () => {
 
     it('prefers explicit resource and perspective over instance defaults', () => {
       const resource = {projectId: 'another-project', dataset: 'staging'}
-      const resolved = resolveDocumentHistoryRequest(
+      const resolved = resolveDocumentHistoryOptions(
         createSanityInstance({resource: DATASET_RESOURCE, perspective: {releaseName: 'summer'}}),
         {documentId: 'book-1', documentType: 'book', resource, perspective: 'published'},
       )
@@ -42,7 +42,7 @@ describe('historyOptions', () => {
     })
 
     it('normalizes a drafts.* documentId cleanly', () => {
-      const resolved = resolveDocumentHistoryRequest(
+      const resolved = resolveDocumentHistoryOptions(
         createSanityInstance({resource: DATASET_RESOURCE, perspective: 'drafts'}),
         {
           documentId: 'drafts.book-1',
@@ -60,7 +60,7 @@ describe('historyOptions', () => {
 
     it('unifies published and draft queries even when perspective is published or raw', () => {
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({resource: DATASET_RESOURCE, perspective: 'published'}),
           {
             documentId: 'book-1',
@@ -73,7 +73,7 @@ describe('historyOptions', () => {
       })
 
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({resource: DATASET_RESOURCE, perspective: 'published'}),
           {
             documentId: 'book-1',
@@ -87,7 +87,7 @@ describe('historyOptions', () => {
       })
 
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({resource: DATASET_RESOURCE, perspective: 'raw'}),
           {
             documentId: 'book-1',
@@ -103,7 +103,7 @@ describe('historyOptions', () => {
 
     it('uses liveEdit mode querying only publishedId when liveEdit is true', () => {
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({resource: DATASET_RESOURCE, perspective: 'drafts'}),
           {
             documentId: 'book-1',
@@ -118,7 +118,7 @@ describe('historyOptions', () => {
     })
 
     it('uses release mode with fallback documents for release perspectives', () => {
-      const resolved = resolveDocumentHistoryRequest(
+      const resolved = resolveDocumentHistoryOptions(
         createSanityInstance({resource: DATASET_RESOURCE, perspective: {releaseName: 'r5WVF9hmL'}}),
         {
           documentId: 'book-1',
@@ -142,7 +142,7 @@ describe('historyOptions', () => {
     })
 
     it('isolates standalone versions.* IDs without an explicit perspective or resolved release', () => {
-      const resolved = resolveDocumentHistoryRequest(
+      const resolved = resolveDocumentHistoryOptions(
         createSanityInstance({resource: DATASET_RESOURCE, perspective: 'published'}),
         {
           documentId: 'versions.6jcXGpLSqfVvqzVC.book-1',
@@ -157,7 +157,7 @@ describe('historyOptions', () => {
     })
 
     it('uses the resolved release perspective over standalone version IDs', () => {
-      const resolved = resolveDocumentHistoryRequest(
+      const resolved = resolveDocumentHistoryOptions(
         createSanityInstance({resource: DATASET_RESOURCE, perspective: {releaseName: 'ambient'}}),
         {
           documentId: 'versions.6jcXGpLSqfVvqzVC.book-1',
@@ -177,7 +177,7 @@ describe('historyOptions', () => {
 
     it('honors explicit perspective overrides even when documentId is a version ID', () => {
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({resource: DATASET_RESOURCE, perspective: 'published'}),
           {
             documentId: 'versions.r1.book-1',
@@ -191,7 +191,7 @@ describe('historyOptions', () => {
       })
 
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({resource: DATASET_RESOURCE, perspective: 'drafts'}),
           {
             documentId: 'versions.r1.book-1',
@@ -205,7 +205,7 @@ describe('historyOptions', () => {
       })
 
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({resource: DATASET_RESOURCE, perspective: {releaseName: 'r2'}}),
           {
             documentId: 'versions.r1.book-1',
@@ -222,7 +222,7 @@ describe('historyOptions', () => {
     })
 
     it('uses the resolved release perspective when the handle omits perspective', () => {
-      const resolved = resolveDocumentHistoryRequest(
+      const resolved = resolveDocumentHistoryOptions(
         createSanityInstance({resource: DATASET_RESOURCE, perspective: {releaseName: 'summer'}}),
         {
           documentId: 'book-1',
@@ -235,7 +235,7 @@ describe('historyOptions', () => {
     })
 
     it('forces liveEdit mode for Canvas resources and drops release perspectives', () => {
-      const resolved = resolveDocumentHistoryRequest(
+      const resolved = resolveDocumentHistoryOptions(
         createSanityInstance({resource: {canvasId: 'canvas-1'}, perspective: {releaseName: 'r1'}}),
         {
           documentId: 'doc-1',
@@ -250,7 +250,7 @@ describe('historyOptions', () => {
 
     it('uses liveEdit mode for non-asset Media Library types and drafts mode for sanity.asset', () => {
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({resource: {mediaLibraryId: 'ml-1'}, perspective: 'drafts'}),
           {
             documentId: 'aspect-1',
@@ -263,7 +263,7 @@ describe('historyOptions', () => {
       })
 
       expect(
-        resolveDocumentHistoryRequest(
+        resolveDocumentHistoryOptions(
           createSanityInstance({
             resource: {mediaLibraryId: 'ml-1'},
             perspective: {releaseName: 'r1'},

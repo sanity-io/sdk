@@ -40,6 +40,10 @@ export {markSdkError} from '../errorReporting/sdkErrorOrigin'
 export {getBusFavoriteState, resolveBusFavorite, setBusFavorite} from '../favorites/busFavorites'
 export {buildHistoryChanges, type HistoryChangesOptions} from '../history/historyChanges'
 export type {HistoryEventRange} from '../history/historyEventMeta'
+export {
+  type HistoryEventTransactions,
+  observeHistoryEventTransactions,
+} from '../history/historyEventTransactions'
 // only used for memoizing in React, not needed for actual functionality
 export {
   getDocumentHistoryOptionsKey,
