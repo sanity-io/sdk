@@ -1,10 +1,10 @@
 import {type DocumentAction, type DocumentPermissionsResult, getPermissionsState} from '@sanity/sdk'
 import {isDeepEqual} from '@sanity/sdk/_internal'
-import {useCallback, useContext, useMemo, useSyncExternalStore} from 'react'
+import {useCallback, useMemo, useSyncExternalStore} from 'react'
 import {filter, firstValueFrom} from 'rxjs'
 
-import {ResourcesContext} from '../../context/ResourcesContext'
 import {useSanityInstance} from '../context/useSanityInstance'
+import {useNamedResources} from '../helpers/useNamedResources'
 import {
   normalizeResourceOptions,
   useEffectiveContextResource,
@@ -100,7 +100,7 @@ export function useDocumentPermissions(
   const instance = useSanityInstance()
   trackHookUsage(instance, 'useDocumentPermissions')
   const effectiveContextResource = useEffectiveContextResource()
-  const resources = useContext(ResourcesContext)
+  const resources = useNamedResources(actionOrActions)
 
   const {
     actions: normalizedActions,

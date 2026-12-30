@@ -20,8 +20,8 @@ import {
 import {useContext, useMemo} from 'react'
 
 import {PerspectiveContext} from '../../context/PerspectiveContext'
-import {ResourcesContext} from '../../context/ResourcesContext'
 import {useSanityInstance} from '../context/useSanityInstance'
+import {useRunWithResources} from '../helpers/useNamedResources'
 import {
   normalizeResourceOptions,
   useEffectiveContextResource,
@@ -108,23 +108,34 @@ export function useCommentActions(): CommentActions {
   const instance = useSanityInstance()
   trackHookUsage(instance, 'useCommentActions')
 
-  const resources = useContext(ResourcesContext)
+  const run = useRunWithResources()
   const contextResource = useEffectiveContextResource()
   const contextPerspective = useContext(PerspectiveContext)
 
   return useMemo(() => {
-    const resolve = <T extends Resolvable>(options: T) =>
-      normalizeResourceOptions(options, resources, contextResource, contextPerspective)
+    const resolve = <T extends Resolvable, R>(
+      options: T,
+      action: (
+        sdk: typeof instance,
+        options: Omit<T, 'resourceName' | 'projectId' | 'dataset'>,
+      ) => Promise<R>,
+    ) =>
+      run(options, (resources) =>
+        action(
+          instance,
+          normalizeResourceOptions(options, resources, contextResource, contextPerspective),
+        ),
+      )
 
     return {
-      createComment: (options) => createComment(instance, resolve(options)),
-      replyToComment: (options) => replyToComment(instance, resolve(options)),
-      updateComment: (options) => updateComment(instance, resolve(options)),
-      updateCommentAnchor: (options) => updateCommentAnchor(instance, resolve(options)),
-      setCommentStatus: (options) => setCommentStatus(instance, resolve(options)),
-      removeComment: (options) => removeComment(instance, resolve(options)),
-      addReaction: (options) => addReaction(instance, resolve(options)),
-      removeReaction: (options) => removeReaction(instance, resolve(options)),
+      createComment: (options) => resolve(options, createComment),
+      replyToComment: (options) => resolve(options, replyToComment),
+      updateComment: (options) => resolve(options, updateComment),
+      updateCommentAnchor: (options) => resolve(options, updateCommentAnchor),
+      setCommentStatus: (options) => resolve(options, setCommentStatus),
+      removeComment: (options) => resolve(options, removeComment),
+      addReaction: (options) => resolve(options, addReaction),
+      removeReaction: (options) => resolve(options, removeReaction),
     }
-  }, [contextPerspective, contextResource, instance, resources])
+  }, [contextPerspective, contextResource, instance, run])
 }

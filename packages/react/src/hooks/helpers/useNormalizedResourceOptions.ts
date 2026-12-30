@@ -3,8 +3,8 @@ import {useContext, useMemo} from 'react'
 
 import {ResourceContext} from '../../context/DefaultResourceContext'
 import {PerspectiveContext} from '../../context/PerspectiveContext'
-import {ResourcesContext} from '../../context/ResourcesContext'
 import {SanityInstanceContext} from '../../context/SanityInstanceContext'
+import {useNamedResources} from './useNamedResources'
 
 type NormalizedResourceFields = 'resourceName' | 'projectId' | 'dataset'
 
@@ -150,7 +150,7 @@ export function useNormalizedResourceOptions<
   resource?: DocumentResource
   perspective?: PerspectiveHandle['perspective']
 } {
-  const resources = useContext(ResourcesContext)
+  const resources = useNamedResources(options)
   const effectiveContextResource = useEffectiveContextResource()
   const contextPerspective = useContext(PerspectiveContext)
 

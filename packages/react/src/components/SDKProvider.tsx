@@ -103,9 +103,6 @@ export function SDKProvider({
         fallback={fallback}
       >
         <AuthBoundary {...props} projectIds={projectIds}>
-          {/* OrganizationResourcesProvider wraps ResourcesContext.
-            It merges explicit resources with lazily inferred org resources (media
-            library, canvas) and provides the combined map to the subtree. */}
           <OrganizationResourcesProvider
             resources={resourcesValue}
             inferMediaLibraryAndCanvas={inferMediaLibraryAndCanvas}

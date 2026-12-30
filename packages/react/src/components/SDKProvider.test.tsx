@@ -4,7 +4,6 @@ import React from 'react'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {useOrganizationId} from '../hooks/dashboard/useOrganizationId'
-import {resolveOrgResources} from '../utils/resolveOrgResources'
 import {SDKProvider} from './SDKProvider'
 
 const instance = createSanityInstance()
@@ -16,10 +15,6 @@ vi.mock('../hooks/context/useSanityInstance', () => {
 
 vi.mock('../hooks/dashboard/useOrganizationId', () => ({
   useOrganizationId: vi.fn(),
-}))
-
-vi.mock('../utils/resolveOrgResources', () => ({
-  resolveOrgResources: vi.fn(),
 }))
 
 vi.mock('../context/ResourceProvider', () => ({
@@ -52,13 +47,11 @@ vi.mock('./auth/AuthBoundary', () => ({
   ),
 }))
 
-const mockResolveOrgResources = vi.mocked(resolveOrgResources)
 const mockUseOrganizationId = vi.mocked(useOrganizationId)
 
 describe('SDKProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockResolveOrgResources.mockResolvedValue({})
     mockUseOrganizationId.mockReturnValue(undefined)
   })
 

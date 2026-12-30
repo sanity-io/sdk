@@ -24,8 +24,8 @@ import {
 
 import {type DocumentHandle} from '../../config/handles'
 import {PerspectiveContext} from '../../context/PerspectiveContext'
-import {ResourcesContext} from '../../context/ResourcesContext'
 import {useSanityInstance} from '../context/useSanityInstance'
+import {useNamedResources} from '../helpers/useNamedResources'
 import {
   normalizeResourceOptions,
   useEffectiveContextResource,
@@ -108,7 +108,7 @@ function useNormalizedDocumentHistoryOptions(options: UseDocumentHistoryOptions)
   normalized: DocumentHistoryOptions
   validationError: Error | undefined
 } {
-  const resources = useContext(ResourcesContext)
+  const resources = useNamedResources(options)
   const effectiveContextResource = useEffectiveContextResource()
   const contextPerspective = useContext(PerspectiveContext)
   const instancePerspective = useSanityInstance().config.perspective

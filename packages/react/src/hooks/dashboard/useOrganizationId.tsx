@@ -1,4 +1,4 @@
-import {getDashboardOrganizationId, type OrganizationBase} from '@sanity/sdk'
+import {getDashboardOrganizationId, type OrganizationBase, type SanityInstance} from '@sanity/sdk'
 import {getTopicState, isMessageBusEnvironment, resolveTopic} from '@sanity/sdk/_internal'
 import {useMemo, useSyncExternalStore} from 'react'
 
@@ -30,15 +30,28 @@ type CurrentOrganization = Pick<OrganizationBase, 'id' | 'name' | 'slug'> | null
  * @returns The dashboard organization ID (string | undefined)
  */
 export function useOrganizationId(): string | undefined {
-  const instance = useSanityInstance()
-  // Like the other Dashboard hooks, it waits for the Dashboard to publish the organization
+  return useOptionalOrganizationId(useSanityInstance())
+}
+
+/** Wait only when the Dashboard has not published an organization (null means none). */
+export function pendingOrganization(instance: SanityInstance): Promise<void> | undefined {
   if (
     isMessageBusEnvironment() &&
     getTopicState(instance, 'organizations.current').getCurrent() === undefined
   ) {
-    throw resolveTopic(instance, 'organizations.current')
+    return resolveTopic(instance, 'organizations.current')
   }
+  return undefined
+}
+
+const inactive = {subscribe: () => () => {}, getCurrent: () => undefined}
+
+/** Skip Dashboard reads and subscriptions for hooks that need no inferred resources. */
+export function useOptionalOrganizationId(instance?: SanityInstance): string | undefined {
+  const pending = instance && pendingOrganization(instance)
+  if (pending) throw pending
   const {subscribe, getCurrent} = useMemo(() => {
+    if (!instance) return inactive
     if (!isMessageBusEnvironment()) return getDashboardOrganizationId(instance)
     const source = getTopicState(instance, 'organizations.current')
     return {

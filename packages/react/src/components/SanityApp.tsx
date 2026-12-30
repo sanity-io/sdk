@@ -24,7 +24,7 @@ export interface SanityAppProps {
   /* Fallback content to show when child components are suspending. Same as the `fallback` prop for React Suspense. */
   fallback: React.ReactNode
   /**
-   * Set this to automatically fetch and register the organization's media library and canvas as named resources.
+   * Look up the organization's media library and canvas on demand unless explicitly supplied.
    * These resources will be available to hooks as `media-library` and `canvas`.
    *
    * The SDK App must be running in the organization's Dashboard to use this feature.

@@ -1,194 +1,111 @@
 import {createSanityInstance, type DocumentResource} from '@sanity/sdk'
-import {act, render} from '@testing-library/react'
-import {type ReactNode, Suspense, useContext, useEffect} from 'react'
+import {act, render, renderHook, screen} from '@testing-library/react'
+import {type ReactNode, Suspense} from 'react'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {useOrganizationId} from '../hooks/dashboard/useOrganizationId'
-import {resolveOrgResources} from '../utils/resolveOrgResources'
+import {useOptionalOrganizationId} from '../hooks/dashboard/useOrganizationId'
+import {useRunWithResources} from '../hooks/helpers/useNamedResources'
+import {useNormalizedResourceOptions} from '../hooks/helpers/useNormalizedResourceOptions'
+import {resolveOrgResource} from '../utils/resolveOrgResources'
 import {OrganizationResourcesProvider} from './OrganizationResourcesProvider'
-import {ResourcesContext} from './ResourcesContext'
 
-function promiseWithResolvers<T>(): {
-  promise: Promise<T>
-  resolve: (value: T) => void
-} {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((res) => {
-    resolve = res
-  })
-  return {promise, resolve}
+const instance = createSanityInstance()
+vi.mock('../hooks/context/useSanityInstance', () => ({useSanityInstance: () => instance}))
+vi.mock('../hooks/dashboard/useOrganizationId', () => ({
+  useOptionalOrganizationId: vi.fn(),
+  pendingOrganization: vi.fn(),
+}))
+vi.mock('@sanity/sdk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sanity/sdk')>()),
+  getDashboardOrganizationId: () => ({getCurrent: () => 'org'}),
+}))
+vi.mock('../utils/resolveOrgResources', () => ({resolveOrgResource: vi.fn()}))
+
+function Resource({name}: {name: string}) {
+  const {resource} = useNormalizedResourceOptions({resourceName: name})
+  return <span>{JSON.stringify(resource)}</span>
 }
 
-// Reset to a fresh instance per test so the module-level WeakMap cache (keyed by
-// instance) starts empty. `useSanityInstance` returns the same object across
-// renders within a test, which is what the cache relies on.
-let instance = createSanityInstance()
-
-vi.mock('../hooks/context/useSanityInstance', () => {
-  return {useSanityInstance: () => instance}
-})
-
-vi.mock('../hooks/dashboard/useOrganizationId', () => ({
-  useOrganizationId: vi.fn(),
-}))
-
-vi.mock('../utils/resolveOrgResources', () => ({
-  resolveOrgResources: vi.fn(),
-}))
-
-const mockResolveOrgResources = vi.mocked(resolveOrgResources)
-const mockUseOrganizationId = vi.mocked(useOrganizationId)
+function Provider({
+  children,
+  resources,
+}: {
+  children: ReactNode
+  resources?: Record<string, DocumentResource>
+}) {
+  return (
+    <OrganizationResourcesProvider resources={resources} inferMediaLibraryAndCanvas>
+      {children}
+    </OrganizationResourcesProvider>
+  )
+}
 
 describe('OrganizationResourcesProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    instance = createSanityInstance()
-    mockResolveOrgResources.mockResolvedValue({})
-    mockUseOrganizationId.mockReturnValue(undefined)
+    vi.mocked(useOptionalOrganizationId).mockImplementation((sdk) => sdk && 'org')
   })
 
-  // Captures ResourcesContext via useEffect (side-effect territory, not render)
-  // to satisfy the react-compiler purity rule.
-  function makeCapture() {
-    const deferred = promiseWithResolvers<Record<string, DocumentResource>>()
-
-    const CaptureContexts = () => {
-      const resources = useContext(ResourcesContext)
-      useEffect(() => {
-        deferred.resolve(resources)
-      }, [resources])
-      return null
-    }
-
-    return {CaptureContexts, capturedResources: deferred.promise}
-  }
-
-  function renderProvider(
-    children: ReactNode,
-    options?: {
-      resources?: Record<string, DocumentResource>
-      inferMediaLibraryAndCanvas?: boolean
-    },
-  ) {
-    return render(
-      <Suspense fallback={<div>loading</div>}>
-        <OrganizationResourcesProvider
-          resources={options?.resources}
-          inferMediaLibraryAndCanvas={options?.inferMediaLibraryAndCanvas}
+  it('renders a dataset and explicit resources without waiting for the Dashboard', () => {
+    vi.mocked(useOptionalOrganizationId).mockImplementation((sdk) => {
+      if (sdk) throw new Promise(() => {})
+      return undefined
+    })
+    render(
+      <Suspense fallback="loading">
+        <Provider
+          resources={{default: {projectId: 'p', dataset: 'prod'}, canvas: {canvasId: 'explicit'}}}
         >
-          {children}
-        </OrganizationResourcesProvider>
+          <Resource name="default" />
+          <Resource name="canvas" />
+        </Provider>
       </Suspense>,
     )
-  }
-
-  it("does not suspend when inferMediaLibraryAndCanvas is not set, even while the Dashboard's organization is unknown", async () => {
-    // In a Dashboard, `useOrganizationId` suspends until the Dashboard publishes the organization
-    mockUseOrganizationId.mockImplementation(() => {
-      throw new Promise(() => {})
-    })
-    const {CaptureContexts, capturedResources} = makeCapture()
-    const {queryByText} = renderProvider(<CaptureContexts />)
-    expect(queryByText('loading')).toBeNull()
-    const resources = await capturedResources
-    expect(Object.keys(resources)).toHaveLength(0)
-    expect(mockResolveOrgResources).not.toHaveBeenCalled()
+    expect(screen.getByText(/prod/)).toBeInTheDocument()
+    expect(screen.getByText(/explicit/)).toBeInTheDocument()
+    expect(resolveOrgResource).not.toHaveBeenCalled()
   })
 
-  it('suspends children while org resources are being fetched, then renders with resolved resources', async () => {
-    mockUseOrganizationId.mockReturnValue('org-suspend-test')
-    const {promise, resolve} = promiseWithResolvers<void>()
-    mockResolveOrgResources.mockReturnValue(
-      promise.then(() => ({
-        mediaLibrary: {mediaLibraryId: 'ml-id'},
-        canvas: {canvasId: 'canvas-id'},
-      })) as ReturnType<typeof mockResolveOrgResources>,
-    )
-
-    const {CaptureContexts, capturedResources} = makeCapture()
+  it('only suspends the consumer of the missing resource', async () => {
+    let finish!: (resource: DocumentResource) => void
+    const pending = new Promise<DocumentResource>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(resolveOrgResource).mockReturnValue(pending)
     await act(async () => {
-      renderProvider(<CaptureContexts />, {inferMediaLibraryAndCanvas: true})
+      render(
+        <Provider resources={{'media-library': {mediaLibraryId: 'explicit'}}}>
+          <Resource name="media-library" />
+          <Suspense fallback="loading">
+            <Resource name="canvas" />
+          </Suspense>
+        </Provider>,
+      )
     })
-
-    await act(async () => {
-      resolve()
-    })
-
-    const resources = await capturedResources
-    expect(resources['media-library']).toEqual({mediaLibraryId: 'ml-id'})
-    expect(resources['canvas']).toEqual({canvasId: 'canvas-id'})
+    expect(screen.getByText(/explicit/)).toBeInTheDocument()
+    expect(screen.getByText('loading')).toBeInTheDocument()
+    await act(async () => finish({canvasId: 'inferred'}))
+    expect(screen.getByText(/inferred/)).toBeInTheDocument()
+    expect(resolveOrgResource).toHaveBeenCalledWith(instance, 'org', 'canvas')
+    expect(resolveOrgResource).not.toHaveBeenCalledWith(instance, 'org', 'media-library')
   })
 
-  it('renders without inferred entries and logs a warning when resolveOrgResources rejects', async () => {
-    mockUseOrganizationId.mockReturnValue('org-warn-test')
-    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    mockResolveOrgResources.mockRejectedValue(new Error('fetch failed'))
-
-    const {CaptureContexts, capturedResources} = makeCapture()
-    await act(async () => {
-      renderProvider(<CaptureContexts />, {inferMediaLibraryAndCanvas: true})
-    })
-
-    const resources = await capturedResources
-    expect(resources['media-library']).toBeUndefined()
-    expect(resources['canvas']).toBeUndefined()
-    expect(consoleSpy).toHaveBeenCalledWith(
-      '[sanity/sdk] Failed to infer org resources:',
-      expect.any(Error),
-    )
-    consoleSpy.mockRestore()
+  it('only discovers resources for an action when it runs', async () => {
+    vi.mocked(resolveOrgResource).mockResolvedValue({mediaLibraryId: 'library'})
+    const {result} = renderHook(useRunWithResources, {wrapper: Provider})
+    expect(resolveOrgResource).not.toHaveBeenCalled()
+    const resources = await result.current([{resourceName: 'media-library'}], async (map) => map)
+    expect(resources['media-library']).toEqual({mediaLibraryId: 'library'})
   })
 
-  it('caches Promise references across providers for the same instance', () => {
-    mockUseOrganizationId.mockReturnValue('org-cache-test')
-    render(
-      <Suspense fallback={null}>
-        <OrganizationResourcesProvider inferMediaLibraryAndCanvas>
-          {null}
-        </OrganizationResourcesProvider>
-      </Suspense>,
-    )
-    render(
-      <Suspense fallback={null}>
-        <OrganizationResourcesProvider inferMediaLibraryAndCanvas>
-          {null}
-        </OrganizationResourcesProvider>
-      </Suspense>,
-    )
-
-    // resolveOrgResources should only have been called once across both providers.
-    expect(mockResolveOrgResources).toHaveBeenCalledTimes(1)
-  })
-
-  it('explicit resources are passed through to ResourcesContext', async () => {
-    const explicitResources = {
-      default: {projectId: 'p1', dataset: 'prod'},
-      secondary: {projectId: 'p2', dataset: 'staging'},
-    }
-
-    const {CaptureContexts, capturedResources} = makeCapture()
-    renderProvider(<CaptureContexts />, {resources: explicitResources})
-
-    expect(await capturedResources).toEqual(explicitResources)
-  })
-
-  it('explicit resources take precedence over inferred ones', async () => {
-    mockUseOrganizationId.mockReturnValue('org-override-test')
-    mockResolveOrgResources.mockResolvedValue({
-      mediaLibrary: {mediaLibraryId: 'inferred-ml'},
-      canvas: {canvasId: 'inferred-canvas'},
-    })
-
-    const explicitResources = {'media-library': {mediaLibraryId: 'explicit-ml'}}
-    const {CaptureContexts, capturedResources} = makeCapture()
-    await act(async () => {
-      renderProvider(<CaptureContexts />, {
-        resources: explicitResources,
-        inferMediaLibraryAndCanvas: true,
-      })
-    })
-
-    const resources = await capturedResources
-    expect(resources['media-library']).toEqual({mediaLibraryId: 'explicit-ml'})
+  it('keeps the missing resource error when inference is disabled', () => {
+    expect(() =>
+      render(
+        <OrganizationResourcesProvider>
+          <Resource name="canvas" />
+        </OrganizationResourcesProvider>,
+      ),
+    ).toThrow(/no resource named "canvas"/)
+    expect(resolveOrgResource).not.toHaveBeenCalled()
   })
 })

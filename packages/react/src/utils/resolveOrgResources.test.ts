@@ -1,111 +1,43 @@
-import {type SanityClient} from '@sanity/client'
-import {getClientState, type SanityInstance, type StateSource} from '@sanity/sdk'
-import {firstValueFrom} from 'rxjs'
+import {type SanityInstance} from '@sanity/sdk'
+import {of} from 'rxjs'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {resolveOrgResources} from './resolveOrgResources'
+import {resolveOrgResource} from './resolveOrgResources'
 
-vi.mock('@sanity/sdk', () => ({
-  getClientState: vi.fn(),
-}))
+const request = vi.fn()
+vi.mock('@sanity/sdk', () => ({getClientState: () => ({observable: of({request})})}))
 
-vi.mock('rxjs', () => ({
-  firstValueFrom: vi.fn(),
-}))
-
-const mockGetClientState = vi.mocked(getClientState)
-const mockFirstValueFrom = vi.mocked(firstValueFrom)
-
-const mockRequest = vi.fn()
-const mockClient = {request: mockRequest}
-const mockInstance = {} as SanityInstance
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  mockGetClientState.mockReturnValue({
-    observable: 'mock-observable',
-  } as unknown as StateSource<SanityClient>)
-  mockFirstValueFrom.mockResolvedValue(mockClient as unknown as SanityClient)
-})
-
-const ORG_ID = 'org-1'
-
-describe('resolveOrgResources', () => {
-  it('returns both mediaLibrary and canvas when both requests succeed', async () => {
-    mockRequest
-      .mockResolvedValueOnce({data: [{id: 'ml-123'}]})
-      .mockResolvedValueOnce({data: [{id: 'canvas-456'}]})
-
-    const result = await resolveOrgResources(mockInstance, ORG_ID)
-
-    expect(result).toEqual({
-      mediaLibrary: {mediaLibraryId: 'ml-123'},
-      canvas: {canvasId: 'canvas-456'},
-    })
+describe('resolveOrgResource', () => {
+  let instance: SanityInstance
+  beforeEach(() => {
+    instance = {} as SanityInstance
+    request.mockReset()
   })
 
-  it('scopes both requests to the organization', async () => {
-    mockRequest
-      .mockResolvedValueOnce({data: [{id: 'ml-123'}]})
-      .mockResolvedValueOnce({data: [{id: 'canvas-456'}]})
-
-    await resolveOrgResources(mockInstance, ORG_ID)
-
-    expect(mockRequest).toHaveBeenCalledWith(
-      expect.objectContaining({url: '/media-libraries', query: {organizationId: ORG_ID}}),
-    )
-    expect(mockRequest).toHaveBeenCalledWith(
-      expect.objectContaining({url: '/canvases', query: {organizationId: ORG_ID}}),
+  it('shares a single request across concurrent consumers and retries', async () => {
+    request.mockResolvedValue({data: [{id: 'c'}]})
+    const first = resolveOrgResource(instance, 'org', 'canvas')
+    expect(resolveOrgResource(instance, 'org', 'canvas')).toBe(first)
+    await expect(first).resolves.toEqual({canvasId: 'c'})
+    expect(resolveOrgResource(instance, 'org', 'canvas')).toBe(first)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({url: '/canvases', query: {organizationId: 'org'}}),
     )
   })
 
-  it('returns only mediaLibrary when canvas request fails', async () => {
-    mockRequest
-      .mockResolvedValueOnce({data: [{id: 'ml-123'}]})
-      .mockRejectedValueOnce(new Error('canvas not found'))
-
-    const result = await resolveOrgResources(mockInstance, ORG_ID)
-
-    expect(result).toEqual({
-      mediaLibrary: {mediaLibraryId: 'ml-123'},
-      canvas: undefined,
+  it('isolates failures and empty results by resource and organization', async () => {
+    request
+      .mockRejectedValueOnce(new Error('missing'))
+      .mockResolvedValueOnce({data: [{id: 'ml'}]})
+      .mockResolvedValueOnce({data: []})
+    await expect(resolveOrgResource(instance, 'org', 'canvas')).resolves.toBeUndefined()
+    await expect(resolveOrgResource(instance, 'org', 'media-library')).resolves.toEqual({
+      mediaLibraryId: 'ml',
     })
-  })
-
-  it('returns only canvas when mediaLibrary request fails', async () => {
-    mockRequest
-      .mockRejectedValueOnce(new Error('media library not found'))
-      .mockResolvedValueOnce({data: [{id: 'canvas-456'}]})
-
-    const result = await resolveOrgResources(mockInstance, ORG_ID)
-
-    expect(result).toEqual({
-      mediaLibrary: undefined,
-      canvas: {canvasId: 'canvas-456'},
-    })
-  })
-
-  it('returns undefined for both when both requests fail', async () => {
-    mockRequest
-      .mockRejectedValueOnce(new Error('error 1'))
-      .mockRejectedValueOnce(new Error('error 2'))
-
-    const result = await resolveOrgResources(mockInstance, ORG_ID)
-
-    expect(result).toEqual({
-      mediaLibrary: undefined,
-      canvas: undefined,
-    })
-  })
-
-  it('returns undefined for both when data arrays are empty', async () => {
-    mockRequest.mockResolvedValueOnce({data: []}).mockResolvedValueOnce({data: []})
-
-    const result = await resolveOrgResources(mockInstance, ORG_ID)
-
-    expect(result).toEqual({
-      mediaLibrary: undefined,
-      canvas: undefined,
-    })
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({url: '/media-libraries', query: {organizationId: 'org'}}),
+    )
+    await expect(resolveOrgResource(instance, 'other', 'media-library')).resolves.toBeUndefined()
   })
 })
