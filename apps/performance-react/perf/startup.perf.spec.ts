@@ -31,6 +31,33 @@ for (const scenario of [
   })
 }
 
+for (const screen of ['media-library', 'canvas'] as const) {
+  test(`inferred resource startup: ${screen}`, async ({
+    page,
+    getMediaLibraryClient,
+    getCanvasClient,
+    openPerformance,
+    mountPerformance,
+  }) => {
+    const client = screen === 'canvas' ? getCanvasClient() : getMediaLibraryClient()
+    const id = client.config().resource?.id
+    if (!id) throw new Error(`Missing ${screen} ID for the startup benchmark`)
+    const collection = screen === 'canvas' ? 'canvases' : 'media-libraries'
+    await benchmark(`${screen}-startup-inferred`, async () => {
+      const app = await openPerformance({screen, inferResources: true})
+      const [duration] = await Promise.all([
+        mountPerformance(app, '[data-testid="perf-inferred-resource"]', 'ready'),
+        page.waitForResponse(
+          (response) =>
+            response.ok() &&
+            new URL(response.url()).pathname.endsWith(`/${collection}/${id}/query`),
+        ),
+      ])
+      return duration
+    })
+  })
+}
+
 test('minimal common-hook screen startup', async ({
   createDocuments,
   getClient,
