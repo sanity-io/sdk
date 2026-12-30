@@ -13,7 +13,7 @@ import {ProjectionList} from './ProjectionList'
 
 /** Startup options injected by Playwright before the performance app loads. */
 export interface PerformanceOptions {
-  screen: 'dataset' | 'hooks' | 'projection' | 'editor'
+  screen: 'dataset' | 'hooks' | 'projection' | 'editor' | 'media-library' | 'canvas'
   inferResources?: boolean
   explicitOrgResources?: boolean
   search?: string
@@ -50,6 +50,12 @@ function DatasetHooks() {
   )
 }
 
+function InferredResource({resourceName}: {resourceName: 'media-library' | 'canvas'}) {
+  // A constant query measures first use without depending on the resource's contents.
+  const {data} = useQuery<string>({resourceName, query: '"ready"'})
+  return <output data-testid="perf-inferred-resource">{data}</output>
+}
+
 function QueryHook({documentId}: {documentId: string}) {
   const {data} = useQuery<string>({
     query: '*[_id == $id][0].name',
@@ -81,6 +87,9 @@ export function PerformanceScreen({options}: {options: PerformanceOptions}): Rea
     return <DocumentEditor documentId={options.documentId} />
   }
   if (options.screen === 'dataset') return <DatasetHooks />
+  if (options.screen === 'media-library' || options.screen === 'canvas') {
+    return <InferredResource resourceName={options.screen} />
+  }
   return <CommonHooks documentId={options.documentId} />
 }
 
