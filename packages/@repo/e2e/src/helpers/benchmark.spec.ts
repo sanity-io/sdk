@@ -15,19 +15,23 @@ test('keeps the samples from multiple benchmarks together across upload retries'
   const run = {
     id: 'first',
     startedAt: '2026-01-01T00:00:00Z',
-    git: {branch: 'main', sha: 'abc123'},
+    git: {branch: 'main', sha: 'abc123', dirty: true},
     ci: false,
     status: 'failed' as const,
     scenarios: lines.map((line) => JSON.parse(line)),
   }
   const document = toBenchmarkDocument(run)
   expect(document.status).toBe('failed')
+  expect(document.git).toEqual(run.git)
   expect(document.scenarios).toEqual([
     {_key: 'scenario-0', name: 'cold', samples: [12, 7, 9], median: 9},
     {_key: 'scenario-1', name: 'warm', samples: [2], median: 2},
   ])
   expect(toBenchmarkDocument(run)._id).toBe(document._id)
   expect(toBenchmarkDocument({...run, id: 'second'})._id).not.toBe(document._id)
+  expect(() => toBenchmarkDocument({...run, git: {sha: null, branch: null, dirty: null}})).toThrow(
+    'without a Git commit SHA',
+  )
 })
 
 test('appends readable benchmark medians to one file in the project output directory', async () => {

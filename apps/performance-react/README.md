@@ -44,6 +44,10 @@ After `pnpm test:perf`, run these commands from the repository root:
    `perf/test-results/run.json` locally.
 2. `pnpm store:perf` uploads that report using `SDK_E2E_SESSION_TOKEN`.
 
+Benchmarks and reporting work without Git, but uploads require a commit SHA. The report's
+`git.dirty` flag records whether the working tree had uncommitted changes at the start of
+the run, or `null` if Git could not check.
+
 The upload stores one
 `benchRun` document in `3j6vt2rg/production` on staging, even when tests use a
 temporary dataset. Running tests alone does not upload results.
