@@ -54,6 +54,7 @@ catalog:
   '@types/react-dom': '^19.3.0'
   '@vitejs/plugin-react': '^6.3.1'
   '@vitest/coverage-v8': '^5.1.2'
+  fast-check: '^5.0.1'
   groq: '^6.27.0 || ^7.0.0'
   groq-js: '^2.0.4'
   jsdom: '^31.3.0'

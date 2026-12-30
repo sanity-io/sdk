@@ -2,17 +2,8 @@ import {type SanityClient} from '@sanity/client'
 
 import {resolveRequestTagPrefix} from '../../utils/requestTagPrefix'
 import {type AuthStoreState} from '../authStore'
+import {type OAuthTokenResponse} from './session/endpoints'
 import {type OAuthTokens} from './types'
-
-/** The token endpoint's JSON response shape. */
-export interface TokenEndpointResponse {
-  access_token: string
-  token_type: string
-  expires_in: number
-  refresh_token?: string
-  /** Seconds until the refresh token expires. */
-  refresh_token_timeout?: number
-}
 
 type AuthOptions = AuthStoreState['options']
 
@@ -134,8 +125,8 @@ export function postTokenRequest(
   client: SanityClient,
   params: URLSearchParams,
   tag: string,
-): Promise<TokenEndpointResponse> {
-  return client.request<TokenEndpointResponse>({
+): Promise<OAuthTokenResponse> {
+  return client.request<OAuthTokenResponse>({
     method: 'POST',
     url: '/auth/oauth/token',
     headers: {'content-type': 'application/x-www-form-urlencoded'},
@@ -177,10 +168,7 @@ export function hasUsableRefreshToken(
  * Converts a token endpoint response to the {@link OAuthTokens} shape. `previous` is the pair a
  * refresh renews: when the endpoint keeps its refresh token, the refresh token keeps its timeout.
  */
-export function toOAuthTokens(
-  response: TokenEndpointResponse,
-  previous?: OAuthTokens,
-): OAuthTokens {
+export function toOAuthTokens(response: OAuthTokenResponse, previous?: OAuthTokens): OAuthTokens {
   let refreshTokenExpiresAt = response.refresh_token ? undefined : previous?.refreshTokenExpiresAt
   if (response.refresh_token_timeout !== undefined) {
     refreshTokenExpiresAt = new Date(Date.now() + response.refresh_token_timeout * 1000)
