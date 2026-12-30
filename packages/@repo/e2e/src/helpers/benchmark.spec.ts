@@ -4,6 +4,35 @@ import path from 'node:path'
 import {expect, test} from '@playwright/test'
 
 import {benchmark} from './benchmark'
+import {toBenchmarkDocument} from './benchmarkRun'
+
+test('keeps the samples from multiple benchmarks together across upload retries', async () => {
+  await benchmark('cold', async (index) => [12, 7, 9][index], {samples: 3})
+  await benchmark('warm', async () => 2, {samples: 1})
+
+  const file = path.join(test.info().project.outputDir, 'benchmarks.jsonl')
+  const lines = (await readFile(file, 'utf8')).trim().split('\n').slice(-2)
+  const run = {
+    id: 'first',
+    startedAt: '2026-01-01T00:00:00Z',
+    git: {branch: 'main', sha: 'abc123', dirty: true},
+    ci: false,
+    status: 'failed' as const,
+    scenarios: lines.map((line) => JSON.parse(line)),
+  }
+  const document = toBenchmarkDocument(run)
+  expect(document.status).toBe('failed')
+  expect(document.git).toEqual(run.git)
+  expect(document.scenarios).toEqual([
+    {_key: 'scenario-0', name: 'cold', samples: [12, 7, 9], median: 9},
+    {_key: 'scenario-1', name: 'warm', samples: [2], median: 2},
+  ])
+  expect(toBenchmarkDocument(run)._id).toBe(document._id)
+  expect(toBenchmarkDocument({...run, id: 'second'})._id).not.toBe(document._id)
+  expect(() => toBenchmarkDocument({...run, git: {sha: null, branch: null, dirty: null}})).toThrow(
+    'without a Git commit SHA',
+  )
+})
 
 test('appends readable benchmark medians to one file in the project output directory', async () => {
   await benchmark('first benchmark', async () => 10, {samples: 1})

@@ -2,6 +2,7 @@ import {basePlaywrightConfig, createPlaywrightConfig} from '@repo/e2e'
 
 export default createPlaywrightConfig({
   testDir: './perf',
+  globalSetup: './perf/recordRun.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,

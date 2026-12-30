@@ -76,5 +76,9 @@ export async function benchmark(
   const outputDir = test.info().project.outputDir
   await mkdir(outputDir, {recursive: true})
   await appendFile(path.join(outputDir, 'benchmarks.txt'), `${name}: ${median.toFixed(1)} ms\n`)
+  await appendFile(
+    path.join(outputDir, 'benchmarks.jsonl'),
+    `${JSON.stringify({name, samples, median})}\n`,
+  )
   return {samples, median}
 }

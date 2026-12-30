@@ -36,5 +36,26 @@ Results and raw JSON diagnostics are under `perf/test-results`; medians are in
 `perf/test-results/benchmarks.txt`. See the shared E2E README for each measurement's
 boundaries and the controlled response delays.
 
+### Store a run
+
+After `pnpm test:perf`, run these commands from the repository root:
+
+1. `pnpm report:perf` combines the timings, run metadata and Playwright status into
+   `perf/test-results/run.json` locally.
+2. `pnpm store:perf` uploads that report using `SDK_E2E_SESSION_TOKEN`.
+
+Benchmarks and reporting work without Git, but uploads require a commit SHA. The report's
+`git.dirty` flag records whether the working tree had uncommitted changes at the start of
+the run, or `null` if Git could not check.
+
+The upload stores one
+`benchRun` document in `3j6vt2rg/production` on staging, even when tests use a
+temporary dataset. Running tests alone does not upload results.
+
+The report includes the Git revision, start time, CI flag, exit status and completed
+benchmarks (samples and medians in milliseconds). Filtered runs include only the
+selected benchmarks. Failed runs with results are marked failed. Upload again to
+retry the same document before starting another run, which clears local results.
+
 These minimal screens establish a new baseline. Results from the former kitchensink
 suite include different UI and startup work and should not be compared directly.

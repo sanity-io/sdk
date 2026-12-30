@@ -53,6 +53,8 @@
     "test:e2e:webkit": "turbo run test:e2e --filter=@sanity/kitchensink-react -- --project=webkit",
     "test:kitchensink": "turbo run test --filter=@sanity/kitchensink-react",
     "test:pack": "tsx scripts/pack-smoke-test.mts",
+    "report:perf": "tsx apps/performance-react/scripts/reportPerformance.ts",
+    "store:perf": "tsx packages/@repo/e2e/src/scripts/storePerformance.ts",
     "test:perf": "turbo run test:perf --filter=@sanity/performance-react",
     "test:watch": "vitest watch",
     "ts:check": "turbo run ts:check --filter='./packages/*' --filter='./apps/*'",
