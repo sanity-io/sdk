@@ -3,7 +3,7 @@ import {act, render} from '@testing-library/react'
 import {type ReactNode, Suspense, useContext, useEffect} from 'react'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {useOrganizationId} from '../hooks/dashboard/useOrganizationId'
+import {useOptionalOrganizationId} from '../hooks/dashboard/useOrganizationId'
 import {resolveOrgResources} from '../utils/resolveOrgResources'
 import {OrganizationResourcesProvider} from './OrganizationResourcesProvider'
 import {ResourcesContext} from './ResourcesContext'
@@ -29,7 +29,7 @@ vi.mock('../hooks/context/useSanityInstance', () => {
 })
 
 vi.mock('../hooks/dashboard/useOrganizationId', () => ({
-  useOrganizationId: vi.fn(),
+  useOptionalOrganizationId: vi.fn(),
 }))
 
 vi.mock('../utils/resolveOrgResources', () => ({
@@ -37,7 +37,7 @@ vi.mock('../utils/resolveOrgResources', () => ({
 }))
 
 const mockResolveOrgResources = vi.mocked(resolveOrgResources)
-const mockUseOrganizationId = vi.mocked(useOrganizationId)
+const mockUseOrganizationId = vi.mocked(useOptionalOrganizationId)
 
 describe('OrganizationResourcesProvider', () => {
   beforeEach(() => {
@@ -172,12 +172,41 @@ describe('OrganizationResourcesProvider', () => {
     expect(await capturedResources).toEqual(explicitResources)
   })
 
-  it('explicit resources take precedence over inferred ones', async () => {
-    mockUseOrganizationId.mockReturnValue('org-override-test')
-    mockResolveOrgResources.mockResolvedValue({
-      mediaLibrary: {mediaLibraryId: 'inferred-ml'},
-      canvas: {canvasId: 'inferred-canvas'},
+  it('renders immediately without reading the Dashboard when both resources are supplied', async () => {
+    const resources = {'media-library': {mediaLibraryId: 'ml'}, 'canvas': {canvasId: 'c'}}
+    const {CaptureContexts, capturedResources} = makeCapture()
+    renderProvider(<CaptureContexts />, {resources, inferMediaLibraryAndCanvas: true})
+    expect(mockUseOrganizationId).toHaveBeenCalledWith(undefined)
+    expect(mockResolveOrgResources).not.toHaveBeenCalled()
+    expect(await capturedResources).toEqual(resources)
+  })
+
+  it('keeps children mounted when only Canvas remains explicit', async () => {
+    mockUseOrganizationId.mockImplementation((sdk) => sdk && 'org')
+    mockResolveOrgResources.mockResolvedValue({mediaLibrary: {mediaLibraryId: 'inferred'}})
+    const canvas = {canvasId: 'c'}
+    const app = (resources: Record<string, DocumentResource>) => (
+      <Suspense fallback={null}>
+        <OrganizationResourcesProvider resources={resources} inferMediaLibraryAndCanvas>
+          <input />
+        </OrganizationResourcesProvider>
+      </Suspense>
+    )
+    const {getByRole, rerender} = render(app({canvas, 'media-library': {mediaLibraryId: 'ml'}}))
+    const input = getByRole('textbox')
+    await act(async () => rerender(app({canvas})))
+    expect(getByRole('textbox')).toBe(input)
+    expect(mockResolveOrgResources).toHaveBeenCalledWith(instance, 'org', {
+      mediaLibrary: true,
+      canvas: false,
     })
+  })
+
+  it('shares inferred resources without caching explicit values across providers', async () => {
+    mockUseOrganizationId.mockReturnValue('org-override-test')
+    mockResolveOrgResources
+      .mockResolvedValueOnce({canvas: {canvasId: 'inferred-canvas'}})
+      .mockResolvedValueOnce({mediaLibrary: {mediaLibraryId: 'inferred-ml'}})
 
     const explicitResources = {'media-library': {mediaLibraryId: 'explicit-ml'}}
     const {CaptureContexts, capturedResources} = makeCapture()
@@ -188,7 +217,26 @@ describe('OrganizationResourcesProvider', () => {
       })
     })
 
-    const resources = await capturedResources
-    expect(resources['media-library']).toEqual({mediaLibraryId: 'explicit-ml'})
+    expect(mockResolveOrgResources).toHaveBeenCalledWith(instance, 'org-override-test', {
+      mediaLibrary: false,
+      canvas: true,
+    })
+    expect(await capturedResources).toEqual({
+      ...explicitResources,
+      canvas: {canvasId: 'inferred-canvas'},
+    })
+
+    const second = makeCapture()
+    await act(async () => {
+      renderProvider(<second.CaptureContexts />, {inferMediaLibraryAndCanvas: true})
+    })
+    expect(mockResolveOrgResources).toHaveBeenLastCalledWith(instance, 'org-override-test', {
+      mediaLibrary: true,
+      canvas: false,
+    })
+    expect(await second.capturedResources).toEqual({
+      'media-library': {mediaLibraryId: 'inferred-ml'},
+      'canvas': {canvasId: 'inferred-canvas'},
+    })
   })
 })

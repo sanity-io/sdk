@@ -31,6 +31,18 @@ beforeEach(() => {
 const ORG_ID = 'org-1'
 
 describe('resolveOrgResources', () => {
+  it.each([
+    {mediaLibrary: true, canvas: false, url: '/media-libraries'},
+    {mediaLibrary: false, canvas: true, url: '/canvases'},
+  ])(
+    'only requests $url when the other resource is supplied',
+    async ({mediaLibrary, canvas, url}) => {
+      mockRequest.mockResolvedValueOnce({data: [{id: 'id'}]})
+      await resolveOrgResources(mockInstance, ORG_ID, {mediaLibrary, canvas})
+      expect(mockRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({url}))
+    },
+  )
+
   it('returns both mediaLibrary and canvas when both requests succeed', async () => {
     mockRequest
       .mockResolvedValueOnce({data: [{id: 'ml-123'}]})
