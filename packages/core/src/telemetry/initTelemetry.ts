@@ -11,12 +11,14 @@ import {
   tap,
 } from 'rxjs'
 
+import {type getStudioAuthSource} from '../auth/authMode'
 import {
   forgetSentOAuthEvents,
   getKeptOAuthEvents,
   recordOAuthTelemetryConsent,
 } from '../auth/oauth/oauthActions'
 import {oauthEventKept$} from '../auth/oauth/oauthTelemetry'
+import {type SanityConfig} from '../config/sanityConfig'
 import {type SanityInstance} from '../store/createSanityInstance'
 import {createLogger} from '../utils/logger'
 import {getTelemetryEnvironment} from './environment'
@@ -46,6 +48,17 @@ let sendingOAuthEvents = false
 const telemetryManagers = new WeakMap<SanityInstance, TelemetryManager>()
 const pendingHooks = new WeakMap<SanityInstance, Set<string>>()
 const initInFlight = new WeakSet<SanityInstance>()
+
+/** How the instance authenticates, as telemetry reports it. */
+function telemetryAuthMethod(
+  config: SanityConfig,
+  studioAuthSource: ReturnType<typeof getStudioAuthSource>,
+): string {
+  if (config.auth?.token) return 'token'
+  if (!studioAuthSource) return 'default'
+  // `studio` stays the name for a token source, so the series goes on
+  return 'auth' in studioAuthSource ? 'studio-auth' : 'studio'
+}
 
 /**
  * Initializes telemetry for a SDK instance if the runtime environment
@@ -97,7 +110,7 @@ export function initTelemetry(instance: SanityInstance, projectId?: string): voi
     import('../auth/authStore'),
     import('../auth/authMode'),
   ])
-    .then(async ([{createTelemetryManager}, {getClient}, {getTokenState}, {isStudioConfig}]) => {
+    .then(async ([{createTelemetryManager}, {getClient}, {getTokenState}, authMode]) => {
       if (instance.isDisposed()) {
         initInFlight.delete(instance)
         logger.debug('telemetry skipped: instance disposed before imports resolved')
@@ -151,12 +164,8 @@ export function initTelemetry(instance: SanityInstance, projectId?: string): voi
       const {organizationId} = config
       const perspective = typeof config.perspective === 'string' ? config.perspective : 'published'
       // Studio instances can use explicit tokens. Keep runtime context independent of auth.
-      const runtimeContext = isStudioConfig(config) ? 'studio' : 'app'
-      const authMethod = config.auth?.token
-        ? 'token'
-        : config.studio?.auth?.token
-          ? 'studio'
-          : 'default'
+      const runtimeContext = authMode.isStudioConfig(config) ? 'studio' : 'app'
+      const authMethod = telemetryAuthMethod(config, authMode.getStudioAuthSource(config))
 
       const manager = createTelemetryManager({
         sessionId: instance.instanceId,

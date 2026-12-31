@@ -1,3 +1,4 @@
+import {hasStudioAuthSource} from '../auth/authMode'
 import {type SanityConfig} from '../config/sanityConfig'
 import {randomId} from '../utils/ids'
 import {createLogger, type InstanceContext} from '../utils/logger'
@@ -75,7 +76,7 @@ export function createSanityInstance(config: SanityConfig = {}): SanityInstance 
     dataset: config.dataset,
     perspective: config.perspective,
     hasStudioConfig: !!config.studio,
-    hasStudioTokenSource: !!config.studio?.auth?.token,
+    hasStudioAuthSource: hasStudioAuthSource(config),
     hasAuthProviders: !!config.auth?.providers,
     hasAuthToken: !!config.auth?.token,
   })

@@ -1,4 +1,8 @@
-import {type ClientPerspective, type StackablePerspective} from '@sanity/client'
+import {
+  type Auth as ClientAuth,
+  type ClientPerspective,
+  type StackablePerspective,
+} from '@sanity/client'
 
 import {type AuthConfig} from './authConfig'
 
@@ -16,6 +20,26 @@ export interface TokenSource {
 }
 
 /**
+ * A source of the credential to send, in the shape `@sanity/client` takes for
+ * its reactive `auth` option, so a Studio can pass the source its own clients
+ * use: a promise per emission of the client's `Auth`,
+ * where `undefined` means signed out. A pending promise means a renewal is in
+ * progress: requests wait for it instead of going out with the credential
+ * it replaces.
+ *
+ * Like {@link TokenSource}, only `subscribe` is needed, so the source can come
+ * from another copy of RxJS. It must replay the latest emission to each new
+ * subscriber and never complete, and its promises should never reject: a
+ * failed renewal resolves to the credential still in use.
+ *
+ * @public
+ */
+export interface AuthSource {
+  /** Subscribe to the credential, a promise per emission. */
+  subscribe(observer: {next: (credential: Promise<ClientAuth>) => void}): {unsubscribe(): void}
+}
+
+/**
  * Studio-specific configuration for the SDK.
  * When present, the SDK operates in studio mode and derives auth from the
  * provided token source instead of discovering tokens independently.
@@ -27,19 +51,34 @@ export interface StudioConfig {
    * Whether the Studio has already determined the user is authenticated.
    * When `true` and the token source emits `null`, the SDK infers
    * cookie-based auth is in use rather than transitioning to logged-out.
+   * Only read with `auth: {token}`.
    */
   authenticated?: boolean
-  /** Reactive auth token source from the Studio's auth store. */
-  auth?: {
-    /**
-     * A reactive token source. The SDK subscribes and stays in sync — the
-     * Studio is the single authority for auth and handles token refresh.
-     *
-     * Optional because older Studios may not expose it. When absent, the
-     * SDK falls back to localStorage/cookie discovery.
-     */
-    token?: TokenSource
-  }
+  /**
+   * The Studio's credential, as the {@link AuthSource} it gives its own
+   * clients as `auth`. Clients follow it without being rebuilt, and requests
+   * made while a renewal is in progress wait for it.
+   *
+   * Older Studios give `{token}` instead. Without either, the SDK finds a
+   * token in localStorage or a cookie itself.
+   */
+  auth?: AuthSource | StudioTokenAuth
+}
+
+/**
+ * How older Studios give the SDK their token.
+ *
+ * @public
+ */
+export interface StudioTokenAuth {
+  /**
+   * A reactive token source. The SDK subscribes and stays in sync — the
+   * Studio is the single authority for auth and handles token refresh.
+   *
+   * @deprecated Pass an {@link AuthSource} as `studio.auth` instead, which
+   * also lets requests wait for a renewal in progress.
+   */
+  token?: TokenSource
 }
 
 /**

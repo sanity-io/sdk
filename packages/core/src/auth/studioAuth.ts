@@ -1,8 +1,20 @@
-import {type Subscription} from 'rxjs'
+import {type Auth as ClientAuth} from '@sanity/client'
+import {
+  catchError,
+  distinctUntilChanged,
+  EMPTY,
+  from,
+  Observable,
+  Subscription,
+  switchMap,
+  tap,
+} from 'rxjs'
 
-import {type TokenSource} from '../config/sanityConfig'
+import {type AuthSource, type TokenSource} from '../config/sanityConfig'
 import {type StoreContext} from '../store/defineStore'
 import {resolveRequestTagPrefix} from '../utils/requestTagPrefix'
+import {getAuthLogger} from './authLogger'
+import {getStudioAuthSource} from './authMode'
 import {AuthStateType} from './authStateType'
 import {type AuthStoreState, type LoggedInAuthState} from './authStore'
 import {type AuthStrategyOptions, type AuthStrategyResult} from './authStrategy'
@@ -10,16 +22,16 @@ import {refreshStampedToken} from './refreshStampedToken'
 import {checkForCookieAuth, getStudioTokenFromLocalStorage} from './studioModeAuth'
 import {subscribeToStateAndFetchCurrentUser} from './subscribeToStateAndFetchCurrentUser'
 import {subscribeToStorageEventsAndSetToken} from './subscribeToStorageEventsAndSetToken'
-import {createLoggedInAuthState, getDefaultStorage} from './utils'
+import {createLoggedInAuthState, getDefaultStorage, NO_CREDENTIAL} from './utils'
 
 /**
  * Resolves the initial auth state for Studio mode.
  *
- * When a `tokenSource` is provided (via `config.studio.auth.token`), the
- * initial state is `LOGGING_IN` — the actual token arrives asynchronously
- * via the subscription set up in `initializeStudioAuth`.
+ * When the Studio gives the SDK its credential (`config.studio.auth`
+ * or `config.studio.auth.token`), the initial state is `LOGGING_IN`: the
+ * credential arrives through the subscription set up in `initializeStudioAuth`.
  *
- * Fallback token discovery order (no tokenSource):
+ * Fallback token discovery order (no Studio auth source):
  * 1. Provided token (`auth.token` in config)
  * 2. localStorage: `__studio_auth_token_${projectId}`
  * 3. Falls back to `LOGGED_OUT` (cookie auth is checked async in `initializeStudioAuth`)
@@ -27,13 +39,13 @@ import {createLoggedInAuthState, getDefaultStorage} from './utils'
  * @internal
  */
 export function getStudioInitialState(options: AuthStrategyOptions): AuthStrategyResult {
-  const {authConfig, projectId, tokenSource} = options
+  const {authConfig, projectId, hasStudioAuthSource} = options
   const storageArea = authConfig.storageArea ?? getDefaultStorage()
   const studioStorageKey = `__studio_auth_token_${projectId ?? ''}`
 
-  // When a reactive token source is available, start in LOGGING_IN state.
-  // The actual token will arrive via subscription in initializeStudioAuth.
-  if (tokenSource) {
+  // When the Studio gives the credential, start in LOGGING_IN state.
+  // The credential arrives via the subscription in initializeStudioAuth.
+  if (hasStudioAuthSource) {
     return {
       authState: {type: AuthStateType.LOGGING_IN, isExchangingToken: false},
       storageKey: studioStorageKey,
@@ -87,11 +99,13 @@ export function getStudioInitialState(options: AuthStrategyOptions): AuthStrateg
 /**
  * Initialize Studio auth subscriptions.
  *
- * When a `tokenSource` is available (reactive path), subscribes to it for
- * ongoing token sync. The Studio is the token authority — no independent
- * token refresh or cookie auth probing is needed.
+ * When the Studio gives its credential in the client's shape (`studio.auth`),
+ * follows it; when an older Studio gives a token source
+ * (`studio.auth.token`), follows that. Either way the
+ * Studio is the authority: no independent token refresh or cookie auth probing
+ * is needed.
  *
- * Fallback path (no tokenSource):
+ * Fallback path (no Studio auth source):
  * - Subscribe to state changes and fetch current user
  * - Subscribe to storage events for studio token key
  * - Check for cookie auth asynchronously if no token was found
@@ -103,15 +117,160 @@ export function initializeStudioAuth(
   context: StoreContext<AuthStoreState>,
   tokenRefresherRunning: boolean,
 ): {dispose: () => void; tokenRefresherStarted: boolean} {
-  const tokenSource = context.instance.config.studio?.auth?.token
+  const source = getStudioAuthSource(context.instance.config)
 
-  // Reactive token path — Studio provides the token
-  if (tokenSource) {
-    return initializeWithTokenSource(context, tokenSource)
+  // The Studio gives the credential in the client's shape
+  if (source && 'auth' in source) {
+    return initializeWithAuthSource(context, source.auth)
+  }
+
+  // Older Studios give a token source
+  if (source) {
+    return initializeWithTokenSource(context, source.token)
   }
 
   // Fallback path — discover token from localStorage/cookies
   return initializeWithFallback(context, tokenRefresherRunning)
+}
+
+/** A Studio source as an Observable. The Studio may use another copy of RxJS. */
+function fromSource<T>(source: {
+  subscribe(observer: {next: (value: T) => void}): {unsubscribe(): void}
+}): Observable<T> {
+  return new Observable<T>((subscriber) => source.subscribe(subscriber))
+}
+
+/**
+ * The state a settled Studio credential leads to. The current user stays: the
+ * `/users/me` fetch that a new credential starts replaces it when the user
+ * changed, so a credential for another user shows the previous one until that
+ * fetch succeeds. A Studio signs out before it signs in as someone else, so
+ * this is rare. A credential that did not change leaves the state as it is.
+ */
+function applyStudioCredential(
+  prev: AuthStoreState,
+  credential: ClientAuth,
+): AuthStoreState | Partial<AuthStoreState> {
+  if (!credential) {
+    return {
+      options: {...prev.options, authMethod: undefined},
+      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+      // Retries compare with `NO_CREDENTIAL` itself to tell "no credential" from one that may work
+      studioCredential: NO_CREDENTIAL,
+    }
+  }
+  // A credential without a token (`{withCredentials: true}`) maps onto the
+  // SDK's existing cookie auth method. Clients never see this mapping: they
+  // get the Studio's credential as it is.
+  const token = 'token' in credential ? credential.token : ''
+  const authMethod = 'token' in credential ? undefined : 'cookie'
+  const {authState} = prev
+  const loggedIn = authState.type === AuthStateType.LOGGED_IN
+  if (loggedIn && authState.token === token && prev.options.authMethod === authMethod) return prev
+  return {
+    options: {...prev.options, authMethod},
+    authState: createLoggedInAuthState(token, loggedIn ? authState.currentUser : null),
+  }
+}
+
+/** Whether two settled credentials are the same. */
+function sameCredential(a: ClientAuth, b: ClientAuth): boolean {
+  if (!a || !b) return a === b
+  if ('token' in a) return 'token' in b && a.token === b.token
+  return !('token' in b)
+}
+
+/**
+ * Follow the Studio's credential, given in the shape `@sanity/client` takes
+ * for its reactive `auth` option.
+ *
+ * Clients get each promise the Studio emits, so they see a renewal exactly when
+ * the Studio does: requests made while it is pending wait for it. The auth
+ * state follows the settled values, and a newer emission wins over a pending
+ * one. A promise that rejects leaves the state as it is, and clients get the
+ * credential the Studio last settled on instead.
+ */
+function initializeWithAuthSource(
+  context: StoreContext<AuthStoreState>,
+  authSource: AuthSource,
+): {dispose: () => void; tokenRefresherStarted: boolean} {
+  const {state, instance} = context
+  const logger = getAuthLogger(instance)
+
+  // What the Studio last settled on. The auth state can't tell: it is `ERROR`
+  // when `/users/me` fails, while clients still send the Studio's credential.
+  let settled: {credential: ClientAuth} | undefined
+  const lastSettledCredential = () =>
+    settled?.credential ? Promise.resolve(settled.credential) : NO_CREDENTIAL
+
+  const onFailure = (error: unknown) => {
+    if (settled) {
+      // Retries compare with `NO_CREDENTIAL` itself to tell "no credential" from one that may work
+      if (!settled.credential)
+        state.set('studioCredentialFailed', {studioCredential: NO_CREDENTIAL})
+      return
+    }
+    // Nothing settled yet: show the failure instead of logging in forever
+    state.set('studioCredentialFailed', {
+      authState: {type: AuthStateType.ERROR, error},
+      studioCredential: NO_CREDENTIAL,
+    })
+  }
+
+  const credentials$ = fromSource(authSource).pipe(
+    // A Studio store may emit the promise it already gave. A new wrapper would make every client
+    // stream reconnect for nothing.
+    distinctUntilChanged(),
+    tap((pending) => {
+      // Types catch this, but a JavaScript caller can pass a token source here
+      if (typeof pending?.then !== 'function') {
+        throw new Error(
+          '`studio.auth` emitted something other than a promise. Pass a token source as `{token}`.',
+        )
+      }
+    }),
+    tap((pending) =>
+      state.set('studioCredential', {
+        // Never hand clients a promise that rejects: `@sanity/client` ends every listener and
+        // live-events stream on one.
+        studioCredential: pending.catch(lastSettledCredential),
+      }),
+    ),
+    switchMap((pending) =>
+      from(pending).pipe(
+        catchError((error) => {
+          logger.warn('Studio credential failed, keeping the current one', {error})
+          onFailure(error)
+          return EMPTY
+        }),
+      ),
+    ),
+    tap((credential) => {
+      const unchanged = settled !== undefined && sameCredential(settled.credential, credential)
+      settled = {credential}
+      // After `/users/me` failed, logging in again with the same credential would leave the
+      // current user `null` for good: the user is only fetched again for a new credential
+      if (unchanged && state.get().authState.type === AuthStateType.ERROR) return
+      state.set('studioCredentialSettled', (prev) => applyStudioCredential(prev, credential))
+    }),
+    // The source breaks its contract by failing. The SDK keeps the last
+    // credential it settled on, and says why it no longer follows the Studio.
+    catchError((error) => {
+      logger.error('Studio credential source failed, no longer following it', {error})
+      onFailure(error)
+      return EMPTY
+    }),
+  )
+
+  const subscription = new Subscription()
+  subscription.add(subscribeToStateAndFetchCurrentUser(context, {useProjectHostname: true}))
+  subscription.add(credentials$.subscribe())
+
+  return {
+    dispose: () => subscription.unsubscribe(),
+    // Studio handles token refresh — do not start the SDK's refresher
+    tokenRefresherStarted: false,
+  }
 }
 
 /**

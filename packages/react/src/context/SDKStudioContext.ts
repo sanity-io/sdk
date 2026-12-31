@@ -1,4 +1,4 @@
-import {type TokenSource} from '@sanity/sdk'
+import {type AuthSource, type TokenSource} from '@sanity/sdk'
 import {createContext} from 'react'
 
 /**
@@ -30,8 +30,19 @@ export interface StudioWorkspaceHandle {
      *
      * Optional because Studios before Aug 2022 may not expose it. When
      * absent, the SDK falls back to localStorage/cookie discovery.
+     *
+     * @deprecated Give `credential`, which `SanityApp` passes instead when
+     * both are there. Older Studios only give `token`.
      */
     token?: TokenSource
+    /**
+     * The Studio's credential, in the shape `@sanity/client` takes for its
+     * reactive `auth` option. Wins over `token` when present, and lets the
+     * SDK's clients follow renewals without being rebuilt.
+     *
+     * Optional because older Studios do not expose it.
+     */
+    credential?: AuthSource
   }
 }
 

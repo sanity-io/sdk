@@ -348,6 +348,11 @@ describe('initTelemetry', () => {
       runtimeContext: 'studio',
     },
     {
+      config: {studio: {auth: {subscribe: () => ({unsubscribe() {}})}}},
+      authMethod: 'studio-auth',
+      runtimeContext: 'studio',
+    },
+    {
       config: {
         auth: {token: 'test-token'},
         studio: {auth: {token: {subscribe: () => ({unsubscribe() {}})}}},

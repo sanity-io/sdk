@@ -7,7 +7,7 @@ import {
 } from '@sanity/client'
 import {type Observable} from 'rxjs'
 
-import {isStudioConfig} from '../auth/authMode'
+import {getStudioAuthSource, isStudioConfig} from '../auth/authMode'
 import {
   getAuthMethodState,
   getClientAuthState,
@@ -79,7 +79,10 @@ export interface ClientStoreState {
   token: string | null
   clients: {[TKey in string]?: SanityClient}
   authMethod?: 'localstorage' | 'cookie'
-  /** Credential stream shared by every client in an OAuth app, which has no `token` here. */
+  /**
+   * Credential stream shared by every client in an OAuth app or in a Studio
+   * that passes an `AuthSource`, which have no `token` here.
+   */
   auth?: Observable<Promise<ClientAuth>>
   /**
    * Refreshes the token of an OAuth app's client when the API rejects it.
@@ -123,19 +126,31 @@ export interface ClientOptions extends Pick<ClientConfig, AllowedClientConfigKey
   resource?: DocumentResource
 }
 
+/** Whether a Studio passes an `AuthSource`, rather than a token source or nothing. */
+function studioPassesAuthSource(config: SanityInstance['config']): boolean {
+  const source = getStudioAuthSource(config)
+  return source !== undefined && 'auth' in source
+}
+
 const clientStore = defineStore<ClientStoreState>({
   name: 'clientStore',
 
-  // OAuth refreshes its token before it expires, so OAuth clients follow it
-  // through `auth` instead of being rebuilt on every refresh. Studio config
-  // wins over `auth.oauth`, as in `resolveAuthMode`.
+  // OAuth refreshes its token before it expires, and a Studio that passes an
+  // `AuthSource` renews its credential, so those clients follow it through `auth`
+  // instead of being rebuilt on every change. Studio config wins over
+  // `auth.oauth`, as in `resolveAuthMode`. A Studio that passes a token source,
+  // or nothing, keeps the token on the client, as before `AuthSource` existed.
   getInitialState: (instance) =>
-    instance.config.auth?.oauth && !isStudioConfig(instance.config)
+    (instance.config.auth?.oauth && !isStudioConfig(instance.config)) ||
+    studioPassesAuthSource(instance.config)
       ? {
           clients: {},
           token: null,
           auth: getClientAuthState(instance).observable,
-          requestHandler: getOAuthRequestHandler(instance),
+          // In studio mode the Studio renews its credential and retries its own requests.
+          ...(isStudioConfig(instance.config)
+            ? {}
+            : {requestHandler: getOAuthRequestHandler(instance)}),
         }
       : {clients: {}, token: getTokenState(instance).getCurrent()},
 
@@ -259,11 +274,16 @@ export const getClient = bindActionGlobally(
 
     if (!effectiveOptions.token) {
       delete effectiveOptions.token
-      if (authMethod === 'cookie') {
-        effectiveOptions.withCredentials = true
-      } else if (auth) {
-        // the client rejects `withCredentials` alongside `auth`
+      if (auth) {
+        // the client rejects `withCredentials` alongside `auth`, which carries
+        // every kind of credential itself
         delete effectiveOptions.withCredentials
+        // A Studio's credential can be a cookie, which never reaches the CDN.
+        // The client turns the CDN off for `withCredentials`, but can't tell
+        // what `auth` will carry, so the SDK does.
+        if (isStudioConfig(instance.config)) effectiveOptions.useCdn = false
+      } else if (authMethod === 'cookie') {
+        effectiveOptions.withCredentials = true
       }
     } else {
       // a caller's own token stays static; the client rejects it alongside `auth`
@@ -288,7 +308,8 @@ export const getClient = bindActionGlobally(
  *
  * This function provides a subscribable state source that emits updated client
  * instances whenever relevant configurations change (such as authentication tokens).
- * In an OAuth app the client follows token changes itself, so none is emitted for them.
+ * In an OAuth app, or in a Studio that passes an `AuthSource`, the client follows credential
+ * changes itself, so none is emitted for them.
  * Use this when you need to react to client configuration changes in your application.
  *
  * @public

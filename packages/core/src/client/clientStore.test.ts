@@ -1,5 +1,5 @@
-import {createClient, type SanityClient} from '@sanity/client'
-import {BehaviorSubject, Subject} from 'rxjs'
+import {type Auth as ClientAuth, createClient, type SanityClient} from '@sanity/client'
+import {BehaviorSubject, of, Subject} from 'rxjs'
 import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest'
 
 import {
@@ -378,6 +378,121 @@ describe('clientStore', () => {
     })
   })
 
+  // A Studio's source, as `SanityApp` passes it: an `AuthSource` as `studio.auth`, or a token
+  // source as `studio.auth.token` from Studios that don't give an `AuthSource`
+  const source = {subscribe: () => ({unsubscribe: () => {}})}
+
+  describe('in studio mode without an auth source', () => {
+    it('keeps the token on the client, as before Studios passed their credential', () => {
+      const studioInstance = createSanityInstance({
+        projectId: 'test-project',
+        dataset: 'test-dataset',
+        studio: {},
+      })
+      onTestFinished(() => studioInstance.dispose())
+
+      const client = getClient(studioInstance, {apiVersion: '2024-11-12'})
+
+      expect(client.config().token).toBe('initial-token')
+      expect(client.config()).not.toHaveProperty('auth')
+    })
+  })
+
+  describe('in studio mode with a token source', () => {
+    it('keeps the token on the client, as before', () => {
+      const studioInstance = createSanityInstance({
+        projectId: 'test-project',
+        dataset: 'test-dataset',
+        studio: {auth: {token: source}},
+      })
+      onTestFinished(() => studioInstance.dispose())
+
+      const client = getClient(studioInstance, {apiVersion: '2024-11-12'})
+
+      expect(client.config().token).toBe('initial-token')
+      expect(client.config()).not.toHaveProperty('auth')
+    })
+
+    it('uses the CDN when asked to, as before', () => {
+      const studioInstance = createSanityInstance({
+        projectId: 'test-project',
+        dataset: 'test-dataset',
+        studio: {auth: {token: source}},
+      })
+      onTestFinished(() => studioInstance.dispose())
+
+      getClient(studioInstance, {apiVersion: '2024-11-12', useCdn: true})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(config.useCdn).toBe(true)
+    })
+  })
+
+  describe('in studio mode with an auth source', () => {
+    let auth$: BehaviorSubject<Promise<ClientAuth>>
+    let studioInstance: SanityInstance
+
+    beforeEach(() => {
+      auth$ = new BehaviorSubject(Promise.resolve<ClientAuth>({token: 'studio-token'}))
+      vi.mocked(getClientAuthState).mockReturnValue({
+        getCurrent: () => auth$.value,
+        subscribe: vi.fn(),
+        observable: auth$,
+      })
+      studioInstance = createSanityInstance({
+        projectId: 'test-project',
+        dataset: 'test-dataset',
+        studio: {auth: source},
+      })
+      onTestFinished(() => studioInstance.dispose())
+    })
+
+    it('gives clients the credential stream, so they follow the Studio without being rebuilt', () => {
+      getClient(studioInstance, {apiVersion: '2024-11-12'})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(config.auth).toBe(auth$)
+      expect(config).not.toHaveProperty('token')
+    })
+
+    it('leaves cookie auth to the credential stream instead of setting withCredentials', () => {
+      vi.mocked(getAuthMethodState).mockReturnValue({
+        getCurrent: () => 'cookie',
+        subscribe: vi.fn(),
+        observable: of('cookie' as const),
+      })
+
+      getClient(studioInstance, {apiVersion: '2024-11-12'})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(config.auth).toBe(auth$)
+      expect(config).not.toHaveProperty('withCredentials')
+    })
+
+    it('keeps requests off the CDN, which never gets a cookie the credential may be', () => {
+      getClient(studioInstance, {apiVersion: '2024-11-12', useCdn: true})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(config.auth).toBe(auth$)
+      expect(config.useCdn).toBe(false)
+    })
+
+    it('uses the credential stream when OAuth is configured too, since Studio auth wins', () => {
+      const oauthStudioInstance = createSanityInstance({
+        projectId: 'test-project',
+        dataset: 'test-dataset',
+        studio: {auth: source},
+        auth: {oauth: {clientId: 'client', redirectUri: 'https://app.example.com/callback'}},
+      })
+      onTestFinished(() => oauthStudioInstance.dispose())
+
+      getClient(oauthStudioInstance, {apiVersion: '2024-11-12'})
+
+      const [config] = vi.mocked(createClient).mock.calls[0]
+      expect(config.auth).toBe(auth$)
+    })
+  })
+
   describe('in an OAuth app', () => {
     let auth$: BehaviorSubject<Promise<{token: string} | undefined>>
     let oauthInstance: SanityInstance
@@ -445,22 +560,6 @@ describe('clientStore', () => {
       const [config] = vi.mocked(createClient).mock.calls[0]
       expect(config.auth).toBe(auth$)
       expect(config).not.toHaveProperty('withCredentials')
-    })
-
-    it('keeps the token when Studio config is also present, since Studio auth wins', () => {
-      const studioInstance = createSanityInstance({
-        projectId: 'test-project',
-        dataset: 'test-dataset',
-        studio: {},
-        auth: {oauth: {clientId: 'client', redirectUri: 'https://app.example.com/callback'}},
-      })
-      onTestFinished(() => studioInstance.dispose())
-
-      getClient(studioInstance, {apiVersion: '2024-11-12'})
-
-      const [config] = vi.mocked(createClient).mock.calls[0]
-      expect(config).toMatchObject({token: 'initial-token'})
-      expect(config).not.toHaveProperty('auth')
     })
 
     it('uses a caller-supplied token instead of the credential stream', () => {
