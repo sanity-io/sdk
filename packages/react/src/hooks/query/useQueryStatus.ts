@@ -1,10 +1,13 @@
 import {getQueryStatus, type QueryOptions, type QueryStatus, retryQuery} from '@sanity/sdk'
 import {getQueryKey, parseQueryKey} from '@sanity/sdk/_internal'
-import {useCallback, useMemo, useSyncExternalStore} from 'react'
+import {useCallback, useContext, useMemo, useSyncExternalStore} from 'react'
 
+import {PerspectiveContext} from '../../context/PerspectiveContext'
 import {useSanityInstance} from '../context/useSanityInstance'
+import {useNamedResourceSnapshot} from '../helpers/useNamedResources'
 import {
-  useNormalizedResourceOptions,
+  normalizeResourceOptions,
+  useEffectiveContextResource,
   type WithResourceNameSupport,
 } from '../helpers/useNormalizedResourceOptions'
 import {withSdkOrigin} from '../helpers/withSdkOrigin'
@@ -20,25 +23,52 @@ export interface UseQueryStatusResult<TData = unknown> extends QueryStatus<TData
   retry: () => void
 }
 
+const idle: QueryStatus<never> = {
+  data: undefined,
+  error: undefined,
+  failure: undefined,
+  retryCount: 0,
+  retrying: false,
+  throwing: false,
+  nextRetryAt: undefined,
+  live: 'connecting',
+}
+const inactive = {subscribe: () => () => {}, getCurrent: () => idle}
+
 function useQueryStatusValue<TData = unknown>(
   options: WithResourceNameSupport<QueryOptions>,
 ): UseQueryStatusResult<TData> {
   const instance = useSanityInstance()
-  const normalized = useNormalizedResourceOptions(options)
-  const queryKey = getQueryKey(instance, normalized)
+  const resources = useNamedResourceSnapshot(options)
+  const resource = useEffectiveContextResource()
+  const perspective = useContext(PerspectiveContext)
+  const queryKey =
+    resources &&
+    getQueryKey(instance, normalizeResourceOptions(options, resources, resource, perspective))
 
   // Keyed on the string so a new options object with the same query keeps its subscription
   const {subscribe, getCurrent} = useMemo(
-    () => getQueryStatus<TData>(instance, parseQueryKey(queryKey)),
+    () => (queryKey ? getQueryStatus<TData>(instance, parseQueryKey(queryKey)) : inactive),
     [instance, queryKey],
   )
-  const status = useSyncExternalStore(subscribe, getCurrent)
-  const retry = useCallback(
-    () => retryQuery(instance, parseQueryKey(queryKey)),
-    [instance, queryKey],
-  )
+  const status = useSyncExternalStore<QueryStatus<TData>>(subscribe, getCurrent)
+  const retry = useCallback(() => {
+    if (queryKey) retryQuery(instance, parseQueryKey(queryKey))
+  }, [instance, queryKey])
 
-  return useMemo(() => ({...status, retry}), [status, retry])
+  const {resourceName} = options
+  return useMemo(
+    (): UseQueryStatusResult<TData> =>
+      queryKey === null
+        ? {
+            ...idle,
+            retry,
+            failure: 'terminal',
+            error: new Error(`Could not resolve resource "${resourceName}"`),
+          }
+        : {...status, retry},
+    [status, retry, queryKey, resourceName],
+  )
 }
 
 /**

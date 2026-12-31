@@ -1,9 +1,13 @@
 import {type DocumentResource, getDashboardOrganizationId, type SanityInstance} from '@sanity/sdk'
-import {use, useCallback, useContext, useMemo} from 'react'
+import {use, useCallback, useContext, useEffect, useMemo, useState} from 'react'
 
 import {InferenceContext, ResourcesContext} from '../../context/ResourcesContext'
 import {resolveOrgResource} from '../../utils/resolveOrgResources'
-import {pendingOrganization, useOptionalOrganizationId} from '../dashboard/useOrganizationId'
+import {
+  pendingOrganization,
+  useOptionalOrganizationId,
+  useOrganizationSnapshot,
+} from '../dashboard/useOrganizationId'
 
 type Resources = Record<string, DocumentResource>
 type Handle = {resourceName?: string; resource?: DocumentResource}
@@ -47,6 +51,33 @@ export function useNamedResources(handles: Handles): Resources {
       ...(mediaLibrary && {'media-library': mediaLibrary}),
     }
   }, [resources, canvasResource, mediaLibrary])
+}
+
+/** Read a single resource without suspending. Undefined means pending, null means unavailable. */
+export function useNamedResourceSnapshot(handle: Handle): Resources | null | undefined {
+  const resources = useContext(ResourcesContext)
+  const instance = useContext(InferenceContext)
+  const name = instance && missingNames(resources, handle).values().next().value
+  const orgId = useOrganizationSnapshot(name ? instance : undefined)
+  const request = instance && name && orgId ? resolveOrgResource(instance, orgId, name) : undefined
+  const [result, setResult] = useState<{
+    request: NonNullable<typeof request>
+    resource?: DocumentResource
+  }>()
+  useEffect(() => {
+    if (!request) return
+    let active = true
+    void request.then((resource) => {
+      if (active) setResult({request, resource})
+    })
+    return () => {
+      active = false
+    }
+  }, [request])
+  if (!name) return resources
+  if (orgId === null) return null
+  if (!result || result.request !== request) return undefined
+  return result.resource ? {...resources, [name]: result.resource} : null
 }
 
 async function loadResources(

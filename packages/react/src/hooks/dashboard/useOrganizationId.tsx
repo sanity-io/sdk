@@ -1,6 +1,6 @@
 import {getDashboardOrganizationId, type OrganizationBase, type SanityInstance} from '@sanity/sdk'
 import {getTopicState, isMessageBusEnvironment, resolveTopic} from '@sanity/sdk/_internal'
-import {useMemo, useSyncExternalStore} from 'react'
+import {useEffect, useMemo, useSyncExternalStore} from 'react'
 
 import {useSanityInstance} from '../context/useSanityInstance'
 
@@ -50,15 +50,41 @@ const inactive = {subscribe: () => () => {}, getCurrent: () => undefined}
 export function useOptionalOrganizationId(instance?: SanityInstance): string | undefined {
   const pending = instance && pendingOrganization(instance)
   if (pending) throw pending
+  return useCurrentOrganization(instance, true) ?? undefined
+}
+
+/** Undefined means the Dashboard is still loading; null means no organization is available. */
+export function useOrganizationSnapshot(instance?: SanityInstance): string | null | undefined {
+  const id = useCurrentOrganization(instance, false)
+  useEffect(() => {
+    if (instance && id === undefined && isMessageBusEnvironment()) {
+      void resolveTopic(instance, 'organizations.current')
+    }
+  }, [instance, id])
+  return id
+}
+
+function useCurrentOrganization(instance: SanityInstance | undefined, suspend: boolean) {
   const {subscribe, getCurrent} = useMemo(() => {
     if (!instance) return inactive
-    if (!isMessageBusEnvironment()) return getDashboardOrganizationId(instance)
+    if (!isMessageBusEnvironment()) {
+      const source = getDashboardOrganizationId(instance)
+      return {subscribe: source.subscribe, getCurrent: () => source.getCurrent() ?? null}
+    }
     const source = getTopicState(instance, 'organizations.current')
     return {
       subscribe: source.subscribe,
-      getCurrent: () => (source.getCurrent() as CurrentOrganization)?.id ?? undefined,
+      getCurrent: () => {
+        try {
+          const org = source.getCurrent() as CurrentOrganization
+          return org === null ? null : org?.id
+        } catch (error) {
+          if (suspend) throw error
+          return null
+        }
+      },
     }
-  }, [instance])
+  }, [instance, suspend])
 
   return useSyncExternalStore(subscribe, getCurrent)
 }
