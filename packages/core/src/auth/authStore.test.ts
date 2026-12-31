@@ -1,12 +1,19 @@
-import {type ClientConfig, ClientError, createClient, type SanityClient} from '@sanity/client'
+import {
+  type Auth as ClientAuth,
+  type ClientConfig,
+  ClientError,
+  createClient,
+  type SanityClient,
+} from '@sanity/client'
 import {type CurrentUser} from '@sanity/types'
-import {NEVER, type Observable, of, type Subscription, throwError} from 'rxjs'
+import {BehaviorSubject, NEVER, type Observable, of, type Subscription, throwError} from 'rxjs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {type AuthSource} from '../config/sanityConfig'
 import {uninstallTestMessageBus} from '../dashboard/messageBus/__fixtures__/uninstallTestMessageBus'
 import {installMessageBus} from '../dashboard/messageBus/bus'
 import {getDashboardOrganizationId} from '../dashboard/messageBus/topicStore'
-import {createSanityInstance} from '../store/createSanityInstance'
+import {createSanityInstance, type SanityInstance} from '../store/createSanityInstance'
 import {AuthStateType} from './authStateType'
 import {
   authStore,
@@ -520,6 +527,27 @@ describe('authStore', () => {
       expect(checkForCookieAuth).not.toHaveBeenCalled()
     })
 
+    it("hands clients each token from the Studio's token source as a resolved credential", async () => {
+      let tokenObserver!: {next: (token: string | null) => void}
+      const tokenSource = {
+        subscribe: (observer: {next: (token: string | null) => void}) => {
+          tokenObserver = observer
+          return {unsubscribe: vi.fn()}
+        },
+      }
+      instance = createSanityInstance({
+        projectId: 'studio-project',
+        dataset: 'production',
+        studio: {auth: {token: tokenSource}},
+      })
+      getAuthState(instance)
+
+      tokenObserver.next('token-1')
+      await expect(getClientAuthState(instance).getCurrent()).resolves.toEqual({token: 'token-1'})
+      tokenObserver.next('token-2')
+      await expect(getClientAuthState(instance).getCurrent()).resolves.toEqual({token: 'token-2'})
+    })
+
     it('treats null token as cookie auth when studio reports authenticated', () => {
       let tokenObserver!: {next: (token: string | null) => void}
       const mockSubscribe = vi.fn((observer: {next: (token: string | null) => void}) => {
@@ -963,6 +991,354 @@ describe('authStore', () => {
       expect(getCurrentUserState(instance).getCurrent()).toEqual({id: 'user'})
       expect(emissions).toHaveLength(1)
       subscription.unsubscribe()
+    })
+  })
+
+  describe('with a Studio auth source', () => {
+    let instance: SanityInstance
+    let credential$: BehaviorSubject<Promise<ClientAuth>>
+
+    afterEach(() => {
+      instance?.dispose()
+    })
+
+    beforeEach(() => {
+      credential$ = new BehaviorSubject(Promise.resolve<ClientAuth>({token: 'studio-token'}))
+    })
+
+    function deferred() {
+      let resolve!: (credential: ClientAuth) => void
+      let reject!: (error: unknown) => void
+      const promise = new Promise<ClientAuth>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return {promise, resolve, reject}
+    }
+
+    function createStudioInstance() {
+      instance = createSanityInstance({
+        projectId: 'studio-project',
+        dataset: 'production',
+        studio: {auth: credential$},
+      })
+      getAuthState(instance)
+    }
+
+    /** Loads `user` as the current user, as the `/users/me` fetch would. */
+    function captureUserLoader() {
+      let loadUser!: (user: CurrentUser) => void
+      vi.mocked(subscribeToStateAndFetchCurrentUser).mockImplementation(({state}) => {
+        loadUser = (user) =>
+          state.set('setCurrentUser', (prev) => ({
+            authState:
+              prev.authState.type === AuthStateType.LOGGED_IN
+                ? {...prev.authState, currentUser: user}
+                : prev.authState,
+          }))
+        return NEVER.subscribe()
+      })
+      return (user: CurrentUser) => loadUser(user)
+    }
+
+    async function settledOn(token: string) {
+      await vi.waitFor(() => expect(getTokenState(instance).getCurrent()).toBe(token))
+    }
+
+    it('starts logging in, then follows the credential the Studio settles on', async () => {
+      credential$ = new BehaviorSubject(Promise.resolve<ClientAuth>({token: 'studio-token'}))
+      createStudioInstance()
+
+      expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.LOGGING_IN)
+      await settledOn('studio-token')
+      expect(getAuthState(instance).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_IN})
+      expect(getStudioTokenFromLocalStorage).not.toHaveBeenCalled()
+      expect(checkForCookieAuth).not.toHaveBeenCalled()
+    })
+
+    it('makes requests wait while the Studio renews the credential', async () => {
+      createStudioInstance()
+      await settledOn('studio-token')
+      const renewal = deferred()
+
+      credential$.next(renewal.promise)
+      const clientCredential = getClientAuthState(instance).getCurrent()
+      const resolved = vi.fn()
+      void clientCredential.then(resolved)
+      vi.useFakeTimers()
+      await vi.runAllTimersAsync()
+      vi.useRealTimers()
+
+      expect(resolved).not.toHaveBeenCalled()
+      expect(getTokenState(instance).getCurrent()).toBe('studio-token')
+
+      renewal.resolve({token: 'renewed-token'})
+
+      await expect(clientCredential).resolves.toEqual({token: 'renewed-token'})
+      await settledOn('renewed-token')
+    })
+
+    it('passes each Studio credential on to clients once, and nothing when it settles', async () => {
+      createStudioInstance()
+      await settledOn('studio-token')
+      const emissions: Promise<ClientAuth>[] = []
+      const subscription = getClientAuthState(instance).observable.subscribe((credential) =>
+        emissions.push(credential),
+      )
+      const renewal = deferred()
+
+      credential$.next(renewal.promise)
+      credential$.next(Promise.resolve({token: 'renewed-token'}))
+      await settledOn('renewed-token')
+      renewal.resolve({token: 'renewed-token'})
+
+      // The current credential, then one per Studio emission
+      expect(emissions).toHaveLength(3)
+      subscription.unsubscribe()
+    })
+
+    it('keeps the newer credential when an older pending one settles later', async () => {
+      createStudioInstance()
+      const stale = deferred()
+
+      credential$.next(stale.promise)
+      credential$.next(Promise.resolve({token: 'newer-token'}))
+      await settledOn('newer-token')
+      stale.resolve({token: 'stale-token'})
+
+      await expect(stale.promise).resolves.toEqual({token: 'stale-token'})
+      expect(getTokenState(instance).getCurrent()).toBe('newer-token')
+    })
+
+    it('keeps the current credential when the Studio promise rejects, so client streams go on', async () => {
+      createStudioInstance()
+      await settledOn('studio-token')
+      const failed = deferred()
+
+      credential$.next(failed.promise)
+      const clientCredential = getClientAuthState(instance).getCurrent()
+      failed.reject(new Error('renewal failed'))
+
+      await expect(clientCredential).resolves.toEqual({token: 'studio-token'})
+      expect(getTokenState(instance).getCurrent()).toBe('studio-token')
+    })
+
+    it('keeps the last credential when the Studio source fails', async () => {
+      createStudioInstance()
+      await settledOn('studio-token')
+
+      credential$.error(new Error('source failed'))
+
+      expect(getTokenState(instance).getCurrent()).toBe('studio-token')
+      await expect(getClientAuthState(instance).getCurrent()).resolves.toEqual({
+        token: 'studio-token',
+      })
+    })
+
+    it('signs out when the Studio credential settles on undefined', async () => {
+      createStudioInstance()
+      await settledOn('studio-token')
+
+      credential$.next(Promise.resolve(undefined))
+
+      await vi.waitFor(() =>
+        expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.LOGGED_OUT),
+      )
+    })
+
+    it('hands clients no credential once the Studio signs out, as without a token', async () => {
+      createStudioInstance()
+      await settledOn('studio-token')
+
+      credential$.next(Promise.resolve(undefined))
+
+      await vi.waitFor(() => expect(getClientAuthState(instance).getCurrent()).toBe(NO_CREDENTIAL))
+    })
+
+    it('fails, instead of logging in forever, when the first Studio credential rejects', async () => {
+      credential$ = new BehaviorSubject(Promise.reject<ClientAuth>(new Error('no credential')))
+      createStudioInstance()
+
+      await vi.waitFor(() =>
+        expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.ERROR),
+      )
+    })
+
+    it('fails, instead of logging in forever, when the Studio source fails before it settles', async () => {
+      const failing = {
+        subscribe: (observer: {next: (credential: Promise<ClientAuth>) => void}) => {
+          const subscriber = observer as {error?: (error: unknown) => void}
+          subscriber.error?.(new Error('source failed'))
+          return {unsubscribe: () => {}}
+        },
+      }
+      instance = createSanityInstance({
+        projectId: 'studio-project',
+        dataset: 'production',
+        studio: {auth: failing},
+      })
+      getAuthState(instance)
+
+      await vi.waitFor(() =>
+        expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.ERROR),
+      )
+    })
+
+    it('says to pass {token} when the Studio passes a token source as its auth source', async () => {
+      // A JavaScript caller can pass a token source where the auth source goes
+      const tokenSource: AuthSource = {
+        subscribe(observer) {
+          Reflect.apply(observer.next, observer, ['studio-token'])
+          return {unsubscribe() {}}
+        },
+      }
+      instance = createSanityInstance({
+        projectId: 'studio-project',
+        dataset: 'production',
+        studio: {auth: tokenSource},
+      })
+      getAuthState(instance)
+
+      await vi.waitFor(() =>
+        expect(getAuthState(instance).getCurrent()).toMatchObject({
+          type: AuthStateType.ERROR,
+          error: expect.objectContaining({message: expect.stringContaining('{token}')}),
+        }),
+      )
+    })
+
+    it('treats a credential without a token as cookie auth', async () => {
+      credential$ = new BehaviorSubject(Promise.resolve<ClientAuth>({withCredentials: true}))
+      createStudioInstance()
+
+      await vi.waitFor(() => expect(getAuthMethodState(instance).getCurrent()).toBe('cookie'))
+      expect(getAuthState(instance).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_IN})
+      await expect(getClientAuthState(instance).getCurrent()).resolves.toEqual({
+        withCredentials: true,
+      })
+    })
+
+    it('keeps the current user across a renewal', async () => {
+      const loadUser = captureUserLoader()
+      createStudioInstance()
+      await settledOn('studio-token')
+      loadUser({id: 'user-a'} as CurrentUser)
+
+      credential$.next(Promise.resolve({token: 'renewed-token'}))
+      await settledOn('renewed-token')
+
+      expect(getCurrentUserState(instance).getCurrent()).toEqual({id: 'user-a'})
+    })
+
+    it('hands clients nothing new when the Studio emits the same promise again', async () => {
+      const current = Promise.resolve<ClientAuth>({token: 'studio-token'})
+      credential$ = new BehaviorSubject(current)
+      createStudioInstance()
+      await settledOn('studio-token')
+      const emissions: Promise<ClientAuth>[] = []
+      const subscription = getClientAuthState(instance).observable.subscribe((credential) =>
+        emissions.push(credential),
+      )
+
+      credential$.next(current)
+      await current
+
+      expect(emissions).toHaveLength(1)
+      subscription.unsubscribe()
+    })
+
+    it('keeps the credential the Studio settled on when a renewal rejects after an error', async () => {
+      let fail!: () => void
+      vi.mocked(subscribeToStateAndFetchCurrentUser).mockImplementation(({state}) => {
+        fail = () =>
+          state.set('fetchCurrentUserFailed', {
+            authState: {type: AuthStateType.ERROR, error: new Error('users/me failed')},
+          })
+        return NEVER.subscribe()
+      })
+      createStudioInstance()
+      await settledOn('studio-token')
+      fail()
+      const failed = deferred()
+
+      credential$.next(failed.promise)
+      const clientCredential = getClientAuthState(instance).getCurrent()
+      failed.reject(new Error('renewal failed'))
+
+      await expect(clientCredential).resolves.toEqual({token: 'studio-token'})
+      expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.ERROR)
+    })
+
+    function failCurrentUserFetch() {
+      let fail!: () => void
+      vi.mocked(subscribeToStateAndFetchCurrentUser).mockImplementation(({state}) => {
+        fail = () =>
+          state.set('fetchCurrentUserFailed', {
+            authState: {type: AuthStateType.ERROR, error: new Error('users/me failed')},
+          })
+        return NEVER.subscribe()
+      })
+      return () => fail()
+    }
+
+    it('stays in the error state when the Studio settles on the same credential again', async () => {
+      const fail = failCurrentUserFetch()
+      createStudioInstance()
+      await settledOn('studio-token')
+      fail()
+
+      const again = Promise.resolve<ClientAuth>({token: 'studio-token'})
+      credential$.next(again)
+      await again
+
+      expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.ERROR)
+    })
+
+    it('logs in again when the Studio settles on a new credential after an error', async () => {
+      const fail = failCurrentUserFetch()
+      createStudioInstance()
+      await settledOn('studio-token')
+      fail()
+
+      credential$.next(Promise.resolve({token: 'renewed-token'}))
+
+      await settledOn('renewed-token')
+      expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.LOGGED_IN)
+    })
+
+    it('hands clients no credential when a renewal rejects after the Studio signed out', async () => {
+      createStudioInstance()
+      await settledOn('studio-token')
+      credential$.next(Promise.resolve(undefined))
+      await vi.waitFor(() => expect(getClientAuthState(instance).getCurrent()).toBe(NO_CREDENTIAL))
+      const failed = deferred()
+
+      credential$.next(failed.promise)
+      failed.reject(new Error('renewal failed'))
+
+      await vi.waitFor(() => expect(getClientAuthState(instance).getCurrent()).toBe(NO_CREDENTIAL))
+    })
+
+    it('logs in again when a valid credential follows a failed first one', async () => {
+      credential$ = new BehaviorSubject(Promise.reject<ClientAuth>(new Error('no credential')))
+      createStudioInstance()
+      await vi.waitFor(() =>
+        expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.ERROR),
+      )
+
+      credential$.next(Promise.resolve({token: 'studio-token'}))
+
+      await settledOn('studio-token')
+      expect(getAuthState(instance).getCurrent().type).toBe(AuthStateType.LOGGED_IN)
+    })
+
+    it('stops following the Studio source when the instance is disposed', async () => {
+      createStudioInstance()
+      await settledOn('studio-token')
+
+      instance.dispose()
+
+      expect(credential$.observed).toBe(false)
     })
   })
 

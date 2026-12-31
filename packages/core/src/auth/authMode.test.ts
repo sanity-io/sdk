@@ -3,7 +3,7 @@ import {describe, expect, it, onTestFinished, vi} from 'vitest'
 import {type SanityConfig} from '../config/sanityConfig'
 import {uninstallTestMessageBus} from '../dashboard/messageBus/__fixtures__/uninstallTestMessageBus'
 import {installMessageBus} from '../dashboard/messageBus/bus'
-import {isStudioConfig, resolveAuthMode} from './authMode'
+import {getStudioAuthSource, isStudioConfig, resolveAuthMode} from './authMode'
 
 describe('resolveAuthMode', () => {
   it('returns "studio" when studio config is provided', () => {
@@ -82,5 +82,30 @@ describe('isStudioConfig', () => {
 
   it('returns false for empty config', () => {
     expect(isStudioConfig({})).toBe(false)
+  })
+})
+
+describe('getStudioAuthSource', () => {
+  const source = {subscribe: () => ({unsubscribe() {}})}
+
+  it.each<{name: string; studio: SanityConfig['studio']; expected: unknown}>([
+    {name: 'no studio config', studio: undefined, expected: undefined},
+    {name: 'no auth', studio: {}, expected: undefined},
+    {name: 'an empty auth object', studio: {auth: {}}, expected: undefined},
+    {
+      name: 'a token source left undefined',
+      studio: {auth: {token: undefined}},
+      expected: undefined,
+    },
+    {name: 'an auth source', studio: {auth: source}, expected: {auth: source}},
+    {name: 'a token source', studio: {auth: {token: source}}, expected: {token: source}},
+  ])('finds $expected for $name', ({studio, expected}) => {
+    expect(getStudioAuthSource({studio})).toEqual(expected)
+  })
+
+  it('takes an auth source that also has a token as the auth source', () => {
+    const both = {...source, token: source}
+
+    expect(getStudioAuthSource({studio: {auth: both}})).toEqual({auth: both})
   })
 })

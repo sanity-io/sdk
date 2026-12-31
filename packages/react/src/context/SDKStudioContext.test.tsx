@@ -98,6 +98,25 @@ describe('SDKStudioContext', () => {
     })
   })
 
+  it("passes on only the Studio's credential when the workspace has one", () => {
+    const credential = {subscribe: vi.fn(() => ({unsubscribe: vi.fn()}))}
+    const workspace: StudioWorkspaceHandle = {
+      ...mockWorkspace,
+      auth: {...mockWorkspace.auth, credential},
+    }
+
+    render(
+      <SDKStudioContext.Provider value={workspace}>
+        <SanityApp fallback={<div>Loading</div>}>
+          <div>Child</div>
+        </SanityApp>
+      </SDKStudioContext.Provider>,
+    )
+
+    const receivedConfig = mockSDKProvider.mock.calls[0][0].config as SanityConfig
+    expect(receivedConfig.studio?.auth).toBe(credential)
+  })
+
   it('handles workspace without auth.token (older Studio)', () => {
     const olderWorkspace: StudioWorkspaceHandle = {
       projectId: 'older-studio',

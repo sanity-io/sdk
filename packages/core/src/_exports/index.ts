@@ -109,6 +109,7 @@ export {
   type LogNamespace,
 } from '../config/loggingConfig'
 export {
+  type AuthSource,
   type CanvasResource,
   type DatasetHandle,
   type DatasetResource,
@@ -125,6 +126,7 @@ export {
   type ReleasePerspective,
   type SanityConfig,
   type StudioConfig,
+  type StudioTokenAuth,
   type TokenSource,
 } from '../config/sanityConfig'
 export {getDashboardOrganizationId} from '../dashboard/messageBus/topicStore'

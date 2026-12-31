@@ -105,8 +105,9 @@ export function observeLiveEvents(
   {resource, onCorsError, onConnectionState, onRestart}: ObserveLiveEventsOptions,
 ): Observable<LiveEventMessage> {
   // Drafts need a token. Other clients are rebuilt when their token changes,
-  // but an OAuth app's client follows its token through `auth`, so reconnect it
-  // only when a token appears or disappears, not on every refresh.
+  // but a client in an OAuth app, or in a Studio that gives the SDK its
+  // credential, follows its token through `auth`, so reconnect it only when a
+  // token appears or disappears, not on every renewal.
   const hasToken$ = getTokenState(instance).observable.pipe(map(Boolean), distinctUntilChanged())
   const connection$ = getClientState(instance, {
     apiVersion: LIVE_EVENTS_API_VERSION,

@@ -58,16 +58,18 @@ const REDIRECT_URL = 'https://sanity.io/welcome'
 
 /**
  * Derive a SanityConfig from a Studio workspace handle.
- * Maps the workspace's projectId, dataset, and reactive auth token into
+ * Maps the workspace's projectId, dataset, and reactive credential into
  * the SDK's config shape.
  */
 function deriveConfigFromWorkspace(workspace: StudioWorkspaceHandle): SanityConfig {
+  const {token, credential} = workspace.auth
   return {
     projectId: workspace.projectId,
     dataset: workspace.dataset,
     studio: {
       authenticated: workspace.authenticated,
-      auth: workspace.auth.token ? {token: workspace.auth.token} : undefined,
+      // `credential` is what the Studio gives its own clients as `auth`. Older Studios only give a token.
+      auth: credential ?? (token ? {token} : undefined),
     },
   }
 }

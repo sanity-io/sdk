@@ -1,4 +1,4 @@
-import {type SanityConfig} from '../config/sanityConfig'
+import {type AuthSource, type SanityConfig, type TokenSource} from '../config/sanityConfig'
 import {isMessageBusEnvironment, isMessageBusHost} from '../dashboard/messageBus/environment'
 import {DEFAULT_BASE} from './authConstants'
 
@@ -46,6 +46,31 @@ export function resolveAuthMode(config: SanityConfig, locationHref: string): Aut
  */
 export function isStudioConfig(config: SanityConfig): boolean {
   return !!config.studio
+}
+
+/**
+ * The source a Studio gives the SDK its credential through: an
+ * {@link AuthSource}, or a token source from an older Studio.
+ *
+ * @internal
+ */
+export function getStudioAuthSource(
+  config: SanityConfig,
+): {auth: AuthSource} | {token: TokenSource} | undefined {
+  const auth = config.studio?.auth
+  if (!auth) return undefined
+  if ('subscribe' in auth) return {auth}
+  return auth.token ? {token: auth.token} : undefined
+}
+
+/**
+ * Returns `true` when a Studio gives the SDK its credential, so the SDK need
+ * not find one itself.
+ *
+ * @internal
+ */
+export function hasStudioAuthSource(config: SanityConfig): boolean {
+  return getStudioAuthSource(config) !== undefined
 }
 
 /**

@@ -13,7 +13,7 @@ import {createStateSourceAction} from '../store/createStateSourceAction'
 import {defineStore} from '../store/defineStore'
 import {getStagingApiHost} from '../utils/getStagingApiHost'
 import {getAuthLogger} from './authLogger'
-import {resolveAuthMode} from './authMode'
+import {hasStudioAuthSource, resolveAuthMode} from './authMode'
 import {AuthStateType} from './authStateType'
 import {type AuthStrategyOptions} from './authStrategy'
 import {getDashboardInitialState, initializeDashboardAuth} from './dashboardAuth'
@@ -124,6 +124,12 @@ export interface AuthStoreState {
    * sign-in can wait for them before leaving the page.
    */
   pendingRevoke?: Promise<void>
+  /**
+   * The latest credential the Studio emitted, as clients take it. Set only when
+   * the Studio gives its credential in the client's shape
+   * (`studio.auth`).
+   */
+  studioCredential?: Promise<ClientAuth>
 }
 
 // ---------------------------------------------------------------------------
@@ -178,7 +184,7 @@ export const authStore = defineStore<AuthStoreState>({
       projectId: instance.config.projectId,
       initialLocationHref,
       clientFactory,
-      tokenSource: instance.config.studio?.auth?.token,
+      hasStudioAuthSource: hasStudioAuthSource(instance.config),
     }
 
     let result
@@ -291,13 +297,19 @@ const selectToken = (s: AuthStoreState) =>
 
 // Keyed on primitives so a `currentUser` fetch, which replaces `authState`,
 // does not emit a new credential and make clients reconnect their streams.
+// A Studio credential is passed on as the Studio emitted it, so clients see a
+// renewal exactly when the Studio does. It wins even after the SDK's own
+// `logout`, which ends the session on the server: the Studio owns the
+// credential, so clients send what the Studio gives them until it signs out.
 const selectClientAuth = /*#__PURE__*/ createSelector(
   [
     selectToken,
     (s: AuthStoreState) => s.options.authMethod,
     (s: AuthStoreState) => s.pendingCredential,
+    (s: AuthStoreState) => s.studioCredential,
   ],
-  (token, authMethod, pending) => {
+  (token, authMethod, pending, studio) => {
+    if (studio) return studio
     const credential = toCredential(token, authMethod)
 
     return pending ?? (credential ? Promise.resolve(credential) : NO_CREDENTIAL)
@@ -306,9 +318,10 @@ const selectClientAuth = /*#__PURE__*/ createSelector(
 
 /**
  * A promise of the current credential, re-emitted when it changes or a
- * refresh starts. Clients in OAuth apps take it as their `auth` option, and
- * reads and writes retry when it changes. Without a token it is
- * {@link NO_CREDENTIAL}.
+ * refresh starts. Clients in OAuth apps, and in a Studio that passes an
+ * `AuthSource`, take it as their `auth` option, and reads and writes retry when
+ * it changes. Without a token
+ * it is {@link NO_CREDENTIAL}.
  *
  * @internal
  */

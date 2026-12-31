@@ -1,7 +1,6 @@
 import {type ClientConfig, type SanityClient} from '@sanity/client'
 
 import {type AuthConfig} from '../config/authConfig'
-import {type TokenSource} from '../config/sanityConfig'
 import {type AuthMethodOptions, type AuthState, type DashboardContext} from './authStore'
 import {type OAuthTokens} from './oauth/types'
 
@@ -33,9 +32,9 @@ export interface AuthStrategyOptions {
   initialLocationHref: string
   clientFactory: (config: ClientConfig) => SanityClient
   /**
-   * Reactive token source from a Studio workspace. When provided, the studio
-   * auth strategy subscribes to it for ongoing token sync instead of
-   * discovering tokens from localStorage or cookies.
+   * Whether a Studio workspace gives the SDK its credential (see
+   * `hasStudioAuthSource`). When it does, the studio auth strategy follows it
+   * instead of discovering tokens from localStorage or cookies.
    */
-  tokenSource?: TokenSource
+  hasStudioAuthSource?: boolean
 }
