@@ -70,7 +70,10 @@ describe('logout', () => {
     const logoutPromise = logout(instance)
     expect(authState.getCurrent()).toMatchObject({isDestroyingSession: true})
     await logoutPromise
-    expect(authState.getCurrent()).toMatchObject({isDestroyingSession: false})
+    expect(authState.getCurrent()).toMatchObject({
+      isDestroyingSession: false,
+      reason: 'user-signed-out',
+    })
 
     expect(clientFactory).toHaveBeenCalledWith({
       apiVersion: '2021-06-07',
@@ -82,6 +85,48 @@ describe('logout', () => {
     expect(mockRequest).toHaveBeenCalledWith({method: 'POST', url: '/auth/logout', tag: 'logout'})
     expect(removeItem).toHaveBeenCalledWith('__sanity_auth_token')
   })
+
+  it('keeps the reason the session ended when a legacy logout follows it', async () => {
+    const clientFactory = vi.fn().mockReturnValue({request: vi.fn().mockResolvedValue(undefined)})
+    vi.mocked(getTokenFromStorage).mockReturnValue('token')
+    instance = createSanityInstance({
+      projectId: 'p',
+      dataset: 'd',
+      auth: {clientFactory, storageArea: {removeItem: vi.fn() as Storage['removeItem']} as Storage},
+    })
+    await logout(instance, {reason: 'session-expired'})
+
+    await logout(instance)
+
+    expect(getAuthState(instance).getCurrent()).toMatchObject({reason: 'session-expired'})
+  })
+
+  it.each([
+    ['session-expired', 'session-expired'],
+    ['retry', undefined],
+  ] as const)(
+    'says why a legacy logout with reason %s ended the session',
+    async (logoutReason, expected) => {
+      const clientFactory = vi.fn().mockReturnValue({request: vi.fn().mockResolvedValue(undefined)})
+      vi.mocked(getTokenFromStorage).mockReturnValue('token')
+      instance = createSanityInstance({
+        projectId: 'p',
+        dataset: 'd',
+        auth: {
+          clientFactory,
+          storageArea: {removeItem: vi.fn() as Storage['removeItem']} as Storage,
+        },
+      })
+
+      await logout(instance, {reason: logoutReason})
+
+      expect(getAuthState(instance).getCurrent()).toEqual({
+        type: AuthStateType.LOGGED_OUT,
+        isDestroyingSession: false,
+        ...(expected && {reason: expected}),
+      })
+    },
+  )
 
   it('appends configured requestTagPrefix before auth on logout requests', async () => {
     vi.mocked(getTokenFromStorage).mockReturnValue('token')
@@ -259,6 +304,7 @@ describe('logout', () => {
     expect(getAuthState(instance!).getCurrent()).toEqual({
       type: AuthStateType.LOGGED_OUT,
       isDestroyingSession: false,
+      reason: 'user-signed-out',
     })
     expect(getOAuthTokensState(instance!).getCurrent()).toBeNull()
     expect(map.get(OAUTH_TOKENS_KEY)).toBeUndefined()

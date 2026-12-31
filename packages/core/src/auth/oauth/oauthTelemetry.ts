@@ -6,6 +6,8 @@ import {Subject} from 'rxjs'
 
 import {isNetworkFailure} from '../../errorReporting/isNetworkFailure'
 import {getTelemetryEnvironment} from '../../telemetry/environment'
+import {AuthStateType} from '../authStateType'
+import {type AuthSessionEndReason, type AuthState} from '../authStore'
 import {getClientErrorApiBody} from '../utils'
 import {type OAuthTokens} from './types'
 
@@ -43,15 +45,7 @@ export type OAuthFailure =
  * - `session-expired` / `session-not-found`: the API rejected the session as expired or unknown,
  *   and a renewal didn't help or wasn't tried.
  */
-export type OAuthSessionEndReason =
-  | 'user-signed-out'
-  | 'refresh-refused'
-  | 'refresh-expired'
-  | 'client-invalid'
-  | 'client-unauthorized'
-  | 'refresh-failed-after-expiry'
-  | 'session-expired'
-  | 'session-not-found'
+export type OAuthSessionEndReason = AuthSessionEndReason
 
 export type OAuthTokenLifetime = '<5m' | '5-30m' | '30m-2h' | '>2h'
 export type OAuthSessionAge = '<1h' | '1-24h' | '1-7d' | '>7d'
@@ -278,4 +272,19 @@ export function exchangeFailureReason(error: unknown): string {
   const failure = failureOf(error)
   if (failure.failureKind !== 'http') return failure.failureKind
   return failure.error ?? `http-${failure.httpStatus}`
+}
+
+/**
+ * Why a session ended after a `logout`. Only a `logout` while signed in ends a session: the
+ * user's choice without a reason, an expired session, or nothing for a retried sign-in. A
+ * `logout` after the session ended keeps why it ended, and one after an error says nothing.
+ */
+export function sessionEndReasonOfLogout(
+  before: AuthState,
+  // `LogoutOptions['reason']`, written out: importing `logout` here would be circular
+  reason: 'session-expired' | 'retry' | undefined,
+): AuthSessionEndReason | undefined {
+  if (before.type === AuthStateType.LOGGED_OUT) return before.reason
+  if (before.type !== AuthStateType.LOGGED_IN || reason === 'retry') return undefined
+  return reason ?? 'user-signed-out'
 }

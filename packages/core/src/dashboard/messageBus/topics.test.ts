@@ -42,6 +42,17 @@ describe('dashboard topic types', () => {
   it('distinguishes state and event topics', () => {
     expectTypeOf<IsStateTopic<'applications.foreground'>>().toEqualTypeOf<true>()
     expectTypeOf<IsStateTopic<'auth.token.refresh'>>().toEqualTypeOf<false>()
+    expectTypeOf<IsStateTopic<'auth.session'>>().toEqualTypeOf<true>()
+  })
+
+  it('tells sign-ins apart in the session, with the user when the host knows it', () => {
+    expectTypeOf<Extract<ValueOf<'auth.session'>, {status: 'signed-in'}>>().toEqualTypeOf<{
+      readonly status: 'signed-in'
+      readonly token: string
+      readonly signInId: string
+      readonly userId?: string
+      readonly refreshing: boolean
+    }>()
     expectTypeOf<Parameters<MessageBus['query']>[0]>().toEqualTypeOf<StateTopic>()
   })
 

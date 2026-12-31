@@ -5,7 +5,7 @@ import {getAuthLogger} from './authLogger'
 import {AuthStateType} from './authStateType'
 import {authStore} from './authStore'
 import {revokeOAuthTokens} from './oauth/oauthActions'
-import {keepOAuthEvent, sessionAgeOf} from './oauth/oauthTelemetry'
+import {keepOAuthEvent, sessionAgeOf, sessionEndReasonOfLogout} from './oauth/oauthTelemetry'
 
 /**
  * Options for {@link logout}.
@@ -97,7 +97,11 @@ export const logout = bindActionGlobally(
     } finally {
       logger.info('User logged out, clearing stored tokens')
       state.set('logoutSuccess', {
-        authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+        authState: {
+          type: AuthStateType.LOGGED_OUT,
+          isDestroyingSession: false,
+          reason: sessionEndReasonOfLogout(authState, options?.reason),
+        },
         oauthTokens: undefined,
       })
       storageArea?.removeItem(storageKey)

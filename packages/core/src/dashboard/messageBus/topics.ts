@@ -7,6 +7,7 @@ import {
   type ApplicationInclude,
   type ApplicationsResponse,
 } from '../../applications/applications'
+import {type AuthSessionEndReason} from '../../auth/authStore'
 import {type Installation, type InstallationInclude} from '../../installations/installations'
 import {type OrganizationBase} from '../../organization/organization'
 
@@ -227,6 +228,29 @@ export type NavigationLocation = NavigationTarget & {
 }
 
 /**
+ * The dashboard session as an application sees it. While the dashboard refreshes the token,
+ * `refreshing` is `true` and `token` is still the current one. The refresh ends with the new
+ * token (or the old one, when a transient failure kept the session) and `refreshing: false`,
+ * or with `signed-out` when the session ended.
+ *
+ * `signInId` is the same for every token of one sign-in and changes when the user signs in
+ * again, so an application can tell a new sign-in from a refresh, even for the same user.
+ * `userId` is there once the host knows who signed in. The host publishes nothing while it is
+ * still signing in, and `signed-out` when its sign-in failed.
+ * @beta
+ * @category Message Bus
+ */
+export type AuthSession =
+  | {
+      readonly status: 'signed-in'
+      readonly token: string
+      readonly signInId: string
+      readonly userId?: string
+      readonly refreshing: boolean
+    }
+  | {readonly status: 'signed-out'; readonly reason?: AuthSessionEndReason}
+
+/**
  * Declares the topics provided by the dashboard.
  * @beta
  * @category Message Bus
@@ -290,11 +314,23 @@ export interface DashboardTopics {
   'applications.reload': EventTopicDef<void, {ok: true} | {ok: false; reason: 'unsupported'}>
   'applications.status.update': EventTopicDef<ApplicationStatusUpdate>
   /**
+   * The session for the reading connection: its token, who is signed in, whether a refresh is
+   * in flight, and why it ended. Like `auth.token`, the host writes it to each connection
+   * separately, and always before `auth.token`. A host publishes it when it signs in with
+   * OAuth. One that signs in another way publishes only `auth.token`, and an application that
+   * sees `auth.token` without `auth.session` uses that token alone.
+   */
+  'auth.session': StateTopicDef<AuthSession>
+  /**
    * The session token for the reading connection, or `null` while signed out. The host
    * writes it to each connection separately, so one application never sees another's token.
    */
   'auth.token': StateTopicDef<string | null>
-  /** Requests a dashboard session token. */
+  /**
+   * Asks the dashboard for a session token, after the API rejected the current one. A dashboard
+   * that renews its tokens renews one that has expired before it replies. It doesn't renew one
+   * that hasn't, since a new token wouldn't fix a rejection for another reason.
+   */
   'auth.token.refresh': EventTopicDef<void, string>
   /** The signed-in user's favorited documents, published while the host provides `favorites`. */
   'favorites.documents': StateTopicDef<FavoriteDocument[]>
@@ -420,6 +456,7 @@ export const DASHBOARD_TOPIC_MANIFEST: DashboardTopicManifest = {
   'applications.list': stateTopic(undefined),
   'applications.reload': dashboardEvent,
   'applications.status.update': dashboardEvent,
+  'auth.session': stateTopic(undefined),
   'auth.token': stateTopic(undefined),
   'auth.token.refresh': dashboardEvent,
   'favorites.documents': stateTopic(undefined),

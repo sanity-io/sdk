@@ -13,6 +13,9 @@ import {
   getClientAuthState,
   getCurrentUserState,
   getOAuthRequestHandler,
+  getRefreshInFlightState,
+  getSignInIdState,
+  getTokenState,
 } from '../authStore'
 import {logout} from '../logout'
 import {subscribeToStateAndFetchCurrentUser} from '../subscribeToStateAndFetchCurrentUser'
@@ -1008,6 +1011,34 @@ describe('refreshOAuthTokens', () => {
     })
   })
 
+  it('keeps the reason a session ended when a refresh comes after it', async () => {
+    setup({storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)}})
+    await logout(instance!)
+
+    await refreshOAuthTokens(instance!)
+
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({
+      type: AuthStateType.LOGGED_OUT,
+      reason: 'user-signed-out',
+    })
+  })
+
+  it('keeps the reason a refresh ended the session when the user signs out after it', async () => {
+    setup({
+      storageSeed: {
+        [OAUTH_TOKENS_KEY]: serializeTokens({...seededTokens, refreshToken: undefined}),
+      },
+    })
+    await refreshOAuthTokens(instance!)
+
+    await logout(instance!)
+
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({
+      type: AuthStateType.LOGGED_OUT,
+      reason: 'refresh-refused',
+    })
+  })
+
   it('logs out when there is no refresh token', async () => {
     const noRefresh = {...seededTokens, refreshToken: undefined}
     const {request, storageArea} = setup({
@@ -1019,25 +1050,40 @@ describe('refreshOAuthTokens', () => {
     expect(result).toBeNull()
     expect(request).not.toHaveBeenCalled()
     expect(readStored(storageArea)).toBeNull()
-    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({
+      type: AuthStateType.LOGGED_OUT,
+      reason: 'refresh-refused',
+    })
   })
 
   // Today the token endpoint sends its generic error shape, with the code only at the start of `message`
   it.each([
-    ['a refused refresh token in the RFC 6749 body', 400, {error: 'invalid_grant'}],
+    [
+      'a refused refresh token in the RFC 6749 body',
+      400,
+      {error: 'invalid_grant'},
+      'refresh-refused',
+    ],
     // RFC 6749 lets a token endpoint answer invalid_client with a 401
-    ['a deleted client in the RFC 6749 body', 401, {error: 'invalid_client'}],
-    ['a client that may no longer renew in the RFC 6749 body', 400, {error: 'unauthorized_client'}],
+    ['a deleted client in the RFC 6749 body', 401, {error: 'invalid_client'}, 'client-invalid'],
+    [
+      'a client that may no longer renew in the RFC 6749 body',
+      400,
+      {error: 'unauthorized_client'},
+      'client-unauthorized',
+    ],
     [
       'a refused refresh token (invalid_grant)',
       400,
       {statusCode: 400, error: 'Bad Request', message: 'Invalid grant: refresh token is invalid'},
+      'refresh-refused',
     ],
     [
       // deleting a client destroys its sessions and refresh tokens
       'a deleted client (invalid_client)',
       400,
       {statusCode: 400, error: 'Bad Request', message: 'Invalid client: client is invalid'},
+      'client-invalid',
     ],
     [
       // an admin removed the refresh_token grant to stop renewals
@@ -1048,10 +1094,11 @@ describe('refreshOAuthTokens', () => {
         error: 'Bad Request',
         message: 'Unauthorized client: `grant_type` is invalid',
       },
+      'client-unauthorized',
     ],
   ])(
     'clears tokens and logs out when the token endpoint answers with %s',
-    async (_, statusCode, body) => {
+    async (_, statusCode, body, reason) => {
       const refused = new ClientError({statusCode, headers: {}, body})
       const request = vi.fn().mockRejectedValue(refused)
       const {storageArea} = setup({
@@ -1061,7 +1108,10 @@ describe('refreshOAuthTokens', () => {
 
       await expect(refreshOAuthTokens(instance!)).rejects.toBe(refused)
       expect(readStored(storageArea)).toBeNull()
-      expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({
+        type: AuthStateType.LOGGED_OUT,
+        reason,
+      })
     },
   )
 
@@ -1112,6 +1162,30 @@ describe('refreshOAuthTokens', () => {
 
     expect(getAuthState(instance!).getCurrent()).toMatchObject({token: 'new-access'})
     expect(users).not.toContain(null)
+  })
+
+  it('reports a refresh in flight until the new token has landed', async () => {
+    const pending = deferred<typeof tokenResponse>()
+    onTestFinished(() => pending.resolve(tokenResponse))
+    setup({
+      request: vi.fn().mockReturnValue(pending.promise),
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+    })
+    const seen: [boolean, string | null][] = []
+    const subscription = getRefreshInFlightState(instance!).observable.subscribe((inFlight) =>
+      seen.push([inFlight, getTokenState(instance!).getCurrent()]),
+    )
+    onTestFinished(() => subscription.unsubscribe())
+
+    const refresh = refreshOAuthTokens(instance!)
+    pending.resolve(tokenResponse)
+    await refresh
+
+    expect(seen).toEqual([
+      [false, 'stored-access'],
+      [true, 'stored-access'],
+      [false, 'new-access'],
+    ])
   })
 
   it('keeps the session on a transient refresh failure', async () => {
@@ -1165,6 +1239,55 @@ describe('refreshOAuthTokens', () => {
     }
     return {respond, request, storageArea}
   }
+
+  describe('when the token endpoint refuses a refresh after the session ended', () => {
+    async function startRefusedRefresh() {
+      const pending = deferred<typeof tokenResponse>()
+      onTestFinished(() => pending.resolve(tokenResponse))
+      const request = vi.fn((req: {url: string; body: unknown}) =>
+        req.url === '/auth/oauth/token' ? pending.promise : Promise.resolve(),
+      )
+      const {storageArea} = setup({
+        request,
+        storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)},
+      })
+      const refresh = refreshOAuthTokens(instance!)
+      await vi.waitFor(() => expect(request).toHaveBeenCalled())
+      const refuse = async () => {
+        pending.reject(
+          new ClientError({statusCode: 400, headers: {}, body: {error: 'invalid_grant'}}),
+        )
+        await refresh.catch(() => {})
+      }
+      return {refuse, storageArea}
+    }
+
+    it('keeps the reason of a sign-out that revoked the refresh token first', async () => {
+      const {refuse} = await startRefusedRefresh()
+
+      await logout(instance!)
+      await refuse()
+
+      expect(getAuthState(instance!).getCurrent()).toMatchObject({
+        type: AuthStateType.LOGGED_OUT,
+        reason: 'user-signed-out',
+      })
+    })
+
+    it('keeps the tokens of a sign-in another tab stored meanwhile', async () => {
+      const {refuse, storageArea} = await startRefusedRefresh()
+      const signedInElsewhere = {
+        ...seededTokens,
+        refreshToken: 'other-tab-refresh',
+        signInId: 'other',
+      }
+
+      storageArea.setItem(OAUTH_TOKENS_KEY, serializeTokens(signedInElsewhere))
+      await refuse()
+
+      expect(readStored(storageArea)).toMatchObject({refreshToken: 'other-tab-refresh'})
+    })
+  })
 
   describe('when this tab clears the stored tokens, which fires no storage event', () => {
     it('logs them out once the response arrives', async () => {
@@ -1647,7 +1770,10 @@ describe('revokeOAuthTokens', () => {
     }
 
     expect(readStored(storageArea)).toBeNull()
-    expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+    expect(getAuthState(instance!).getCurrent()).toMatchObject({
+      type: AuthStateType.LOGGED_OUT,
+      reason: 'user-signed-out',
+    })
   })
 
   it('revokes the access token when there is no refresh token', async () => {
@@ -1672,6 +1798,7 @@ describe('revokeOAuthTokens', () => {
     expect(getAuthState(instance!).getCurrent()).toEqual({
       type: AuthStateType.LOGGED_OUT,
       isDestroyingSession: false,
+      reason: 'user-signed-out',
     })
     expect(getOAuthTokensState(instance!).getCurrent()).toBeNull()
   })
@@ -1709,6 +1836,49 @@ describe('revokeOAuthTokens', () => {
     expect(request).not.toHaveBeenCalled()
     expect(readStored(storageArea)).toBeNull()
     expect(getAuthState(instance!).getCurrent()).toMatchObject({type: AuthStateType.LOGGED_OUT})
+  })
+})
+
+describe('getSignInIdState', () => {
+  const callbackHref = 'https://app.example.com/callback?code=auth-code&state=state-xyz'
+
+  it('stores an id for each sign-in with its tokens, so other tabs and reloads see it', async () => {
+    const {storageArea} = setup({
+      sessionSeed: {[OAUTH_STATE_KEY]: 'state-xyz', [OAUTH_VERIFIER_KEY]: 'verifier-1'},
+    })
+
+    await handleOAuthCallback(instance!, callbackHref)
+
+    const stored = readStored(storageArea)
+    expect(stored).toMatchObject({signInId: expect.any(String)})
+    expect(getSignInIdState(instance!).getCurrent()).toBe(stored?.signInId)
+  })
+
+  it('keeps the stored id across a refresh, and is unset once signed out', async () => {
+    const {storageArea} = setup({
+      storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens({...seededTokens, signInId: 'sign-in'})},
+    })
+    const signInId = getSignInIdState(instance!)
+
+    expect(signInId.getCurrent()).toBe('sign-in')
+    await refreshOAuthTokens(instance!)
+    expect(signInId.getCurrent()).toBe('sign-in')
+    expect(readStored(storageArea)).toMatchObject({signInId: 'sign-in'})
+
+    await logout(instance!)
+    expect(signInId.getCurrent()).toBeUndefined()
+  })
+
+  it('stores an id for tokens stored without one at their first refresh, and keeps it', async () => {
+    const {storageArea} = setup({storageSeed: {[OAUTH_TOKENS_KEY]: serializeTokens(seededTokens)}})
+    const signInId = getSignInIdState(instance!)
+    const before = signInId.getCurrent()
+
+    await refreshOAuthTokens(instance!)
+
+    expect(before).toEqual(expect.any(String))
+    expect(signInId.getCurrent()).toBe(before)
+    expect(readStored(storageArea)).toMatchObject({signInId: before})
   })
 })
 

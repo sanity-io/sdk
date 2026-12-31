@@ -29,10 +29,12 @@ import {
   type KeptOAuthEvent,
   readKeptOAuthEvents,
   removeSentOAuthEvents,
+  sessionEndReasonOfLogout,
   setOAuthTelemetryConsent,
   toOAuthErrorCode,
 } from './oauthTelemetry'
 import {generateCodeChallenge, generateCodeVerifier, generateState} from './pkce'
+import {newSignInId} from './signInId'
 import {type OAuthTokens} from './types'
 
 /** sessionStorage key for the PKCE `code_verifier`. */
@@ -266,7 +268,11 @@ export const handleOAuthCallback = bindActionGlobally(
       appendResourceIndicator(params, options.oauth)
       const response = await postTokenRequest(client, params, 'oauth.token')
 
-      const tokens = {...toOAuthTokens(response), signedInAt: Date.now()}
+      const tokens = {
+        ...toOAuthTokens(response),
+        signedInAt: Date.now(),
+        signInId: newSignInId(),
+      }
       options.storageArea?.setItem(options.storageKey, serializeTokens(tokens))
       options.storageArea?.removeItem(OAUTH_LOGIN_PROMPT_KEY)
       const returnTo = getSameOriginReturnTo(session, options.oauth.redirectUri)
@@ -330,13 +336,17 @@ export const revokeOAuthTokens = bindActionGlobally(
     // Written before the tokens are removed, so a tab that sees them go also sees the flag
     if (!reason) askForLoginFormOnNextSignIn(options.storageArea, logger)
 
-    const current = state.get().oauthTokens
+    const {oauthTokens: current, authState: before} = state.get()
 
     // Cleared before revoking, so other tabs sign out at once and a tab closed while the revoke
     // is out leaves no tokens behind for the next person using the browser.
     options.storageArea?.removeItem(options.storageKey)
     state.set('oauthRevoked', {
-      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+      authState: {
+        type: AuthStateType.LOGGED_OUT,
+        isDestroyingSession: false,
+        reason: sessionEndReasonOfLogout(before, reason),
+      },
       oauthTokens: undefined,
     })
     if (!current) return
