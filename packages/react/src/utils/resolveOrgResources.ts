@@ -1,3 +1,4 @@
+import {type SanityClient} from '@sanity/client'
 import {
   type CanvasResource,
   getClientState,
@@ -26,14 +27,32 @@ interface OrgResources {
  * is already scoped to a single organization, so the first item is the one we want.
  */
 function getFirstResourceId(
-  result: PromiseSettledResult<OrgResourcesApiResponse>,
+  result: PromiseSettledResult<OrgResourcesApiResponse | undefined>,
 ): string | undefined {
   if (result.status !== 'fulfilled') return undefined
-  return result.value.data?.[0]?.id
+  return result.value?.data?.[0]?.id
 }
 
 /**
- * Fetches the media library and canvas resources for the given organization.
+ * Fetches the organization's resources from the selected endpoint.
+ * Returns `undefined` without sending a request when discovery is disabled for that endpoint.
+ */
+function requestOrgResource(
+  client: SanityClient,
+  organizationId: string,
+  endpoint: 'media-libraries' | 'canvases',
+  enabled: boolean,
+) {
+  if (!enabled) return undefined
+  return client.request<OrgResourcesApiResponse>({
+    url: `/${endpoint}`,
+    query: {organizationId},
+    tag: `org-resources.${endpoint}`,
+  })
+}
+
+/**
+ * Fetches the requested resources for the given organization.
  * Both requests are scoped to `organizationId` so each response contains only
  * that org's resources. Each resource is fetched independently — a failure for
  * one does not prevent the other from resolving.
@@ -41,22 +60,15 @@ function getFirstResourceId(
 export async function resolveOrgResources(
   instance: SanityInstance,
   organizationId: string,
+  requested = {mediaLibrary: true, canvas: true},
 ): Promise<OrgResources> {
   const client = await firstValueFrom(
     getClientState(instance, {apiVersion: API_VERSION, scope: 'global'}).observable,
   )
 
   const [mediaLibrariesResult, canvasesResult] = await Promise.allSettled([
-    client.request<OrgResourcesApiResponse>({
-      url: `/media-libraries`,
-      query: {organizationId},
-      tag: 'org-resources.media-libraries',
-    }),
-    client.request<OrgResourcesApiResponse>({
-      url: `/canvases`,
-      query: {organizationId},
-      tag: 'org-resources.canvases',
-    }),
+    requestOrgResource(client, organizationId, 'media-libraries', requested.mediaLibrary),
+    requestOrgResource(client, organizationId, 'canvases', requested.canvas),
   ])
 
   const mediaLibraryId = getFirstResourceId(mediaLibrariesResult)

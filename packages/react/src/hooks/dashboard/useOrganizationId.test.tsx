@@ -7,7 +7,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {act} from '../../../test/test-utils'
 import {ResourceProvider} from '../../context/ResourceProvider'
-import {useOrganizationId} from './useOrganizationId'
+import {useOptionalOrganizationId, useOrganizationId} from './useOrganizationId'
 
 vi.mock('@sanity/sdk', async (importOriginal) => {
   const actual = await importOriginal()
@@ -74,6 +74,11 @@ describe('useOrganizationId (message bus)', () => {
       {children}
     </ResourceProvider>
   )
+
+  it('does not suspend for the unpublished organization when disabled', () => {
+    const {result} = renderHook(() => useOptionalOrganizationId(undefined), {wrapper})
+    expect(result.current).toBeUndefined()
+  })
 
   it('suspends until the host publishes the current organization, then returns its id', async () => {
     const {result} = renderHook(() => useOrganizationId(), {wrapper})
