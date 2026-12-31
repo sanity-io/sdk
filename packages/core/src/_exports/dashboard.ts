@@ -23,6 +23,7 @@ export type {
   ApplicationConfig,
   ApplicationConfigAppType,
   ApplicationContext,
+  AuthSession,
   Capability,
   CapabilityRecord,
   DashboardTopics,

@@ -373,6 +373,30 @@ describe('initializeOauthAuth', () => {
     )
     expect(set.mock.lastCall?.[1].authState.error.cause).toBe(error)
   })
+
+  it('leaves a sign-in from another tab alone when the startup refresh then fails', async () => {
+    const {context, set} = makeContext(createMemoryStorage(), {
+      authState: {type: AuthStateType.LOGGING_IN, isExchangingToken: true},
+      oauthTokens: expiredTokens,
+    })
+    const state$ = context.state.observable as BehaviorSubject<Partial<AuthStoreState>>
+    let refuse!: (error: Error) => void
+    vi.mocked(runOAuthTokenRefresh).mockReturnValueOnce(
+      new Promise<never>((_, reject) => (refuse = reject)),
+    )
+
+    initializeOauthAuth(context).dispose()
+    // Another tab signs out, which revokes the refresh token, and signs in again
+    state$.next({
+      ...state$.value,
+      authState: {type: AuthStateType.LOGGED_IN, token: 'other-access', currentUser: null},
+      oauthTokens: {...tokens, accessToken: 'other-access', refreshToken: 'other-refresh'},
+    })
+    refuse(new Error('invalid_grant'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(set).not.toHaveBeenCalledWith('oauthStartupRefreshError', expect.anything())
+  })
 })
 
 describe('scheduleOAuthTokenRefresh', () => {

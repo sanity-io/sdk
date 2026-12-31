@@ -1,7 +1,7 @@
 export {getApplicationOrigin} from '../applications/applicationOrigin'
 export {toAuthError} from '../auth/authError'
 export {isStudioConfig} from '../auth/authMode'
-export {getClientAuthState} from '../auth/authStore'
+export {getClientAuthState, getRefreshInFlightState, getSignInIdState} from '../auth/authStore'
 export {
   getProjectAccessErrorDetails,
   getSignInMethodLabel,

@@ -19,6 +19,7 @@ import {type AuthStrategyOptions} from './authStrategy'
 import {getDashboardInitialState, initializeDashboardAuth} from './dashboardAuth'
 import {getOauthInitialState, initializeOauthAuth} from './oauth/oauthAuth'
 import {createOAuthRequestHandler} from './oauth/oauthRefresh'
+import {signInIdOf} from './oauth/signInId'
 import {type OAuthTokens} from './oauth/types'
 import {getStandaloneInitialState, initializeStandaloneAuth} from './standaloneAuth'
 import {getStudioInitialState, initializeStudioAuth} from './studioAuth'
@@ -53,10 +54,42 @@ export type LoggedInAuthState = {
 }
 
 /**
+ * Why a session ended.
+ *
+ * - `user-signed-out`: the user signed out.
+ * - `refresh-refused`: the server refused the refresh token, or there was none to refresh with.
+ * - `refresh-expired`: the refresh token expired before it was used.
+ * - `client-invalid` / `client-unauthorized`: the OAuth client was deleted, or lost its
+ *   `refresh_token` grant.
+ * - `refresh-failed-after-expiry`: renewals kept failing once the access token expired.
+ * - `session-expired` / `session-not-found`: the API rejected the session as expired or unknown,
+ *   and a renewal didn't help or wasn't tried.
+ * @public
+ */
+export type AuthSessionEndReason =
+  | 'user-signed-out'
+  | 'refresh-refused'
+  | 'refresh-expired'
+  | 'client-invalid'
+  | 'client-unauthorized'
+  | 'refresh-failed-after-expiry'
+  | 'session-expired'
+  | 'session-not-found'
+
+/**
  * Logged-out state from the auth state.
  * @public
  */
-export type LoggedOutAuthState = {type: AuthStateType.LOGGED_OUT; isDestroyingSession: boolean}
+export type LoggedOutAuthState = {
+  type: AuthStateType.LOGGED_OUT
+  isDestroyingSession: boolean
+  /**
+   * Why the session ended. Set when the user signed out and when a token refresh ended the
+   * session. Unset in other cases, such as a sign-out in another tab or stored tokens that
+   * can no longer be refreshed when the app starts.
+   */
+  reason?: AuthSessionEndReason
+}
 
 /**
  * Logging-in state from the auth state.
@@ -323,6 +356,31 @@ export const getClientAuthState = bindActionGlobally(
  * @internal
  */
 export const getOAuthRequestHandler = bindActionGlobally(authStore, createOAuthRequestHandler)
+
+/**
+ * Whether an OAuth token refresh is in flight. The new token, or the logged-out state when the
+ * refresh ends the session, lands in the auth state before this turns `false` again; a refresh
+ * that fails for a transient reason leaves the token as it was.
+ *
+ * @internal
+ */
+export const getRefreshInFlightState = bindActionGlobally(
+  authStore,
+  createStateSourceAction(({state}) => state.pendingCredential !== undefined),
+)
+
+/**
+ * An id for the current OAuth sign-in: the same for every token it refreshes to, in every tab,
+ * and new for the next sign-in.
+ *
+ * @internal
+ */
+export const getSignInIdState = bindActionGlobally(
+  authStore,
+  createStateSourceAction(({state}) =>
+    state.oauthTokens ? signInIdOf(state.oauthTokens) : undefined,
+  ),
+)
 
 /**
  * @internal

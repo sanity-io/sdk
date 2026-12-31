@@ -136,6 +136,23 @@ describe('dashboard connection', () => {
     expect(application.subscribe('auth.token').getCurrent()).toBe('token')
   })
 
+  it('carries the session the host writes to an application', () => {
+    const dashboard = installMessageBus({appId: 'dashboard'})
+    const application = connectMessageBus({appId: 'favorites'})
+    if (!application) throw new Error('Expected a dashboard message bus')
+    const session = {
+      status: 'signed-in',
+      token: 'token',
+      signInId: 'sign-in',
+      userId: 'user',
+      refreshing: true,
+    } as const
+
+    dashboard.connections.subscribe((client) => client.emit('auth.session', session))
+
+    expect(application.subscribe('auth.session').getCurrent()).toEqual(session)
+  })
+
   it('is the host only in the application that installed the bus', () => {
     onTestFinished(() => {
       vi.unstubAllGlobals()

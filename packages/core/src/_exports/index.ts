@@ -34,6 +34,7 @@ export {
 export {AuthError} from '../auth/authError'
 export {AuthStateType} from '../auth/authStateType'
 export {
+  type AuthSessionEndReason,
   type AuthState,
   type AuthStoreState,
   type ErrorAuthState,

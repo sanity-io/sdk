@@ -31,6 +31,7 @@ import {
   tokenLifetimeBucket,
   unusableRefreshTokenReason,
 } from './oauthTelemetry'
+import {signInIdOf} from './signInId'
 import {type OAuthTokens} from './types'
 
 /**
@@ -266,6 +267,35 @@ interface RenewalReport {
   failure?: OAuthFailure
 }
 
+/**
+ * Whether a logout, or a sign-in in another tab, ended the session while a refresh of `current`
+ * was out. What ended it, a sign-out or a new sign-in, reports itself.
+ */
+function endedDuringRefresh(
+  state: StoreContext<AuthStoreState>['state'],
+  options: ConfiguredOAuthOptions,
+  current: OAuthTokens,
+  report: RenewalReport,
+): boolean {
+  const latest = state.get()
+  const stored = deserializeTokens(options.storageArea?.getItem(options.storageKey) ?? null)
+  if (
+    latest.oauthTokens?.refreshToken === current.refreshToken &&
+    (!options.storageArea || stored?.refreshToken === current.refreshToken)
+  ) {
+    return false
+  }
+  report.outcome = 'session-ended'
+  // Clearing storage in this tab fires no storage event, so nothing else logs this tab out
+  if (options.storageArea && !stored && latest.oauthTokens?.refreshToken === current.refreshToken) {
+    state.set('oauthRefreshStorageCleared', {
+      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+      oauthTokens: undefined,
+    })
+  }
+  return true
+}
+
 async function doRefreshOAuthTokens(
   {state, instance}: StoreContext<AuthStoreState>,
   startedWith: string | undefined,
@@ -299,11 +329,21 @@ async function doRefreshOAuthTokens(
       refreshExpiresAt: current?.refreshTokenExpiresAt,
     })
     options.storageArea?.removeItem(options.storageKey)
+    if (!current) {
+      // No session to end: a state that is already signed out keeps why the last one ended
+      state.set('oauthRefreshWithoutSession', (prev) =>
+        prev.authState.type === AuthStateType.LOGGED_OUT
+          ? prev
+          : {authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false}},
+      )
+      return null
+    }
+    const reason = unusableRefreshTokenReason(current)
     state.set('oauthRefreshUnavailable', {
-      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false, reason},
       oauthTokens: undefined,
     })
-    reportSessionEnded(unusableRefreshTokenReason(current), current)
+    reportSessionEnded(reason, current)
     return null
   }
 
@@ -320,34 +360,20 @@ async function doRefreshOAuthTokens(
     appendResourceIndicator(params, options.oauth)
     const response = await postTokenRequest(client, params, 'oauth.refresh')
 
-    const tokens = {...toOAuthTokens(response, current), signedInAt: current.signedInAt}
+    const tokens = {
+      ...toOAuthTokens(response, current),
+      signedInAt: current.signedInAt,
+      // Stored with the new tokens, so the id stays the same across tabs and reloads
+      signInId: signInIdOf(current),
+    }
     if (!tokens.refreshToken) tokens.refreshToken = current.refreshToken
 
-    // A logout, or a sign-in in another tab, ended the session while the request was out.
-    const latest = state.get()
-    const stored = deserializeTokens(options.storageArea?.getItem(options.storageKey) ?? null)
-    if (
-      latest.oauthTokens?.refreshToken !== current.refreshToken ||
-      (options.storageArea && stored?.refreshToken !== current.refreshToken)
-    ) {
+    if (endedDuringRefresh(state, options, current, report)) {
       logger.info('Session ended during the OAuth token refresh — discarding the new tokens')
-      // What ended it, a sign-out or a new sign-in, reports itself
-      report.outcome = 'session-ended'
       // Best-effort, so the lock and the waiting requests don't hold for it
       void postRevokeRequest(client, tokens.refreshToken, options.oauth.clientId).catch((error) =>
         logger.warn('Revoking the discarded OAuth tokens failed', {error}),
       )
-      // Clearing storage in this tab fires no storage event, so nothing else logs this tab out
-      if (
-        options.storageArea &&
-        !stored &&
-        latest.oauthTokens?.refreshToken === current.refreshToken
-      ) {
-        state.set('oauthRefreshStorageCleared', {
-          authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
-          oauthTokens: undefined,
-        })
-      }
       return null
     }
 
@@ -371,13 +397,20 @@ async function doRefreshOAuthTokens(
       logger.warn('OAuth token refresh failed — keeping session for retry', {error})
       throw error
     }
+    // A sign-out may have revoked the refresh token first. Then the refusal ended nothing, and
+    // the stored tokens may be a newer sign-in's.
+    if (endedDuringRefresh(state, options, current, report)) {
+      logger.info('Session ended during the OAuth token refresh — ignoring its refusal', {error})
+      throw error
+    }
     logger.error('OAuth token refresh failed — logging out', {error})
     options.storageArea?.removeItem(options.storageKey)
+    const reason = sessionEndReasonOf(report.failure)
     state.set('oauthRefreshFailed', {
-      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false},
+      authState: {type: AuthStateType.LOGGED_OUT, isDestroyingSession: false, reason},
       oauthTokens: undefined,
     })
-    reportSessionEnded(sessionEndReasonOf(report.failure), current)
+    reportSessionEnded(reason, current)
     throw error
   }
 }

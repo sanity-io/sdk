@@ -53,6 +53,7 @@ export function serializeTokens(tokens: OAuthTokens): string {
       refreshTokenExpiresAt: tokens.refreshTokenExpiresAt.toISOString(),
     }),
     ...(tokens.signedInAt !== undefined && {signedInAt: tokens.signedInAt}),
+    ...(tokens.signInId !== undefined && {signInId: tokens.signInId}),
   })
 }
 
@@ -97,6 +98,7 @@ export function deserializeTokens(raw: string | null): OAuthTokens | null {
         refreshTokenExpiresAt: new Date(value.refreshTokenExpiresAt),
       }),
       ...(typeof value.signedInAt === 'number' && {signedInAt: value.signedInAt}),
+      ...(typeof value.signInId === 'string' && {signInId: value.signInId}),
     }
   } catch {
     return null

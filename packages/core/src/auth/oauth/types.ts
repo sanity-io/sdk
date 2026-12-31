@@ -19,4 +19,9 @@ export interface OAuthTokens {
    * from one sign-in shares it. Missing on tokens stored before it was recorded.
    */
   signedInAt?: number
+  /**
+   * A random id of the sign-in, kept by every refresh, so every pair from one sign-in shares it
+   * and two sign-ins never do. Missing on tokens stored before it was recorded.
+   */
+  signInId?: string
 }
