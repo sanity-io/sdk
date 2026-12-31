@@ -2,12 +2,8 @@ import {type DocumentResource, getDashboardOrganizationId, type SanityInstance} 
 import {use, useCallback, useContext, useEffect, useMemo, useState} from 'react'
 
 import {InferenceContext, ResourcesContext} from '../../context/ResourcesContext'
-import {resolveOrgResource} from '../../utils/resolveOrgResources'
-import {
-  pendingOrganization,
-  useOptionalOrganizationId,
-  useOrganizationSnapshot,
-} from '../dashboard/useOrganizationId'
+import {forgetFailedResource, resolveOrgResource} from '../../utils/resolveOrgResources'
+import {pendingOrganization, useOptionalOrganizationId} from '../dashboard/useOrganizationId'
 
 type Resources = Record<string, DocumentResource>
 type Handle = {resourceName?: string; resource?: DocumentResource}
@@ -53,16 +49,10 @@ export function useNamedResources(handles: Handles): Resources {
   }, [resources, canvasResource, mediaLibrary])
 }
 
-/** Read a single resource without suspending. Undefined means pending, null means unavailable. */
-export function useNamedResourceSnapshot(handle: Handle): Resources | null | undefined {
-  const resources = useContext(ResourcesContext)
-  const instance = useContext(InferenceContext)
-  const name = instance && missingNames(resources, handle).values().next().value
-  const orgId = useOrganizationSnapshot(name ? instance : undefined)
-  const request = instance && name && orgId ? resolveOrgResource(instance, orgId, name) : undefined
+function useDiscoveryResult(request: ReturnType<typeof resolveOrgResource> | undefined) {
   const [result, setResult] = useState<{
     request: NonNullable<typeof request>
-    resource?: DocumentResource
+    resource?: DocumentResource | null
   }>()
   useEffect(() => {
     if (!request) return
@@ -74,10 +64,31 @@ export function useNamedResourceSnapshot(handle: Handle): Resources | null | und
       active = false
     }
   }, [request])
-  if (!name) return resources
-  if (orgId === null) return null
-  if (!result || result.request !== request) return undefined
-  return result.resource ? {...resources, [name]: result.resource} : null
+  return [result, setResult] as const
+}
+
+/** Read a single resource without suspending. Undefined means pending, null means unavailable. */
+export function useNamedResourceSnapshot(handle: Handle): {
+  resources: Resources | null | undefined
+  retry?: () => void
+} {
+  const resources = useContext(ResourcesContext)
+  const instance = useContext(InferenceContext)
+  const name = instance && missingNames(resources, handle).values().next().value
+  const orgId = useOptionalOrganizationId(name ? instance : undefined, false)
+  const request = instance && name && orgId ? resolveOrgResource(instance, orgId, name) : undefined
+  const [result, setResult] = useDiscoveryResult(request)
+  const retry = useCallback(() => {
+    if (instance && orgId && name && request) {
+      forgetFailedResource(instance, orgId, name, request)
+      setResult(undefined)
+    }
+  }, [instance, orgId, name, request, setResult])
+  if (!name) return {resources}
+  if (orgId === null) return {resources: null}
+  if (!result || result.request !== request) return {resources: undefined}
+  if (result.resource) return {resources: {...resources, [name]: result.resource}}
+  return {resources: null, retry: result.resource === null ? retry : undefined}
 }
 
 async function loadResources(

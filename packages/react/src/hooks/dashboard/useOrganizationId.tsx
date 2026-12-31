@@ -30,7 +30,7 @@ type CurrentOrganization = Pick<OrganizationBase, 'id' | 'name' | 'slug'> | null
  * @returns The dashboard organization ID (string | undefined)
  */
 export function useOrganizationId(): string | undefined {
-  return useOptionalOrganizationId(useSanityInstance())
+  return useOptionalOrganizationId(useSanityInstance()) ?? undefined
 }
 
 /** Wait only when the Dashboard has not published an organization (null means none). */
@@ -46,25 +46,11 @@ export function pendingOrganization(instance: SanityInstance): Promise<void> | u
 
 const inactive = {subscribe: () => () => {}, getCurrent: () => undefined}
 
-/** Skip Dashboard reads and subscriptions for hooks that need no inferred resources. */
-export function useOptionalOrganizationId(instance?: SanityInstance): string | undefined {
-  const pending = instance && pendingOrganization(instance)
-  if (pending) throw pending
-  return useCurrentOrganization(instance, true) ?? undefined
-}
-
-/** Undefined means the Dashboard is still loading; null means no organization is available. */
-export function useOrganizationSnapshot(instance?: SanityInstance): string | null | undefined {
-  const id = useCurrentOrganization(instance, false)
-  useEffect(() => {
-    if (instance && id === undefined && isMessageBusEnvironment()) {
-      void resolveTopic(instance, 'organizations.current')
-    }
-  }, [instance, id])
-  return id
-}
-
-function useCurrentOrganization(instance: SanityInstance | undefined, suspend: boolean) {
+/** Without an instance skip Dashboard reads. Undefined means pending, null means unavailable. */
+export function useOptionalOrganizationId(
+  instance?: SanityInstance,
+  suspend = true,
+): string | null | undefined {
   const {subscribe, getCurrent} = useMemo(() => {
     if (!instance) return inactive
     if (!isMessageBusEnvironment()) {
@@ -86,5 +72,11 @@ function useCurrentOrganization(instance: SanityInstance | undefined, suspend: b
     }
   }, [instance, suspend])
 
-  return useSyncExternalStore(subscribe, getCurrent)
+  const id = useSyncExternalStore(subscribe, getCurrent)
+  useEffect(() => {
+    if (instance && id === undefined && !suspend)
+      void resolveTopic(instance, 'organizations.current')
+  }, [instance, id, suspend])
+  if (instance && id === undefined && suspend) throw resolveTopic(instance, 'organizations.current')
+  return id
 }

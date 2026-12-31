@@ -2,11 +2,24 @@ import {type DocumentResource, getClientState, type SanityInstance} from '@sanit
 import {firstValueFrom} from 'rxjs'
 
 type ResourceName = 'media-library' | 'canvas'
-type ResourcePromise = Promise<DocumentResource | undefined>
+// An empty list is final (undefined); a failed request can be retried (null).
+type ResourcePromise = Promise<DocumentResource | undefined | null>
 
 // React retries suspended renders from scratch. Keep the same promise across retries and
 // share it with actions, including when multiple providers use the same instance.
 const cache = new WeakMap<SanityInstance, Map<string, ResourcePromise>>()
+
+/** A second consumer retrying the same failure must not evict the replacement request. */
+export function forgetFailedResource(
+  instance: SanityInstance,
+  organizationId: string,
+  name: ResourceName,
+  failed: ResourcePromise,
+): void {
+  const resources = cache.get(instance)
+  const key = `${organizationId}:${name}`
+  if (resources?.get(key) === failed) resources.delete(key)
+}
 
 async function discover(instance: SanityInstance, organizationId: string, name: ResourceName) {
   const client = await firstValueFrom(
@@ -19,8 +32,9 @@ async function discover(instance: SanityInstance, organizationId: string, name: 
       query: {organizationId},
       tag: `org-resources.${endpoint}`,
     })
-    .catch(() => undefined)
-  const id = response?.data?.[0]?.id
+    .catch(() => null)
+  if (!response) return null
+  const id = response.data?.[0]?.id
   if (!id) return undefined
   return name === 'canvas' ? {canvasId: id} : {mediaLibraryId: id}
 }
@@ -42,7 +56,7 @@ export function resolveOrgResource(
     pending = discover(instance, organizationId, name).catch((error: unknown) => {
       // eslint-disable-next-line no-console
       console.warn('[sanity/sdk] Failed to infer org resources:', error)
-      return undefined
+      return null
     })
     resources.set(key, pending)
   }

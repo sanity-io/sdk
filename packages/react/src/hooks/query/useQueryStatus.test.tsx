@@ -1,20 +1,24 @@
 import {getQueryStatus, type QueryStatus, retryQuery, type StateSource} from '@sanity/sdk'
 import {installMessageBus, resetMessageBus} from '@sanity/sdk/_internal'
 import {act, render, screen} from '@testing-library/react'
-import {type Observable, Subject} from 'rxjs'
+import {type Observable, of, Subject} from 'rxjs'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {OrganizationResourcesProvider} from '../../context/OrganizationResourcesProvider'
 import {ResourceProvider} from '../../context/ResourceProvider'
-import {resolveOrgResource} from '../../utils/resolveOrgResources'
 import {useQueryStatus} from './useQueryStatus'
 
 vi.mock('@sanity/sdk', async (importOriginal) => {
   const original = await importOriginal<typeof import('@sanity/sdk')>()
-  return {...original, getQueryStatus: vi.fn(), retryQuery: vi.fn()}
+  return {
+    ...original,
+    getQueryStatus: vi.fn(),
+    retryQuery: vi.fn(),
+    getClientState: () => ({observable: of({request})}),
+  }
 })
 
-vi.mock('../../utils/resolveOrgResources', () => ({resolveOrgResource: vi.fn()}))
+const request = vi.fn()
 
 const idle: QueryStatus = {
   data: undefined,
@@ -71,7 +75,7 @@ describe('useQueryStatus', () => {
     expect(screen.getByTestId('status').textContent).toBe('no data connecting ok ')
   })
 
-  it('keeps rendering while waiting for the organization and inferred Canvas', async ({
+  it('keeps rendering during Canvas discovery and retries a failed lookup', async ({
     onTestFinished,
   }) => {
     vi.stubGlobal('__SANITY_APP_ID__', 'app')
@@ -82,11 +86,13 @@ describe('useQueryStatus', () => {
       vi.unstubAllGlobals()
     })
     let finish!: () => void
-    vi.mocked(resolveOrgResource).mockReturnValue(
-      new Promise((resolve) => {
-        finish = () => resolve({canvasId: 'c'})
-      }),
-    )
+    request
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          finish = () => reject(new Error('offline'))
+        }),
+      )
+      .mockResolvedValueOnce({data: [{id: 'c'}]})
     render(
       <ResourceProvider projectId="p" dataset="d" fallback={<p>suspended</p>}>
         <OrganizationResourcesProvider inferMediaLibraryAndCanvas>
@@ -95,19 +101,22 @@ describe('useQueryStatus', () => {
       </ResourceProvider>,
     )
     expect(screen.getByTestId('status')).toHaveTextContent('no data connecting ok')
-    expect(resolveOrgResource).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
     act(() =>
       host.connections.subscribe((client) =>
         client.emit('organizations.current', {id: 'org', name: 'Org', slug: 'org'}),
       ),
     )
-    await vi.waitFor(() => expect(resolveOrgResource).toHaveBeenCalled())
+    await vi.waitFor(() => expect(request).toHaveBeenCalled())
     expect(screen.getByTestId('status')).toHaveTextContent('no data connecting ok')
     act(() => screen.getByText('retry').click())
     expect(retryQuery).not.toHaveBeenCalled()
     expect(getQueryStatus).not.toHaveBeenCalled()
-    current = {...idle, data: 'rows'}
     await act(async () => finish())
+    expect(screen.getByTestId('status')).toHaveTextContent('connecting error')
+    current = {...idle, data: 'rows'}
+    await act(async () => screen.getByText('retry').click())
+    expect(request).toHaveBeenCalledTimes(2)
     expect(getQueryStatus).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({resource: {canvasId: 'c'}}),

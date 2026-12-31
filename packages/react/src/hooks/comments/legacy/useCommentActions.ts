@@ -3,8 +3,6 @@ import {
   type Comment,
   createComment,
   type CreateCommentOptions,
-  type DocumentResource,
-  type PerspectiveHandle,
   removeComment,
   type RemoveCommentOptions,
   replyToComment,
@@ -14,17 +12,10 @@ import {
   updateComment,
   type UpdateCommentOptions,
 } from '@sanity/sdk'
-import {useContext, useMemo} from 'react'
+import {useMemo} from 'react'
 
-import {PerspectiveContext} from '../../../context/PerspectiveContext'
-import {useSanityInstance} from '../../context/useSanityInstance'
-import {useRunWithResources} from '../../helpers/useNamedResources'
-import {
-  normalizeResourceOptions,
-  useEffectiveContextResource,
-  type WithResourceNameSupport,
-} from '../../helpers/useNormalizedResourceOptions'
-import {trackHookUsage} from '../../helpers/useTrackHookUsage'
+import {type WithResourceNameSupport} from '../../helpers/useNormalizedResourceOptions'
+import {useCommentAction} from '../useCommentAction'
 
 /**
  * @public
@@ -43,14 +34,6 @@ export interface CommentActions {
   setCommentStatus: (options: WithResourceNameSupport<SetCommentStatusOptions>) => Promise<void>
   /** Deletes a comment, and its replies when it starts a thread. */
   removeComment: (options: WithResourceNameSupport<RemoveCommentOptions>) => Promise<void>
-}
-
-type Resolvable = {
-  resource?: DocumentResource
-  resourceName?: string
-  projectId?: string
-  dataset?: string
-  perspective?: PerspectiveHandle['perspective']
 }
 
 /**
@@ -94,28 +77,9 @@ type Resolvable = {
  * removed in the next major.
  */
 export function useCommentActions(): CommentActions {
-  const instance = useSanityInstance()
-  trackHookUsage(instance, 'useCommentActions')
-
-  const run = useRunWithResources()
-  const contextResource = useEffectiveContextResource()
-  const contextPerspective = useContext(PerspectiveContext)
+  const resolve = useCommentAction()
 
   return useMemo(() => {
-    const resolve = <T extends Resolvable, R>(
-      options: T,
-      action: (
-        sdk: typeof instance,
-        options: Omit<T, 'resourceName' | 'projectId' | 'dataset'>,
-      ) => Promise<R>,
-    ) =>
-      run(options, (resources) =>
-        action(
-          instance,
-          normalizeResourceOptions(options, resources, contextResource, contextPerspective),
-        ),
-      )
-
     return {
       createComment: (options) => resolve(options, createComment),
       replyToComment: (options) => resolve(options, replyToComment),
@@ -123,5 +87,5 @@ export function useCommentActions(): CommentActions {
       setCommentStatus: (options) => resolve(options, setCommentStatus),
       removeComment: (options) => resolve(options, removeComment),
     }
-  }, [contextPerspective, contextResource, instance, run])
+  }, [resolve])
 }

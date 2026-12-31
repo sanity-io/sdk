@@ -39,7 +39,7 @@ function useQueryStatusValue<TData = unknown>(
   options: WithResourceNameSupport<QueryOptions>,
 ): UseQueryStatusResult<TData> {
   const instance = useSanityInstance()
-  const resources = useNamedResourceSnapshot(options)
+  const {resources, retry: retryDiscovery} = useNamedResourceSnapshot(options)
   const resource = useEffectiveContextResource()
   const perspective = useContext(PerspectiveContext)
   const queryKey =
@@ -54,7 +54,8 @@ function useQueryStatusValue<TData = unknown>(
   const status = useSyncExternalStore<QueryStatus<TData>>(subscribe, getCurrent)
   const retry = useCallback(() => {
     if (queryKey) retryQuery(instance, parseQueryKey(queryKey))
-  }, [instance, queryKey])
+    else retryDiscovery?.()
+  }, [instance, queryKey, retryDiscovery])
 
   const {resourceName} = options
   return useMemo(

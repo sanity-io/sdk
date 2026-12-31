@@ -1,4 +1,3 @@
-import {type DocumentResource, type PerspectiveHandle} from '@sanity/sdk'
 import {
   addReaction,
   type Comment,
@@ -17,17 +16,10 @@ import {
   type UpdateCommentAnchorOptions,
   type UpdateCommentOptions,
 } from '@sanity/sdk/collaboration'
-import {useContext, useMemo} from 'react'
+import {useMemo} from 'react'
 
-import {PerspectiveContext} from '../../context/PerspectiveContext'
-import {useSanityInstance} from '../context/useSanityInstance'
-import {useRunWithResources} from '../helpers/useNamedResources'
-import {
-  normalizeResourceOptions,
-  useEffectiveContextResource,
-  type WithResourceNameSupport,
-} from '../helpers/useNormalizedResourceOptions'
-import {trackHookUsage} from '../helpers/useTrackHookUsage'
+import {type WithResourceNameSupport} from '../helpers/useNormalizedResourceOptions'
+import {useCommentAction} from './useCommentAction'
 
 /**
  * @beta
@@ -55,14 +47,6 @@ export interface CommentActions {
   addReaction: (options: WithResourceNameSupport<ReactionOptions>) => Promise<void>
   /** Removes the current user's reaction from a comment. */
   removeReaction: (options: WithResourceNameSupport<ReactionOptions>) => Promise<void>
-}
-
-type Resolvable = {
-  resource?: DocumentResource
-  resourceName?: string
-  projectId?: string
-  dataset?: string
-  perspective?: PerspectiveHandle['perspective']
 }
 
 /**
@@ -105,28 +89,9 @@ type Resolvable = {
  * @beta
  */
 export function useCommentActions(): CommentActions {
-  const instance = useSanityInstance()
-  trackHookUsage(instance, 'useCommentActions')
-
-  const run = useRunWithResources()
-  const contextResource = useEffectiveContextResource()
-  const contextPerspective = useContext(PerspectiveContext)
+  const resolve = useCommentAction()
 
   return useMemo(() => {
-    const resolve = <T extends Resolvable, R>(
-      options: T,
-      action: (
-        sdk: typeof instance,
-        options: Omit<T, 'resourceName' | 'projectId' | 'dataset'>,
-      ) => Promise<R>,
-    ) =>
-      run(options, (resources) =>
-        action(
-          instance,
-          normalizeResourceOptions(options, resources, contextResource, contextPerspective),
-        ),
-      )
-
     return {
       createComment: (options) => resolve(options, createComment),
       replyToComment: (options) => resolve(options, replyToComment),
@@ -137,5 +102,5 @@ export function useCommentActions(): CommentActions {
       addReaction: (options) => resolve(options, addReaction),
       removeReaction: (options) => resolve(options, removeReaction),
     }
-  }, [contextPerspective, contextResource, instance, run])
+  }, [resolve])
 }
